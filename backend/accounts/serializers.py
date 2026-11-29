@@ -4,7 +4,7 @@ from .models import User
 
 
 class RegisterSerializer(serializers.ModelSerializer):
-    """Khớp màn hình CREATE ACCOUNT: First Name, Last Name, Email, Password (min 8 chars)"""
+    
     password = serializers.CharField(write_only=True, min_length=8)
 
     class Meta:
@@ -23,7 +23,7 @@ class RegisterSerializer(serializers.ModelSerializer):
 
 
 class LoginSerializer(serializers.Serializer):
-    """Khớp màn hình WELCOME TO LABEL SPACE: Email & Password"""
+    
     email = serializers.EmailField()
     password = serializers.CharField(write_only=True)
 
@@ -42,7 +42,7 @@ class LoginSerializer(serializers.Serializer):
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
-    """Khớp màn hình 03 · Profile Settings & Header góc phải (Alex Nguyen / alex@example.com)"""
+    
     password = serializers.CharField(write_only=True, required=False, min_length=8)
 
     class Meta:
