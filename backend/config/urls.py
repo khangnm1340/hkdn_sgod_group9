@@ -9,7 +9,10 @@ from drf_spectacular.views import (
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("api/auth/access_tokens/", include("access_tokens.urls")),
+    path("api/auth/access_tokens", include("access_tokens.urls")),
     path("api/auth/", include("accounts.urls")),
+    path("api/auth", include("accounts.urls")),
     path("api/v1/auth/", include("accounts.urls")),
     path("api/users/self", UserSelfView.as_view(), name="user_self"),
     path("api/users/self/", UserSelfView.as_view(), name="user_self_slash"),

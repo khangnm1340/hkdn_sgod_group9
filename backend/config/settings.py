@@ -64,6 +64,7 @@ INSTALLED_APPS = [
 
     # Your applications
     "accounts",
+    "access_tokens",
     "datasets",
     "annotations",
     "imports",
@@ -160,6 +161,7 @@ AUTH_USER_MODEL = "accounts.User"
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
+        "access_tokens.authentication.TokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": (
