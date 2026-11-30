@@ -11,12 +11,11 @@ from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from django.views.decorators.csrf import ensure_csrf_cookie
 from drf_spectacular.utils import OpenApiResponse, extend_schema
-from rest_framework import generics, mixins, permissions, status
+from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .serializers import (
-    ChangePasswordSerializer,
     LoginSerializer,
     PasswordChangeSerializer,
     PasswordResetConfirmSerializer,
@@ -232,3 +231,20 @@ class PasswordResetConfirmView(APIView):
             {"detail": "Đặt lại mật khẩu thành công."},
             status=status.HTTP_200_OK,
         )
+
+
+@extend_schema(
+    tags=["Authentication"],
+    summary="Lấy danh mục quy tắc phân quyền người dùng",
+    description="Trả về các quyền hạn (capabilities/rules) phục vụ Frontend UI rendering.",
+    responses={
+        200: OpenApiResponse(description="Quy tắc phân quyền chi tiết cho user hiện tại"),
+    },
+)
+class AuthRulesView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        from authentication.policies.rules_service import get_user_rules
+        rules = get_user_rules(request.user)
+        return Response(rules, status=status.HTTP_200_OK)
