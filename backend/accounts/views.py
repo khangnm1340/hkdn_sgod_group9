@@ -1,3 +1,10 @@
+from __future__ import annotations
+
+from django.contrib.auth import login as auth_login
+from django.contrib.auth import logout as auth_logout
+from django.middleware.csrf import get_token
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import ensure_csrf_cookie
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import generics, mixins, permissions, status
 from rest_framework.response import Response
@@ -5,10 +12,65 @@ from rest_framework.views import APIView
 
 from .serializers import (
     ChangePasswordSerializer,
+    LoginSerializer,
     RegisterSerializer,
     UserSerializer,
     UserUpdateSerializer,
 )
+
+
+@method_decorator(ensure_csrf_cookie, name="dispatch")
+class LoginView(APIView):
+    """
+    Đăng nhập bằng Email và Password.
+    Ghi nhận Django Session và gửi về Cookie sessionid + csrftoken.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    @extend_schema(
+        tags=["Authentication"],
+        summary="Đăng nhập hệ thống (Session Auth)",
+        request=LoginSerializer,
+        responses={
+            200: OpenApiResponse(description="Đăng nhập thành công, đã thiết lập session cookie"),
+            400: OpenApiResponse(description="Email hoặc mật khẩu không chính xác"),
+        },
+    )
+    def post(self, request, *args, **kwargs):
+        serializer = LoginSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        user = serializer.validated_data["user"]
+
+        auth_login(request, user)
+        # Đảm bảo token CSRF được khởi tạo và ghi vào cookie
+        get_token(request)
+
+        return Response(
+            {
+                "id": str(user.id),
+                "email": user.email,
+                "first_name": user.first_name,
+                "last_name": user.last_name,
+                "message": "Đăng nhập thành công",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class LogoutView(APIView):
+    """
+    Đăng xuất và hủy bỏ phiên làm việc Session trên server.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        tags=["Authentication"],
+        summary="Đăng xuất khỏi hệ thống",
+        responses={200: OpenApiResponse(description="Đăng xuất thành công")},
+    )
+    def post(self, request, *args, **kwargs):
+        auth_logout(request)
+        return Response({"detail": "Đăng xuất thành công."}, status=status.HTTP_200_OK)
 
 
 @extend_schema(
@@ -37,21 +99,7 @@ class RegisterView(generics.CreateAPIView):
         return Response(response_data, status=status.HTTP_201_CREATED)
 
 
-@extend_schema(
-    tags=["Authentication"],
-    summary="Đăng xuất khỏi hệ thống",
-    description="Hủy bỏ phiên làm việc Session trên server.",
-    responses={
-        200: OpenApiResponse(description="Đăng xuất thành công"),
-    },
-)
-class LogoutView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
 
-    def post(self, request, *args, **kwargs):
-        from django.contrib.auth import logout
-        logout(request)
-        return Response({"detail": "Đăng xuất thành công."}, status=status.HTTP_200_OK)
 
 
 @extend_schema(

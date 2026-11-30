@@ -1,8 +1,51 @@
-from django.contrib.auth import get_user_model
+from __future__ import annotations
+
+from typing import Any
+
+from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
 User = get_user_model()
+
+
+class LoginSerializer(serializers.Serializer):
+    email = serializers.EmailField(required=True)
+    password = serializers.CharField(
+        required=True,
+        write_only=True,
+        style={"input_type": "password"},
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        email = attrs.get("email", "").lower().strip()
+        password = attrs.get("password", "")
+
+        user = authenticate(
+            request=self.context.get("request"),
+            email=email,
+            password=password,
+        )
+
+        if not user:
+            # Fallback nếu backend authenticate mặc định không nhận email parameter
+            try:
+                candidate = User.objects.get(email__iexact=email)
+                if candidate.check_password(password):
+                    user = candidate
+            except User.DoesNotExist:
+                user = None
+
+        if not user:
+            raise serializers.ValidationError(
+                "Email hoặc mật khẩu không chính xác."
+            )
+
+        if not user.is_active:
+            raise serializers.ValidationError("Tài khoản đã bị vô hiệu hóa.")
+
+        attrs["user"] = user
+        return attrs
 
 
 class RegisterSerializer(serializers.ModelSerializer):
