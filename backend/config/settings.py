@@ -68,6 +68,7 @@ INSTALLED_APPS = [
     "datasets",
     "annotations",
     "imports",
+      "drf_spectacular",
 ]
 
 MIDDLEWARE = [
@@ -169,3 +170,16 @@ CORS_ALLOWED_ORIGINS = [
 ]
 
 AUTH_USER_MODEL = "accounts.User"
+REST_FRAMEWORK = {
+    # Every endpoint requires login unless a view explicitly opens it.
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    "EXCEPTION_HANDLER": "config.api_exceptions.api_exception_handler",
+        "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Annotation API (MVP)",
+    "DESCRIPTION": "Vẽ rectangle và polygon, resize, đổi label trên ảnh.",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+}   
