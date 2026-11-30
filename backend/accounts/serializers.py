@@ -57,10 +57,15 @@ class RegisterSerializer(serializers.ModelSerializer):
     )
     first_name = serializers.CharField(required=False, allow_blank=True, default="")
     last_name = serializers.CharField(required=False, allow_blank=True, default="")
+    confirmations = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        default=list,
+    )
 
     class Meta:
         model = User
-        fields = ("id", "email", "password", "first_name", "last_name")
+        fields = ("id", "email", "password", "first_name", "last_name", "confirmations")
         read_only_fields = ("id",)
         extra_kwargs = {
             "email": {
@@ -70,7 +75,9 @@ class RegisterSerializer(serializers.ModelSerializer):
             }
         }
 
-    def create(self, validated_data):
+    def create(self, validated_data: dict[str, Any]) -> Any:
+        validated_data.pop("confirmations", None)
+        validated_data["email"] = validated_data["email"].lower().strip()
         return User.objects.create_user(**validated_data)
 
 
