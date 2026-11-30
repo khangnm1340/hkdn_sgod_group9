@@ -1,3 +1,175 @@
+import { Eye, EyeOff } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../lib/auth-context';
+import { DEFAULT_DEV_USER, validateProfile, type ProfileErrors } from '../../lib/auth-validation';
+import './ProfileSettingsPage.css';
+
 export function ProfileSettingsPage() {
-  return <div>ProfileSettingsPage</div>;
+  const navigate = useNavigate();
+  const { user, login, logout } = useAuth();
+  const currentUser = user ?? DEFAULT_DEV_USER;
+
+  const [firstName, setFirstName] = useState(currentUser.first_name);
+  const [lastName, setLastName] = useState(currentUser.last_name);
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [errors, setErrors] = useState<ProfileErrors>({});
+  const [saved, setSaved] = useState(false);
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    const nextErrors = validateProfile(firstName, password);
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      setSaved(false);
+      return;
+    }
+
+    setErrors({});
+    // shortcut: updates local AuthContext without backend call, replace with PATCH /api/v1/auth/me/ when API is ready
+    login({
+      ...currentUser,
+      first_name: firstName.trim(),
+      last_name: lastName.trim(),
+    });
+    setPassword('');
+    setShowPassword(false);
+    setSaved(true);
+  };
+
+  const handleSignOut = () => {
+    logout();
+    navigate('/login');
+  };
+
+  return (
+    <section className="profile-page" aria-label="Profile Settings">
+      <div className="profile-toast-row">
+        {saved && (
+          <div className="profile-toast" role="status">
+            The account information has been successfully updated
+          </div>
+        )}
+      </div>
+
+      <div className="profile-card">
+        <form className="profile-form" onSubmit={handleSubmit} noValidate>
+          <div className="profile-field">
+            <label htmlFor="profile-email" className="profile-label">
+              Email (Login Identifier)
+            </label>
+            <input
+              id="profile-email"
+              name="email"
+              type="email"
+              value={currentUser.email}
+              readOnly
+              aria-readonly="true"
+              className="profile-input profile-input--readonly"
+            />
+          </div>
+
+          <div className="profile-field">
+            <label htmlFor="profile-first-name" className="profile-label">
+              First Name
+            </label>
+            <input
+              id="profile-first-name"
+              name="firstName"
+              type="text"
+              autoComplete="given-name"
+              aria-invalid={Boolean(errors.firstName)}
+              aria-describedby={errors.firstName ? 'profile-first-name-error' : undefined}
+              value={firstName}
+              onChange={(event) => {
+                setFirstName(event.target.value);
+                if (errors.firstName) setErrors((prev) => ({ ...prev, firstName: undefined }));
+                if (saved) setSaved(false);
+              }}
+              className={`profile-input${errors.firstName ? ' profile-input--error' : ''}`}
+            />
+            {errors.firstName && (
+              <p id="profile-first-name-error" className="profile-error-text" role="alert">
+                {errors.firstName}
+              </p>
+            )}
+          </div>
+
+          <div className="profile-field">
+            <label htmlFor="profile-last-name" className="profile-label">
+              Last Name
+            </label>
+            <input
+              id="profile-last-name"
+              name="lastName"
+              type="text"
+              autoComplete="family-name"
+              value={lastName}
+              onChange={(event) => {
+                setLastName(event.target.value);
+                if (saved) setSaved(false);
+              }}
+              className="profile-input"
+            />
+          </div>
+
+          <div className="profile-field">
+            <label htmlFor="profile-password" className="profile-label">
+              Change Password
+            </label>
+            <div className="profile-input-wrap">
+              <input
+                id="profile-password"
+                name="password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                aria-invalid={Boolean(errors.password)}
+                aria-describedby={errors.password ? 'profile-password-error' : undefined}
+                value={password}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  if (errors.password) setErrors((prev) => ({ ...prev, password: undefined }));
+                  if (saved) setSaved(false);
+                }}
+                className={`profile-input profile-input--password${errors.password ? ' profile-input--error' : ''}`}
+              />
+              <button
+                type="button"
+                className="profile-eye-btn"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-pressed={showPassword}
+              >
+                {showPassword ? (
+                  <EyeOff size={18} aria-hidden="true" />
+                ) : (
+                  <Eye size={18} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            {errors.password && (
+              <p id="profile-password-error" className="profile-error-text" role="alert">
+                {errors.password}
+              </p>
+            )}
+          </div>
+
+          <div className="profile-actions">
+            <button type="submit" className="profile-btn profile-btn--primary">
+              Save Changes
+            </button>
+            <button
+              type="button"
+              className="profile-btn profile-btn--secondary"
+              onClick={handleSignOut}
+            >
+              Sign Out
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+  );
 }
