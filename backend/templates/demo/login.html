@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>SGOD Auth Demo - Đăng Nhập</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 40px; background: #f4f6f8; }
+    .card { background: white; max-width: 480px; margin: 0 auto; padding: 30px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+    h2 { margin-top: 0; color: #1e293b; }
+    .nav { margin-bottom: 20px; font-size: 14px; }
+    .nav a { margin-right: 12px; color: #2563eb; text-decoration: none; font-weight: 500; }
+    .form-group { margin-bottom: 18px; }
+    label { display: block; margin-bottom: 6px; font-weight: 500; font-size: 14px; }
+    input { width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+    button { width: 100%; padding: 12px; background: #2563eb; color: white; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+    .result { margin-top: 20px; padding: 12px; border-radius: 6px; font-size: 13px; word-break: break-all; }
+    .success { background: #dcfce7; color: #15803d; }
+    .error { background: #fee2e2; color: #b91c1c; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="nav">
+      <a href="/demo/login/">Đăng Nhập</a>
+      <a href="/demo/tokens/">Personal Tokens</a>
+      <a href="/demo/permission-check/">Check OPA</a>
+    </div>
+    <h2>Đăng Nhập (Session Cookie Demo)</h2>
+    <div class="form-group">
+      <label>Email:</label>
+      <input type="email" id="email" placeholder="user@example.com" value="testuser@example.com">
+    </div>
+    <div class="form-group">
+      <label>Mật khẩu:</label>
+      <input type="password" id="password" value="ValidPassword123!">
+    </div>
+    <button onclick="handleLogin()">Đăng Nhập</button>
+    <div id="resultBox" style="display:none;" class="result"></div>
+  </div>
+
+  <script>
+    async function handleLogin() {
+      const email = document.getElementById('email').value;
+      const password = document.getElementById('password').value;
+      const resultBox = document.getElementById('resultBox');
+
+      try {
+        const response = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+          credentials: 'include'
+        });
+        const data = await response.json();
+        resultBox.style.display = 'block';
+        if (response.ok) {
+          resultBox.className = 'result success';
+          resultBox.innerHTML = `<strong>Thành công:</strong> ${data.message || 'Đăng nhập thành công'}<br/>User: ${data.email}<br/><strong>Cookies:</strong> ${document.cookie || '(HttpOnly sessionid đã được lưu an toàn)'}`;
+        } else {
+          resultBox.className = 'result error';
+          resultBox.innerText = data.detail || JSON.stringify(data);
+        }
+      } catch (err) {
+        resultBox.style.display = 'block';
+        resultBox.className = 'result error';
+        resultBox.innerText = 'Lỗi kết nối: ' + err.message;
+      }
+    }
+  </script>
+</body>
+</html>
