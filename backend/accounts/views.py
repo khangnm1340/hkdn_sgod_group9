@@ -2,12 +2,9 @@ from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import generics, mixins, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from .serializers import (
     ChangePasswordSerializer,
-    CustomTokenObtainPairSerializer,
-    LogoutSerializer,
     RegisterSerializer,
     UserSerializer,
     UserUpdateSerializer,
@@ -42,45 +39,18 @@ class RegisterView(generics.CreateAPIView):
 
 @extend_schema(
     tags=["Authentication"],
-    summary="Đăng nhập hệ thống & Lấy JWT Token",
-    description="Xác thực qua email & mật khẩu, trả về cặp JWT Token (access, refresh) và thông tin user.",
-    responses={
-        200: OpenApiResponse(description="Đăng nhập thành công, trả về cặp token và user info"),
-        401: OpenApiResponse(description="Email hoặc mật khẩu không chính xác"),
-    },
-)
-class CustomTokenObtainPairView(TokenObtainPairView):
-    permission_classes = [permissions.AllowAny]
-    serializer_class = CustomTokenObtainPairSerializer
-
-
-@extend_schema(
-    tags=["Authentication"],
-    summary="Làm mới Access Token",
-    description="Nhận Refresh Token hợp lệ và trả về Access Token mới.",
-)
-class CustomTokenRefreshView(TokenRefreshView):
-    pass
-
-
-@extend_schema(
-    tags=["Authentication"],
-    summary="Đăng xuất & Vô hiệu hóa Refresh Token",
-    description="Nhận Refresh Token và đưa vào danh sách đen (Blacklist).",
-    request=LogoutSerializer,
+    summary="Đăng xuất khỏi hệ thống",
+    description="Hủy bỏ phiên làm việc Session trên server.",
     responses={
         200: OpenApiResponse(description="Đăng xuất thành công"),
-        400: OpenApiResponse(description="Refresh token không hợp lệ hoặc thiếu"),
-        401: OpenApiResponse(description="Chưa xác thực Bearer Token"),
     },
 )
 class LogoutView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, *args, **kwargs):
-        serializer = LogoutSerializer(data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
+        from django.contrib.auth import logout
+        logout(request)
         return Response({"detail": "Đăng xuất thành công."}, status=status.HTTP_200_OK)
 
 

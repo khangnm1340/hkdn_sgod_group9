@@ -1,9 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
-from rest_framework_simplejwt.exceptions import TokenError
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
-from rest_framework_simplejwt.tokens import RefreshToken
 
 User = get_user_model()
 
@@ -39,18 +36,6 @@ class UserBasicSerializer(serializers.ModelSerializer):
         model = User
         fields = ("id", "email", "first_name", "last_name")
         read_only_fields = ("id", "email", "first_name", "last_name")
-
-
-class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
-    def validate(self, attrs):
-        data = super().validate(attrs)
-        data["user"] = {
-            "id": str(self.user.id),
-            "email": self.user.email,
-            "first_name": self.user.first_name,
-            "last_name": self.user.last_name,
-        }
-        return data
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -114,20 +99,3 @@ class ChangePasswordSerializer(serializers.Serializer):
         user.set_password(self.validated_data["new_password"])
         user.save()
         return user
-
-
-class LogoutSerializer(serializers.Serializer):
-    refresh = serializers.CharField(required=True, write_only=True)
-
-    def validate(self, attrs):
-        self.token = attrs["refresh"]
-        return attrs
-
-    def save(self, **kwargs):
-        try:
-            token = RefreshToken(self.token)
-            token.blacklist()
-        except TokenError as e:
-            raise serializers.ValidationError(
-                {"refresh": str(e) or "Token không hợp lệ hoặc đã hết hạn."}
-            )
