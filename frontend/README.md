@@ -27,8 +27,8 @@ frontend/src/
 └── pages/
     ├── overview/OverviewPage.tsx
     ├── auth/                       # LoginPage, CreateAccountPage, ForgotPasswordPage, ProfileSettingsPage
-    ├── projects/ProjectsPage.tsx
-    ├── jobs/                       # JobsManagementPage, JobViewPage
+    ├── projects/                   # ProjectsPage, CreateProjectModal
+    ├── jobs/                       # JobsManagementPage, CreateJobModal, JobViewPage
     ├── editor/AnnotatorEditorPage.tsx
     └── NotFoundPage.tsx            # 404 (*)
 ```
