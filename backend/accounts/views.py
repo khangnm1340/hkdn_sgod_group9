@@ -2,8 +2,13 @@ from __future__ import annotations
 
 from django.contrib.auth import login as auth_login
 from django.contrib.auth import logout as auth_logout
+from django.contrib.auth import update_session_auth_hash
+from django.contrib.auth.tokens import default_token_generator
+from django.core.mail import send_mail
 from django.middleware.csrf import get_token
 from django.utils.decorators import method_decorator
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
 from django.views.decorators.csrf import ensure_csrf_cookie
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import generics, mixins, permissions, status
@@ -13,6 +18,9 @@ from rest_framework.views import APIView
 from .serializers import (
     ChangePasswordSerializer,
     LoginSerializer,
+    PasswordChangeSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
     RegisterSerializer,
     UserSelfSerializer,
     UserSerializer,
@@ -135,22 +143,92 @@ class UserMeView(UserSelfView):
     tags=["Authentication"],
     summary="Đổi mật khẩu tài khoản",
     description="Xác nhận mật khẩu cũ và cập nhật mật khẩu mới.",
-    request=ChangePasswordSerializer,
+    request=PasswordChangeSerializer,
     responses={
         200: OpenApiResponse(description="Đổi mật khẩu thành công"),
         400: OpenApiResponse(description="Mật khẩu cũ không chính xác hoặc mật khẩu mới không hợp lệ"),
-        401: OpenApiResponse(description="Chưa xác thực Bearer Token"),
+        401: OpenApiResponse(description="Chưa xác thực"),
     },
 )
-class ChangePasswordView(APIView):
+class PasswordChangeView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, *args, **kwargs):
-        serializer = ChangePasswordSerializer(
+        serializer = PasswordChangeSerializer(
             data=request.data, context={"request": request}
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        user = serializer.save()
+        update_session_auth_hash(request, user)
         return Response(
             {"detail": "Đổi mật khẩu thành công."}, status=status.HTTP_200_OK
+        )
+
+
+class ChangePasswordView(PasswordChangeView):
+    pass
+
+
+@extend_schema(
+    tags=["Authentication"],
+    summary="Yêu cầu khôi phục mật khẩu",
+    description="Gửi email chứa liên kết khôi phục mật khẩu. Chống User Enumeration (luôn trả về 200).",
+    request=PasswordResetRequestSerializer,
+    responses={
+        200: OpenApiResponse(description="Email hướng dẫn đã được gửi nếu tài khoản tồn tại"),
+    },
+)
+class PasswordResetRequestView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        from django.contrib.auth import get_user_model
+        user_model = get_user_model()
+
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"].lower().strip()
+
+        try:
+            user = user_model.objects.get(email__iexact=email)
+            if user.is_active:
+                uid = urlsafe_base64_encode(force_bytes(user.pk))
+                token = default_token_generator.make_token(user)
+                reset_url = f"/auth/password/reset/confirm?uid={uid}&token={token}"
+                send_mail(
+                    subject="[SGOD Platform] Khôi phục mật khẩu",
+                    message=f"Xin chào,\n\nBạn vừa yêu cầu đặt lại mật khẩu. Vui lòng truy cập đường dẫn sau để tạo mật khẩu mới:\n{reset_url}\n\nNếu bạn không yêu cầu, vui lòng bỏ qua email này.",
+                    from_email=None,
+                    recipient_list=[user.email],
+                    fail_silently=True,
+                )
+        except user_model.DoesNotExist:
+            pass  # User enumeration defense
+
+        return Response(
+            {"detail": "Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi."},
+            status=status.HTTP_200_OK,
+        )
+
+
+@extend_schema(
+    tags=["Authentication"],
+    summary="Xác nhận đặt lại mật khẩu",
+    description="Xác thực uid và token khôi phục và thiết lập mật khẩu mới.",
+    request=PasswordResetConfirmSerializer,
+    responses={
+        200: OpenApiResponse(description="Đặt lại mật khẩu thành công"),
+        400: OpenApiResponse(description="Token hoặc UID không hợp lệ"),
+    },
+)
+class PasswordResetConfirmView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(
+            {"detail": "Đặt lại mật khẩu thành công."},
+            status=status.HTTP_200_OK,
         )
