@@ -110,6 +110,13 @@ def test_access_token_detail_update_delete(test_user, other_user):
     assert patch_res.data["name"] == "Updated Token Name"
     assert patch_res.data["read_only"] is True
 
+    put_res = client.put(
+        f"/api/auth/access_tokens/{token_obj.id}",
+        {"name": "Should Not Update"},
+        format="json",
+    )
+    assert put_res.status_code == status.HTTP_405_METHOD_NOT_ALLOWED
+
     # 3. Thu hồi token (DELETE)
     del_res = client.delete(f"/api/auth/access_tokens/{token_obj.id}")
     assert del_res.status_code == status.HTTP_204_NO_CONTENT

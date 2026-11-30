@@ -53,7 +53,7 @@ Sau khi đổi hoặc reset mật khẩu, cập nhật mật khẩu đang dùng 
 ## 4. Kịch bản chính: đăng ký → đăng nhập → profile → đăng xuất
 
 | Bước | Chọn trong demo | Kết quả mong đợi |
-|---|---|---|
+| --- | --- | --- |
 | 1 | `POST /api/auth/register` | `201`, trả `id`, email và message thành công. |
 | 2 | `POST /api/auth/login` | `200`; badge Session chuyển thành `đang đăng nhập`; trình duyệt nhận `sessionid` và `csrftoken`. |
 | 3 | `GET /api/auth/me` | `200`, trả hồ sơ user hiện tại. |
@@ -69,7 +69,7 @@ Sau khi đổi hoặc reset mật khẩu, cập nhật mật khẩu đang dùng 
 ## 5. Kịch bản lỗi cho đăng ký và đăng nhập
 
 | Mã | Request | Dữ liệu / thao tác | Kết quả mong đợi |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | AUTH-01 | Register | Đăng ký email chưa có | `201`. |
 | AUTH-02 | Register | Gửi lại cùng email | `400`, báo email đã dùng. |
 | AUTH-03 | Register | Password yếu, ví dụ `12345678` | `400`, lỗi password validator. |
@@ -97,7 +97,7 @@ Body:
 ```
 
 | Mã | Thao tác | Kết quả mong đợi |
-|---|---|---|
+| --- | --- | --- |
 | PWD-01 | old/new password hợp lệ và khác nhau | `200`; session vẫn giữ hiệu lực. |
 | PWD-02 | old password sai | `400`. |
 | PWD-03 | new password giống old password | `400`. |
@@ -143,7 +143,7 @@ Backend hiện **không gửi OTP sáu số**. `POST /api/auth/password/reset` g
 ### Kịch bản bảo mật và lỗi
 
 | Mã | Thao tác | Kết quả mong đợi |
-|---|---|---|
+| --- | --- | --- |
 | RST-01 | Reset với email tồn tại | `200`, terminal có reset link. |
 | RST-02 | Reset với email không tồn tại | Vẫn `200`; không được tiết lộ email có tồn tại hay không. |
 | RST-03 | Confirm với uid/token hợp lệ | `200`. |
@@ -155,7 +155,7 @@ Backend hiện **không gửi OTP sáu số**. `POST /api/auth/password/reset` g
 Đăng nhập session trước khi quản lý token.
 
 | Mã | Request | Thao tác | Kết quả mong đợi |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | PAT-01 | `GET /api/auth/access_tokens/` | Liệt kê token | `200`, chỉ thấy token của chính user. |
 | PAT-02 | `POST /api/auth/access_tokens/` | Tạo token với `name`, `read_only`, `expiry_date` | `201`; raw token `sgod_...` chỉ xuất hiện một lần. |
 | PAT-03 | `GET /api/auth/access_tokens/self` | Chọn `Bearer token`, dán raw token vừa tạo | `200`, trả metadata token đang gọi. |
@@ -180,7 +180,7 @@ Body tạo token mẫu:
 ## 9. Danh mục endpoint đầy đủ
 
 | Method | URL | Authentication |
-|---|---|---|
+| --- | --- | --- |
 | POST | `/api/auth/register` | Không cần |
 | POST | `/api/auth/login` | Không cần |
 | POST | `/api/auth/logout` | Session hoặc Bearer |

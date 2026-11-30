@@ -74,3 +74,19 @@ def test_user_self_patch(test_user):
     test_user.refresh_from_db()
     assert test_user.first_name == "UpdatedName"
     assert test_user.last_name == "Van B"
+
+
+@pytest.mark.django_db
+def test_profile_put_and_removed_auth_aliases_are_not_available(test_user):
+    """TC-SELF-04: Profile chỉ hỗ trợ PATCH và các alias trùng đã bị loại bỏ."""
+    client = APIClient()
+    client.force_authenticate(user=test_user)
+
+    put_res = client.put(
+        "/api/users/self",
+        {"first_name": "Should Not Update"},
+        format="json",
+    )
+    assert put_res.status_code == status.HTTP_405_METHOD_NOT_ALLOWED
+    assert client.get("/api/auth/me").status_code == status.HTTP_404_NOT_FOUND
+    assert client.post("/api/auth/change-password", {}, format="json").status_code == status.HTTP_404_NOT_FOUND

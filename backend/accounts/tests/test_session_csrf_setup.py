@@ -34,6 +34,6 @@ def test_drf_authentication_classes():
 def test_unauthenticated_access_rejected():
     """Kiểm tra endpoint yêu cầu xác thực sẽ từ chối request unauthenticated."""
     client = APIClient()
-    response = client.get("/api/auth/me")
+    response = client.get("/api/users/self")
     # SessionAuthentication returns 403 Forbidden when CSRF/Auth fails or unauthenticated
     assert response.status_code in (401, 403)

@@ -55,6 +55,7 @@ class AccessTokenDetailView(generics.RetrieveUpdateDestroyAPIView):
     DELETE: Thu hồi vĩnh viễn token.
     """
     permission_classes = [permissions.IsAuthenticated]
+    http_method_names = ["get", "patch", "delete", "head", "options"]
 
     def get_queryset(self):
         return PersonalAccessToken.objects.filter(user=self.request.user)

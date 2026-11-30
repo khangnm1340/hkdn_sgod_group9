@@ -124,6 +124,7 @@ class UserSelfView(generics.RetrieveUpdateAPIView):
     Xem và cập nhật thông tin hồ sơ của chính người dùng hiện tại (Bootstrap Check).
     """
     permission_classes = [permissions.IsAuthenticated]
+    http_method_names = ["get", "patch", "head", "options"]
 
     def get_serializer_class(self):
         if self.request.method in ("PATCH", "PUT"):
@@ -132,11 +133,6 @@ class UserSelfView(generics.RetrieveUpdateAPIView):
 
     def get_object(self):
         return self.request.user
-
-
-class UserMeView(UserSelfView):
-    pass
-
 
 @extend_schema(
     tags=["Authentication"],
@@ -162,10 +158,6 @@ class PasswordChangeView(APIView):
         return Response(
             {"detail": "Đổi mật khẩu thành công."}, status=status.HTTP_200_OK
         )
-
-
-class ChangePasswordView(PasswordChangeView):
-    pass
 
 
 @extend_schema(
