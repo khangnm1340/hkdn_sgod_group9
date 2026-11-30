@@ -14,6 +14,7 @@ from .serializers import (
     ChangePasswordSerializer,
     LoginSerializer,
     RegisterSerializer,
+    UserSelfSerializer,
     UserSerializer,
     UserUpdateSerializer,
 )
@@ -107,31 +108,27 @@ class RegisterView(generics.CreateAPIView):
     summary="Lấy hoặc cập nhật thông tin hồ sơ cá nhân",
     description="GET: Lấy thông tin tài khoản hiện tại. PATCH: Cập nhật họ và tên.",
     responses={
-        200: UserSerializer,
-        401: OpenApiResponse(description="Chưa xác thực Bearer Token"),
+        200: UserSelfSerializer,
+        401: OpenApiResponse(description="Chưa xác thực"),
     },
 )
-class UserMeView(mixins.RetrieveModelMixin, mixins.UpdateModelMixin, generics.GenericAPIView):
-    http_method_names = ["get", "patch", "head", "options"]
+class UserSelfView(generics.RetrieveUpdateAPIView):
+    """
+    Xem và cập nhật thông tin hồ sơ của chính người dùng hiện tại (Bootstrap Check).
+    """
     permission_classes = [permissions.IsAuthenticated]
 
     def get_serializer_class(self):
-        if self.request.method == "PATCH":
+        if self.request.method in ("PATCH", "PUT"):
             return UserUpdateSerializer
-        return UserSerializer
+        return UserSelfSerializer
 
     def get_object(self):
         return self.request.user
 
-    def get(self, request, *args, **kwargs):
-        return self.retrieve(request, *args, **kwargs)
 
-    def patch(self, request, *args, **kwargs):
-        user = self.get_object()
-        serializer = UserUpdateSerializer(user, data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(UserSerializer(user).data, status=status.HTTP_200_OK)
+class UserMeView(UserSelfView):
+    pass
 
 
 @extend_schema(

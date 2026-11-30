@@ -88,6 +88,42 @@ class UserBasicSerializer(serializers.ModelSerializer):
         read_only_fields = ("id", "email", "first_name", "last_name")
 
 
+class UserSelfSerializer(serializers.ModelSerializer):
+    groups = serializers.SerializerMethodField()
+    email_verified = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = (
+            "id",
+            "email",
+            "first_name",
+            "last_name",
+            "groups",
+            "is_staff",
+            "is_superuser",
+            "is_active",
+            "email_verified",
+            "date_joined",
+        )
+        read_only_fields = (
+            "id",
+            "email",
+            "groups",
+            "is_staff",
+            "is_superuser",
+            "is_active",
+            "email_verified",
+            "date_joined",
+        )
+
+    def get_groups(self, obj: Any) -> list[str]:
+        return list(obj.groups.values_list("name", flat=True))
+
+    def get_email_verified(self, obj: Any) -> bool:
+        return True
+
+
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
