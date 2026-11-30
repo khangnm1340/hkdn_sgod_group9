@@ -38,7 +38,7 @@ def test_create_access_token_success(test_user):
         "name": "CLI Script Token",
         "read_only": False,
     }
-    response = client.post("/api/auth/access_tokens", payload, format="json")
+    response = client.post("/api/auth/access_tokens/", payload, format="json")
     assert response.status_code == status.HTTP_201_CREATED
     data = response.data
     assert data["name"] == "CLI Script Token"
@@ -59,7 +59,7 @@ def test_list_access_tokens(test_user, other_user):
     client = APIClient()
     client.force_authenticate(user=test_user)
 
-    response = client.get("/api/auth/access_tokens")
+    response = client.get("/api/auth/access_tokens/")
     assert response.status_code == status.HTTP_200_OK
     assert len(response.data) == 1
     item = response.data[0]

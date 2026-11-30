@@ -81,7 +81,7 @@
     }
 
     async function loadTokens() {
-      const res = await fetch('/api/auth/access_tokens', { credentials: 'include' });
+      const res = await fetch('/api/auth/access_tokens/', { credentials: 'include' });
       const tbody = document.querySelector('#tokensTable tbody');
       if (!res.ok) {
         tbody.innerHTML = '<tr><td colspan="5" style="color:red; text-align:center;">Vui lòng đăng nhập trước khi xem tokens!</td></tr>';
@@ -111,7 +111,7 @@
       const readOnly = document.getElementById('readOnly').value === 'true';
       const csrftoken = getCookie('csrftoken');
 
-      const res = await fetch('/api/auth/access_tokens', {
+      const res = await fetch('/api/auth/access_tokens/', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

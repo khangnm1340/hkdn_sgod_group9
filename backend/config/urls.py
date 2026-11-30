@@ -1,4 +1,5 @@
 from accounts.demo_views import (
+    demo_auth_lab_view,
     demo_login_view,
     demo_permission_check_view,
     demo_tokens_view,
@@ -14,16 +15,15 @@ from drf_spectacular.views import (
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("demo/auth/", demo_auth_lab_view, name="demo_auth_lab"),
     path("demo/login/", demo_login_view, name="demo_login"),
     path("demo/tokens/", demo_tokens_view, name="demo_tokens"),
     path("demo/permission-check/", demo_permission_check_view, name="demo_permission_check"),
+    # Canonical authentication API. Child routes intentionally do not use a
+    # trailing slash so every operation has exactly one OpenAPI path.
     path("api/auth/access_tokens/", include("access_tokens.urls")),
-    path("api/auth/access_tokens", include("access_tokens.urls")),
     path("api/auth/", include("accounts.urls")),
-    path("api/auth", include("accounts.urls")),
-    path("api/v1/auth/", include("accounts.urls")),
     path("api/users/self", UserSelfView.as_view(), name="user_self"),
-    path("api/users/self/", UserSelfView.as_view(), name="user_self_slash"),
     path("api/v1/schema/", SpectacularAPIView.as_view(), name="schema"),
     path(
         "api/v1/schema/swagger-ui/",
