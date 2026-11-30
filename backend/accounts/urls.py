@@ -5,6 +5,8 @@ from .views import (
     LogoutView,
     UserProfileView,
     ForgotPasswordView,
+    AccessTokenListCreateView,
+    AccessTokenDetailView,
 )
 
 urlpatterns = [
@@ -13,4 +15,6 @@ urlpatterns = [
     path('auth/logout', LogoutView.as_view(), name='auth-logout'),
     path('auth/password/reset', ForgotPasswordView.as_view(), name='auth-password-reset'),
     path('users/self', UserProfileView.as_view(), name='users-self'),
+    path('access_tokens', AccessTokenListCreateView.as_view(), name='access-tokens-list'),
+    path('access_tokens/<int:pk>', AccessTokenDetailView.as_view(), name='access-tokens-detail'),
 ]

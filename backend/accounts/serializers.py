@@ -1,6 +1,6 @@
 from django.contrib.auth import authenticate
 from rest_framework import serializers
-from .models import User
+from .models import AccessToken, User
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -47,8 +47,8 @@ class UserProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ['id', 'email', 'first_name', 'last_name', 'role', 'password']
-        read_only_fields = ['id', 'email', 'role']  
+        fields = ['id', 'email', 'first_name', 'last_name', 'password']
+        read_only_fields = ['id', 'email']
     def update(self, instance, validated_data):
         password = validated_data.pop('password', None)
         for attr, value in validated_data.items():
@@ -62,3 +62,29 @@ class UserProfileSerializer(serializers.ModelSerializer):
 class ForgotPasswordSerializer(serializers.Serializer):
     """Khớp màn hình FORGOT PASSWORD?: Email address"""
     email = serializers.EmailField()
+
+
+class AccessTokenSerializer(serializers.ModelSerializer):
+    """Trả về metadata của AccessToken (không lộ key khi list)."""
+
+    class Meta:
+        model = AccessToken
+        fields = ['id', 'description', 'last_used', 'created_at']
+        read_only_fields = ['id', 'last_used', 'created_at']
+
+
+class AccessTokenCreateSerializer(serializers.ModelSerializer):
+    """Dùng khi POST — trả về key đầy đủ (chỉ lần tạo)."""
+
+    key = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = AccessToken
+        fields = ['id', 'description', 'key', 'created_at']
+        read_only_fields = ['id', 'key', 'created_at']
+
+    def create(self, validated_data):
+        return AccessToken.objects.create(
+            user=self.context['request'].user,
+            **validated_data,
+        )
