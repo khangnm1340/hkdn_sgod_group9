@@ -68,7 +68,7 @@ REST_FRAMEWORK = {
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "MVP API",
-    "DESCRIPTION": "Task creation and local image upload API",
+    "DESCRIPTION": "Task image navigation, annotation retrieval, and local image APIs",
     "VERSION": "1.0.0",
     "COMPONENT_SPLIT_REQUEST": True,
 }

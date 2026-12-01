@@ -1,16 +1,20 @@
+import mimetypes
 from hashlib import sha256
 from uuid import uuid4
 
-from drf_spectacular.utils import extend_schema
-from PIL import Image as PILImage
 from django.core.files.storage import default_storage
 from django.db import transaction
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import extend_schema
+from PIL import Image as PILImage
 from rest_framework import generics, serializers, status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from annotations.serializers import AnnotationReadSerializer
 
 from .models import Image, Task
 from .serializers import (
@@ -18,6 +22,7 @@ from .serializers import (
     ImageUploadResponseSerializer,
     ImageUploadSerializer,
     TaskCreateSerializer,
+    TaskImageFrameResponseSerializer,
     TaskReadSerializer,
 )
 
@@ -29,12 +34,15 @@ class TaskCreateView(generics.CreateAPIView):
 
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)
+
+
 class TaskDetailView(generics.RetrieveAPIView):
     serializer_class = TaskReadSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
         return Task.objects.filter(owner=self.request.user)
+
 
 class TaskImageUploadView(APIView):
     permission_classes = [IsAuthenticated]
@@ -153,4 +161,73 @@ class TaskImageUploadView(APIView):
                 "task_status": task.status,
             },
             status=status.HTTP_201_CREATED,
+        )
+
+
+class TaskImageByOrdinalView(APIView):
+    """Return one task image and its annotations using its zero-based ordinal."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: TaskImageFrameResponseSerializer})
+    def get(self, request, task_id, ordinal):
+        task = get_object_or_404(Task, pk=task_id, owner=request.user)
+        image = get_object_or_404(Image, task=task, ordinal=ordinal)
+
+        task_images = Image.objects.filter(task=task)
+        previous_ordinal = (
+            task_images.filter(ordinal__lt=image.ordinal)
+            .order_by("-ordinal")
+            .values_list("ordinal", flat=True)
+            .first()
+        )
+        next_ordinal = (
+            task_images.filter(ordinal__gt=image.ordinal)
+            .order_by("ordinal")
+            .values_list("ordinal", flat=True)
+            .first()
+        )
+
+        annotations = image.annotations.select_related("label", "created_by").all()
+        return Response({
+            "task_id": task.pk,
+            "ordinal": image.ordinal,
+            "total_images": task_images.count(),
+            "previous_ordinal": previous_ordinal,
+            "next_ordinal": next_ordinal,
+            "image": ImageReadSerializer(
+                image,
+                context={"request": request},
+            ).data,
+            "annotations": AnnotationReadSerializer(annotations, many=True).data,
+        })
+
+
+class ImageFileView(APIView):
+    """Stream a stored image only to its task owner."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={(200, "image/*"): bytes})
+    def get(self, request, image_id):
+        image = get_object_or_404(
+            Image.objects.select_related("task"),
+            pk=image_id,
+            task__owner=request.user,
+        )
+        try:
+            image_file = default_storage.open(image.relative_path, "rb")
+        except (FileNotFoundError, OSError) as error:
+            raise Http404("Image file was not found.") from error
+
+        content_type = (
+            mimetypes.guess_type(image.relative_path)[0]
+            or mimetypes.guess_type(image.filename)[0]
+            or "application/octet-stream"
+        )
+        return FileResponse(
+            image_file,
+            content_type=content_type,
+            filename=image.filename,
+            as_attachment=False,
         )

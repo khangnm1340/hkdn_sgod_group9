@@ -1,5 +1,9 @@
-
+from django.urls import reverse
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+
+from annotations.serializers import AnnotationReadSerializer
 
 from .models import Image, Task
 
@@ -37,6 +41,8 @@ class TaskReadSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+
 class ImageUploadSerializer(serializers.Serializer):
     files = serializers.ListField(
         child=serializers.ImageField(),
@@ -45,6 +51,8 @@ class ImageUploadSerializer(serializers.Serializer):
 
 
 class ImageReadSerializer(serializers.ModelSerializer):
+    file_url = serializers.SerializerMethodField()
+
     class Meta:
         model = Image
         fields = [
@@ -55,7 +63,26 @@ class ImageReadSerializer(serializers.ModelSerializer):
             "ordinal",
             "size",
             "checksum",
+            "file_url",
         ]
+
+    @extend_schema_field(OpenApiTypes.URI)
+    def get_file_url(self, image) -> str:
+        url = reverse("task-image-file", kwargs={"image_id": image.pk})
+        request = self.context.get("request")
+        return request.build_absolute_uri(url) if request else url
+
+
+class TaskImageFrameResponseSerializer(serializers.Serializer):
+    task_id = serializers.UUIDField()
+    ordinal = serializers.IntegerField()
+    total_images = serializers.IntegerField()
+    previous_ordinal = serializers.IntegerField(allow_null=True)
+    next_ordinal = serializers.IntegerField(allow_null=True)
+    image = ImageReadSerializer()
+    annotations = AnnotationReadSerializer(many=True)
+
+
 class ImageUploadResponseSerializer(serializers.Serializer):
     images = ImageReadSerializer(many=True)
-    task_status = serializers.ChoiceField(choices=Task.Status.choices)   
+    task_status = serializers.ChoiceField(choices=Task.Status.choices)
