@@ -11,6 +11,7 @@ from PIL import Image as PILImage
 from rest_framework import generics, serializers, status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.renderers import BaseRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -25,6 +26,15 @@ from .serializers import (
     TaskImageFrameResponseSerializer,
     TaskReadSerializer,
 )
+
+
+class ImageFileRenderer(BaseRenderer):
+    media_type = "image/*"
+    format = "image"
+    charset = None
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        return data
 
 
 class TaskCreateView(generics.CreateAPIView):
@@ -207,6 +217,7 @@ class ImageFileView(APIView):
     """Stream a stored image only to its task owner."""
 
     permission_classes = [IsAuthenticated]
+    renderer_classes = [ImageFileRenderer]
 
     @extend_schema(responses={(200, "image/*"): bytes})
     def get(self, request, image_id):
