@@ -11,7 +11,7 @@ from PIL import Image as PILImage
 from rest_framework import generics, serializers, status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.renderers import BaseRenderer
+from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -218,6 +218,15 @@ class ImageFileView(APIView):
 
     permission_classes = [IsAuthenticated]
     renderer_classes = [ImageFileRenderer]
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        if isinstance(response, Response) and response.status_code >= 400:
+            json_renderer = JSONRenderer()
+            response.accepted_renderer = json_renderer
+            response.accepted_media_type = json_renderer.media_type
+            response.renderer_context["response"] = response
+        return response
 
     @extend_schema(responses={(200, "image/*"): bytes})
     def get(self, request, image_id):
