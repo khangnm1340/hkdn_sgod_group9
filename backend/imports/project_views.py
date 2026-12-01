@@ -1,0 +1,254 @@
+"""CVAT-style project dataset API (docs/database-and-api-spec.md section 13).
+
+    GET  /server/annotation/formats/                 importers + exporters
+    GET  /projects/            POST /projects/       list / create (name, description, labels)
+    GET  /projects/{id}/
+    POST /projects/{id}/dataset/import/?format=&filename=   multipart "file"  -> 202 {rq_id}
+    POST /projects/{id}/dataset/export/?format=&save_images=&filename=        -> 202 {rq_id}
+    GET  /projects/{id}/dataset/download/?rq_id=      the finished export ZIP
+    GET  /requests/            GET /requests/{rq_id}/ status, progress, result_url
+
+Like CVAT, import and export run in the background: the client polls
+``/requests/{rq_id}/`` until ``status`` is ``finished`` or ``failed``.
+"""
+
+import io
+import os
+import re
+import unicodedata
+
+from django.conf import settings
+from django.http import FileResponse, Http404
+from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from datasets import repo
+from datasets.views import DatasetDetailView, DatasetListView, dataset_json, member_dataset
+from store.objects import ObjectNotFound, get_store
+
+from . import rq
+from .views import _zip_from_loose_files as zip_from_loose_files
+from .services import EXPORT_FORMATS, FMT_COCO, FMT_LABEL_SPACE, IMPORT_FORMATS
+
+FORMAT_INFO = {
+    FMT_LABEL_SPACE: {"ext": "ZIP", "description": "images/… + annotations.json (annotation-platform v1)"},
+    FMT_COCO: {"ext": "ZIP", "description": "images/… + annotations/instances_default.json"},
+    "CVAT 1.1": {"ext": "ZIP", "description": "images/… + annotations.xml (CVAT for images 1.1)"},
+    "YOLO 1.1": {"ext": "ZIP", "description": "obj.names + obj_train_data/<ảnh> + <ảnh>.txt (OCR mất chữ)"},
+    "Pascal VOC 1.1": {"ext": "ZIP", "description": "JPEGImages/… + Annotations/*.xml + labelmap.txt"},
+}
+AUTO = {"name": "auto", "ext": "ZIP, JPG, PNG",
+        "description": "Tự nhận diện format theo tên tệp trong ZIP; 1 ảnh lẻ → import ảnh chưa có nhãn"}
+IMAGE_EXT = (".jpg", ".jpeg", ".png")
+
+
+def _error(status, code, message, **extra):
+    body = {"code": code, "message": message, **extra}
+    return Response({"error": body}, status=status)
+
+
+def _iso(t):
+    return t.isoformat().replace("+00:00", "Z") if t else None
+
+
+def request_json(doc: dict) -> dict:
+    op = doc["operation"]
+    result_url = None
+    if op["type"] == rq.EXPORT_DATASET and doc["status"] == rq.FINISHED and doc.get("result_key"):
+        result_url = f"/api/v1/projects/{op['project_id']}/dataset/download/?rq_id={doc['_id']}"
+    return {
+        "id": doc["_id"],
+        "status": doc["status"],
+        "progress": doc.get("progress", 0),
+        "message": doc.get("message", ""),
+        "operation": op,
+        "created_date": _iso(doc.get("created_date")),
+        "started_date": _iso(doc.get("started_date")),
+        "finished_date": _iso(doc.get("finished_date")),
+        "expiry_date": _iso(doc.get("expiry_date")),
+        "result_url": result_url,
+        "result_id": doc.get("result_id"),
+        "report": doc.get("report"),
+    }
+
+
+class AboutView(APIView):
+    """Like CVAT's /api/server/about: which backend, database and file storage answer."""
+
+    def get(self, request):
+        from django.db import connection
+
+        from store.objects import check
+        status = check()
+        db = connection.settings_dict
+        name = {"postgresql": "PostgreSQL", "sqlite3": "SQLite"}.get(connection.vendor, connection.vendor)
+        where = f"{db.get('HOST') or 'localhost'}:{db.get('PORT') or '5432'}/{db.get('NAME')}" \
+            if connection.vendor == "postgresql" else str(db.get("NAME"))
+        storage = ("memory (tests)" if settings.STORAGE_BACKEND == "memory" else f"local: {settings.STORAGE_DIR}")
+        return Response({
+            "name": "Label Space", "version": "postgres-local-1", "pid": os.getpid(),
+            "database": f"{name} ({where})",
+            "storage": storage + ("" if status == "ok" else f" — {status}"),
+        })
+
+
+class FormatsView(APIView):
+    def get(self, request):
+        return Response({
+            "importers": [AUTO] + [{"name": n, **FORMAT_INFO[n]} for n in IMPORT_FORMATS],
+            "exporters": [{"name": n, **FORMAT_INFO[n]} for n in EXPORT_FORMATS],
+        })
+
+
+class ProjectListCreateView(DatasetListView):
+    def post(self, request):
+        name = str(request.data.get("name") or "").strip()
+        if not name or len(name) > 150:
+            return _error(400, "validation_error", "Tên project là bắt buộc (tối đa 150 ký tự).", field="name")
+        raw = request.data.get("labels")
+        # Like CVAT, a project may start without labels; the first imported dataset brings them.
+        labels, problem = ([], None) if raw in (None, []) else repo.clean_labels(raw)
+        if problem:
+            return _error(400, "validation_error", problem, field="labels")
+        description = str(request.data.get("description") or "")[:2000]
+        doc = repo.create_dataset(name, description, request.user.id, labels=labels)
+        return Response(dataset_json(doc, request.user.id, repo.dataset_stats([doc["_id"]])), status=201)
+
+
+class ProjectDetailView(DatasetDetailView):
+    pass
+
+
+MEMORY_HINT = (f" [backend PID {os.getpid()}]"
+               " Nếu có 2 backend cùng chạy cổng 8000 (Windows cho phép), mỗi request rơi vào một process khác nhau.")
+
+
+class ProjectNotFound(Exception):
+    pass
+
+
+def project_for(request, project_id) -> dict:
+    """member_dataset() with a clear message instead of DRF's bare "Not found."."""
+    try:
+        return member_dataset(request.user, project_id)
+    except Http404:
+        raise ProjectNotFound() from None
+
+
+def _project_404(project_id):
+    return _error(404, "project_not_found",
+                  f"Không tìm thấy project {project_id} (không tồn tại hoặc bạn không phải thành viên)." + MEMORY_HINT)
+
+
+def _filename(raw: str, default: str) -> str:
+    """File-name safe text; Vietnamese accents are dropped ("Văn bản" -> "Van-ban")."""
+    text = unicodedata.normalize("NFD", (raw or "").replace("đ", "d").replace("Đ", "D"))
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-.")[:100]
+    return name or default
+
+
+class ProjectDatasetImportView(APIView):
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, project_id):
+        try:
+            dataset = project_for(request, project_id)
+        except ProjectNotFound:
+            return _project_404(project_id)
+        if not rq.can_import(dataset, request.user.id):
+            return _error(403, "permission_denied", "Reviewer không được import dataset.")
+        fmt = request.query_params.get("format") or "auto"
+        if fmt != "auto" and fmt not in IMPORT_FORMATS:
+            return _error(405, "format_not_available", f'Format "{fmt}" không được hỗ trợ để import.')
+        upload = request.FILES.get("file")
+        loose = request.FILES.getlist("files")
+        if upload is None and len(loose) == 1:
+            upload = loose[0]
+        if upload is None or len(loose) > 1:
+            return _error(400, "validation_error", "Hãy chọn đúng 1 tệp: một file .zip hoặc một ảnh JPG/PNG.")
+        if upload.size > settings.IMPORT_MAX_ZIP_BYTES:
+            return _error(400, "archive_too_large", "Dung lượng tải lên vượt giới hạn cho phép.")
+        lower = upload.name.lower()
+        if lower.endswith(IMAGE_EXT):
+            # One image -> a Label Space ZIP with just that image (no annotations yet).
+            upload, _name = zip_from_loose_files([upload])
+            fmt = FMT_LABEL_SPACE
+        elif not lower.endswith(".zip"):
+            return _error(400, "unsupported_file", "Chỉ nhận 1 file .zip hoặc 1 ảnh JPG/PNG.")
+        rq.purge_expired()
+        upload.seek(0)
+        doc = rq.enqueue_import(dataset, request.user.id, fmt,
+                                request.query_params.get("filename") or upload.name, upload.read())
+        return Response({"rq_id": doc["_id"]}, status=202)
+
+
+class ProjectDatasetExportView(APIView):
+    def post(self, request, project_id):
+        try:
+            dataset = project_for(request, project_id)
+        except ProjectNotFound:
+            return _project_404(project_id)
+        fmt = request.query_params.get("format") or FMT_LABEL_SPACE
+        if fmt not in EXPORT_FORMATS:
+            return _error(405, "format_not_available", f'Format "{fmt}" không được hỗ trợ để export.')
+        save_images = request.query_params.get("save_images", "false").lower() in ("1", "true", "yes")
+        default = f"{dataset['name']}-{fmt.split()[0].lower()}{'-images' if save_images else ''}"
+        filename = _filename(request.query_params.get("filename", ""), _filename(default, "dataset"))
+        if not filename.lower().endswith(".zip"):
+            filename += ".zip"
+        rq.purge_expired()
+        doc = rq.enqueue_export(dataset, request.user.id, fmt, save_images, filename)
+        return Response({"rq_id": doc["_id"]}, status=202)
+
+
+class ProjectDatasetDownloadView(APIView):
+    def get(self, request, project_id):
+        member_dataset(request.user, project_id)
+        doc = rq.get_request(request.user.id, request.query_params.get("rq_id", ""))
+        if doc is None or doc["operation"].get("project_id") != str(project_id) \
+                or doc["operation"]["type"] != rq.EXPORT_DATASET:
+            raise Http404
+        if doc["status"] != rq.FINISHED or not doc.get("result_key"):
+            return _error(400, "not_ready", "Export chưa hoàn tất.")
+        try:
+            data = get_store().get(doc["result_key"])
+        except ObjectNotFound:
+            return _error(410, "expired", "File export đã hết hạn, hãy export lại.")
+        return FileResponse(io.BytesIO(data), as_attachment=True, filename=doc["operation"]["filename"],
+                            content_type="application/zip")
+
+
+class RequestListView(APIView):
+    def get(self, request):
+        return Response({"results": [request_json(d) for d in rq.list_requests(request.user.id)]})
+
+
+class RequestDetailView(APIView):
+    def get(self, request, rq_id):
+        doc = rq.get_request(request.user.id, rq_id)
+        if doc is None:
+            return _error(404, "request_not_found", f"Không tìm thấy request {rq_id}." + MEMORY_HINT)
+        return Response(request_json(doc))
+
+
+class JobDatasetExportView(APIView):
+    """POST /jobs/{id}/dataset/export/?format=&save_images=&filename= -> 202 {rq_id} (only the job's images)."""
+
+    def post(self, request, job_id):
+        found = repo.job_for(request.user.id, job_id)
+        if found is None:
+            return _error(404, "job_not_found", f"Không tìm thấy job {job_id} (hoặc bạn không thuộc project của job).")
+        job, dataset = found
+        fmt = request.query_params.get("format") or FMT_LABEL_SPACE
+        if fmt not in EXPORT_FORMATS:
+            return _error(405, "format_not_available", f'Format "{fmt}" không được hỗ trợ để export.')
+        save_images = request.query_params.get("save_images", "false").lower() in ("1", "true", "yes")
+        default = f"{dataset['name']}-job-{job.get('seq', '')}-{fmt.split()[0].lower()}{'-images' if save_images else ''}"
+        filename = _filename(request.query_params.get("filename", ""), _filename(default, "job"))
+        if not filename.lower().endswith(".zip"):
+            filename += ".zip"
+        rq.purge_expired()
+        doc = rq.enqueue_export(dataset, request.user.id, fmt, save_images, filename, job=job)
+        return Response({"rq_id": doc["_id"]}, status=202)

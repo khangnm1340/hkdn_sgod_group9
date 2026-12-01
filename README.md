@@ -6,6 +6,29 @@ The project is being developed as a modular monolith: one React frontend, one Dj
 
 > **Project status:** Initial development / MVP. Features listed below describe the intended scope; they should not be considered implemented until their issues are completed and merged.
 
+## Storage and quick start (current)
+
+All data lives in **PostgreSQL** (users, projects, members, image metadata, annotations, jobs, import batches, background import/export requests) and every file in a **local folder** `backend/storage/` (original images, staged import ZIPs, a JSON copy of each image's annotations, export ZIPs). No MongoDB or MinIO is needed. The image editor uses **Three.js**. Details: `docs/database-and-api-spec.md` section 11.
+
+```bash
+cp .env.example .env                      # PowerShell: copy .env.example .env
+docker compose up -d db                   # PostgreSQL 17 (or use a PostgreSQL you installed yourself)
+
+cd backend
+uv sync
+uv run python manage.py migrate           # creates every table in PostgreSQL
+uv run python manage.py createsuperuser
+uv run python manage.py runserver
+
+cd ../frontend
+npm install
+npm run dev                               # http://localhost:5173
+```
+
+Without Docker: install PostgreSQL, create the database and user from `.env` (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`), and keep `DATABASE_URL` pointing at it. For a quick try without PostgreSQL set `DATABASE_URL=sqlite:///db.sqlite3`. Files go to `STORAGE_DIR` (default `backend/storage/`). Tests: `uv run pytest` (files are kept in memory during tests).
+
+The sections below describe the original plan and are partly out of date.
+
 ## Contents
 
 - [Project goals](#project-goals)
