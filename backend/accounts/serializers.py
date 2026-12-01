@@ -81,12 +81,6 @@ class RegisterSerializer(serializers.ModelSerializer):
         return User.objects.create_user(**validated_data)
 
 
-class UserBasicSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = User
-        fields = ("id", "email", "first_name", "last_name")
-        read_only_fields = ("id", "email", "first_name", "last_name")
-
 
 class UserSelfSerializer(serializers.ModelSerializer):
     groups = serializers.SerializerMethodField()
@@ -185,10 +179,6 @@ class PasswordChangeSerializer(serializers.Serializer):
         user.set_password(self.validated_data["new_password"])
         user.save()
         return user
-
-
-class ChangePasswordSerializer(PasswordChangeSerializer):
-    pass
 
 
 class PasswordResetRequestSerializer(serializers.Serializer):

@@ -5,11 +5,10 @@ Unit tests cho OPA Evaluator và DRF HasOPAPermission bridge.
 import uuid
 from types import SimpleNamespace
 
-from rest_framework.test import APIRequestFactory
-from rest_framework.views import APIView
-
 from authentication.policies.opa_evaluator import OPAEvaluator
 from authentication.policies.permissions import HasOPAPermission
+from rest_framework.test import APIRequestFactory
+from rest_framework.views import APIView
 
 
 def make_user(
