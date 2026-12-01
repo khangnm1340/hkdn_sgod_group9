@@ -2,10 +2,14 @@ from django.urls import path
 
 from .views import (
     ImageFileView,
+    JobAnnotationListView,
+    JobDetailView,
+    JobImageListView,
     TaskCreateView,
     TaskDetailView,
     TaskImageByOrdinalView,
     TaskImageUploadView,
+    TaskJobListCreateView,
 )
 
 urlpatterns = [
@@ -14,6 +18,26 @@ urlpatterns = [
         "tasks/<uuid:pk>/",
         TaskDetailView.as_view(),
         name="task-detail",
+    ),
+    path(
+        "tasks/<uuid:task_id>/jobs/",
+        TaskJobListCreateView.as_view(),
+        name="task-job-list-create",
+    ),
+    path(
+        "jobs/<uuid:job_id>/",
+        JobDetailView.as_view(),
+        name="job-detail",
+    ),
+    path(
+        "jobs/<uuid:job_id>/images/",
+        JobImageListView.as_view(),
+        name="job-image-list",
+    ),
+    path(
+        "jobs/<uuid:job_id>/annotations/",
+        JobAnnotationListView.as_view(),
+        name="job-annotation-list",
     ),
     path(
         "tasks/<uuid:task_id>/images/<int:ordinal>/",

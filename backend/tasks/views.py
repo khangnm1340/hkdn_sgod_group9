@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from django.core.files.storage import default_storage
 from django.db import transaction
+from django.db.models import Q
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
@@ -15,13 +16,17 @@ from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from annotations.models import Annotation
 from annotations.serializers import AnnotationReadSerializer
 
-from .models import Image, Task
+from .models import Image, Job, Task
 from .serializers import (
     ImageReadSerializer,
     ImageUploadResponseSerializer,
     ImageUploadSerializer,
+    JobAnnotationsResponseSerializer,
+    JobCreateSerializer,
+    JobReadSerializer,
     TaskCreateSerializer,
     TaskImageFrameResponseSerializer,
     TaskReadSerializer,
@@ -52,6 +57,110 @@ class TaskDetailView(generics.RetrieveAPIView):
 
     def get_queryset(self):
         return Task.objects.filter(owner=self.request.user)
+
+
+class TaskJobListCreateView(APIView):
+    """List a task owner's jobs or create a job from selected task images."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: JobReadSerializer(many=True)})
+    def get(self, request, task_id):
+        task = get_object_or_404(Task, pk=task_id)
+        jobs = Job.objects.filter(task=task)
+        if task.owner_id != request.user.pk:
+            jobs = jobs.filter(assignee=request.user)
+            if not jobs.exists():
+                raise Http404
+
+        return Response(
+            JobReadSerializer(
+                jobs.prefetch_related("images").select_related("assignee"),
+                many=True,
+                context={"request": request},
+            ).data
+        )
+
+    @extend_schema(
+        request=JobCreateSerializer,
+        responses={201: JobReadSerializer},
+    )
+    def post(self, request, task_id):
+        task = get_object_or_404(Task, pk=task_id, owner=request.user)
+        serializer = JobCreateSerializer(
+            data=request.data,
+            context={"task": task},
+        )
+        serializer.is_valid(raise_exception=True)
+        job = serializer.save()
+        return Response(
+            JobReadSerializer(job, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+def get_accessible_job(request, job_id):
+    return get_object_or_404(
+        Job.objects.filter(
+            Q(task__owner=request.user) | Q(assignee=request.user)
+        ).distinct(),
+        pk=job_id,
+    )
+
+
+class JobDetailView(APIView):
+    """Return job metadata and the first image for opening the workspace."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: JobReadSerializer})
+    def get(self, request, job_id):
+        job = get_accessible_job(request, job_id)
+        return Response(
+            JobReadSerializer(
+                job,
+                context={"request": request},
+            ).data
+        )
+
+
+class JobImageListView(APIView):
+    """Return the images assigned to a job, in ordinal order."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: ImageReadSerializer(many=True)})
+    def get(self, request, job_id):
+        job = get_accessible_job(request, job_id)
+        images = job.images.order_by("ordinal")
+        return Response(
+            ImageReadSerializer(
+                images,
+                many=True,
+                context={"request": request},
+            ).data
+        )
+
+
+class JobAnnotationListView(APIView):
+    """Return annotations attached to the images assigned to this job."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: JobAnnotationsResponseSerializer})
+    def get(self, request, job_id):
+        job = get_accessible_job(request, job_id)
+        annotation_rows = Annotation.objects.filter(image__jobs=job).select_related(
+            "label",
+            "created_by",
+        )
+        return Response({
+            "job_id": job.pk,
+            "annotations": AnnotationReadSerializer(
+                annotation_rows,
+                many=True,
+            ).data,
+        })
 
 
 class TaskImageUploadView(APIView):
@@ -214,7 +323,7 @@ class TaskImageByOrdinalView(APIView):
 
 
 class ImageFileView(APIView):
-    """Stream a stored image only to its task owner."""
+    """Stream a stored image to its task owner or an assigned job member."""
 
     permission_classes = [IsAuthenticated]
     renderer_classes = [ImageFileRenderer]
@@ -231,9 +340,10 @@ class ImageFileView(APIView):
     @extend_schema(responses={(200, "image/*"): bytes})
     def get(self, request, image_id):
         image = get_object_or_404(
-            Image.objects.select_related("task"),
+            Image.objects.filter(
+                Q(task__owner=request.user) | Q(jobs__assignee=request.user)
+            ).select_related("task").distinct(),
             pk=image_id,
-            task__owner=request.user,
         )
         try:
             image_file = default_storage.open(image.relative_path, "rb")
