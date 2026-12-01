@@ -1,9 +1,13 @@
 from django.urls import path
 
 from .views import (
+    AdminUserDeleteView,
+    AdminUserListView,
+    AssignRoleView,
     AuthRulesView,
     LoginView,
     LogoutView,
+    MockOPACheckView,
     PasswordChangeView,
     PasswordResetConfirmView,
     PasswordResetRequestView,
@@ -18,4 +22,8 @@ urlpatterns = [
     path("password/reset", PasswordResetRequestView.as_view(), name="auth_password_reset"),
     path("password/reset/confirm", PasswordResetConfirmView.as_view(), name="auth_password_reset_confirm"),
     path("rules", AuthRulesView.as_view(), name="auth_rules"),
+    path("mock-check", MockOPACheckView.as_view(), name="auth_mock_check"),
+    path("assign-role", AssignRoleView.as_view(), name="auth_assign_role"),
+    path("users", AdminUserListView.as_view(), name="auth_user_list"),
+    path("users/<str:user_id>", AdminUserDeleteView.as_view(), name="auth_user_delete"),
 ]

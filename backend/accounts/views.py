@@ -240,3 +240,157 @@ class AuthRulesView(APIView):
         from authentication.policies.rules_service import get_user_rules
         rules = get_user_rules(request.user)
         return Response(rules, status=status.HTTP_200_OK)
+
+
+class MockOPACheckView(APIView):
+    """
+    Endpoint demo để kiểm thử nhanh OPA phân quyền với mock resource/action.
+    Trả về 200 OK nếu ALLOW, hoặc 403 Forbidden nếu DENY.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        from authentication.policies.opa_evaluator import OPAEvaluator
+
+        action = request.data.get("action", "view")
+        resource = request.data.get("resource", {})
+        opa_input = OPAEvaluator.prepare_input(
+            user=request.user,
+            action=action,
+            resource=resource,
+        )
+        allowed = OPAEvaluator.evaluate(
+            user=request.user,
+            action=action,
+            resource=resource,
+        )
+        if allowed:
+            return Response(
+                {
+                    "allowed": True,
+                    "detail": "ALLOW: Được phép truy cập.",
+                    "input": opa_input,
+                },
+                status=status.HTTP_200_OK,
+            )
+        return Response(
+            {
+                "allowed": False,
+                "detail": "DENY: Không có quyền truy cập (403 Forbidden).",
+                "input": opa_input,
+            },
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+
+class AssignRoleView(APIView):
+    """
+    Gán danh sách role (Django Groups) cho user theo email.
+    Chỉ Admin (is_staff / is_superuser) mới có quyền gọi.
+    """
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request, *args, **kwargs):
+        from django.contrib.auth import get_user_model
+        from django.contrib.auth.models import Group
+
+        email = request.data.get("email", "").strip()
+        roles = request.data.get("roles", [])
+
+        if not email or not isinstance(roles, list):
+            return Response(
+                {"detail": "Cần truyền 'email' (string) và 'roles' (list)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        User = get_user_model()
+        user = User.objects.filter(email=email).first()
+        if not user:
+            return Response(
+                {"detail": f"Không tìm thấy user với email: {email}"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        group_objs = []
+        clean_roles = []
+        for role_name in roles:
+            name = str(role_name).strip()
+            if name:
+                group, _ = Group.objects.get_or_create(name=name)
+                group_objs.append(group)
+                clean_roles.append(name)
+
+        user.groups.set(group_objs)
+
+        if "is_staff" in request.data:
+            user.is_staff = bool(request.data["is_staff"])
+        if "is_active" in request.data:
+            user.is_active = bool(request.data["is_active"])
+        user.save()
+
+        return Response(
+            {
+                "email": user.email,
+                "roles": clean_roles,
+                "is_staff": user.is_staff,
+                "is_active": user.is_active,
+                "detail": "Cập nhật quyền và trạng thái tài khoản thành công.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class AdminUserListView(APIView):
+    """
+    Liệt kê danh sách tài khoản trong hệ thống (chỉ Admin).
+    """
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        users = User.objects.prefetch_related("groups").order_by("id")
+        data = [
+            {
+                "id": str(u.id),
+                "email": u.email,
+                "first_name": u.first_name,
+                "last_name": u.last_name,
+                "is_staff": u.is_staff,
+                "is_superuser": u.is_superuser,
+                "is_active": u.is_active,
+                "roles": list(u.groups.values_list("name", flat=True)),
+            }
+            for u in users
+        ]
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class AdminUserDeleteView(APIView):
+    """
+    Xóa tài khoản theo ID (chỉ Admin).
+    """
+    permission_classes = [permissions.IsAdminUser]
+
+    def delete(self, request, user_id, *args, **kwargs):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        user = User.objects.filter(id=user_id).first()
+        if not user:
+            return Response(
+                {"detail": f"Không tìm thấy user với id: {user_id}"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if str(user.id) == str(request.user.id):
+            return Response(
+                {"detail": "Không thể tự xóa tài khoản đang đăng nhập."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        email = user.email
+        user.delete()
+        return Response(
+            {"detail": f"Đã xóa tài khoản {email}."},
+            status=status.HTTP_200_OK,
+        )

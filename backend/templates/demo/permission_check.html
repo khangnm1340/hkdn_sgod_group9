@@ -42,6 +42,40 @@
     <div id="selfOutput" style="display:none; margin-top:15px;">
       <pre><code id="selfJson"></code></pre>
     </div>
+
+    <hr style="margin: 20px 0; border: none; border-top: 1px solid #e2e8f0;"/>
+
+    <h4>Mock Access Data (Test OPA Allow / Deny)</h4>
+    <div class="form-group">
+      <label for="mockAction">Action</label>
+      <select id="mockAction">
+        <option value="view">view</option>
+        <option value="create">create</option>
+        <option value="update">update</option>
+        <option value="delete">delete</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label for="mockResourceType">Resource Type</label>
+      <select id="mockResourceType">
+        <option value="job">job</option>
+        <option value="task">task</option>
+        <option value="project">project</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label for="mockOwnerId">Resource Owner ID (để trống nếu không phải của mình)</label>
+      <input id="mockOwnerId" type="text" placeholder="vd: 999 hoặc UUID của user khác" />
+    </div>
+    <div class="form-group">
+      <label for="mockAssigneeId">Resource Assignee ID (để trống nếu chưa phân công)</label>
+      <input id="mockAssigneeId" type="text" placeholder="vd: 999 hoặc UUID của user được giao" />
+    </div>
+    <button onclick="mockAccessCheck()">Mock Access Data (/api/auth/mock-check)</button>
+    <div id="mockDecision" class="decision" style="display:none;"></div>
+    <div id="mockOutput" style="display:none; margin-top:12px;">
+      <pre><code id="mockJson"></code></pre>
+    </div>
   </div>
 
   <script>
@@ -69,6 +103,48 @@
       } else {
         code.innerText = 'Chưa đăng nhập (HTTP ' + res.status + ')';
       }
+    }
+
+    function getCookie(name) {
+      const match = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
+      return match ? decodeURIComponent(match[2]) : '';
+    }
+
+    async function mockAccessCheck() {
+      const action = document.getElementById('mockAction').value;
+      const type = document.getElementById('mockResourceType').value;
+      const ownerId = document.getElementById('mockOwnerId').value.trim() || null;
+      const assigneeId = document.getElementById('mockAssigneeId').value.trim() || null;
+
+      const res = await fetch('/api/auth/mock-check', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRFToken': getCookie('csrftoken'),
+        },
+        body: JSON.stringify({
+          action,
+          resource: { type, owner_id: ownerId, assignee_id: assigneeId },
+        }),
+      });
+
+      const decisionBox = document.getElementById('mockDecision');
+      const outputBox = document.getElementById('mockOutput');
+      const code = document.getElementById('mockJson');
+
+      decisionBox.style.display = 'block';
+      outputBox.style.display = 'block';
+
+      const data = await res.json().catch(() => ({ detail: 'HTTP ' + res.status }));
+      if (res.ok) {
+        decisionBox.className = 'decision allow';
+        decisionBox.innerText = 'ALLOW (HTTP ' + res.status + ')';
+      } else {
+        decisionBox.className = 'decision deny';
+        decisionBox.innerText = 'DENY (HTTP ' + res.status + ')';
+      }
+      code.innerText = JSON.stringify(data, null, 2);
     }
   </script>
 </body>
