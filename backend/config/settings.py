@@ -190,6 +190,28 @@ CORS_EXPOSE_HEADERS = ["Content-Type", "X-CSRFToken"]
 # OPA Service URL (optional; defaults to None for Local In-Memory Evaluator)
 OPA_URL = env("OPA_URL", default=None)
 
+# Frontend & Email (SMTP) Settings
+FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173")
+
+MAILERS = {
+    "default": {
+        "BACKEND": env(
+            "EMAIL_BACKEND",
+            default="django.core.mail.backends.console.EmailBackend",
+        ),
+        "HOST": env("EMAIL_HOST", default="smtp.gmail.com"),
+        "PORT": env.int("EMAIL_PORT", default=587),
+        "USE_TLS": env.bool("EMAIL_USE_TLS", default=True),
+        "USE_SSL": env.bool("EMAIL_USE_SSL", default=False),
+        "HOST_USER": env("EMAIL_HOST_USER", default=""),
+        "HOST_PASSWORD": env("EMAIL_HOST_PASSWORD", default=""),
+    }
+}
+DEFAULT_FROM_EMAIL = env(
+    "DEFAULT_FROM_EMAIL",
+    default=env("EMAIL_HOST_USER", default="") or "noreply@sgod-platform.local",
+)
+
 SPECTACULAR_SETTINGS = {
     "TITLE": "SGOD Platform API",
     "DESCRIPTION": "OCR & Face Annotation Platform API Documentation",

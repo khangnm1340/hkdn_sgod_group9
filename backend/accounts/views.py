@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import logging
+
+from django.conf import settings
 from django.contrib.auth import login as auth_login
 from django.contrib.auth import logout as auth_logout
 from django.contrib.auth import update_session_auth_hash
@@ -13,6 +16,8 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
+
+logger = logging.getLogger(__name__)
 from rest_framework.views import APIView
 
 from .serializers import (
@@ -185,14 +190,23 @@ class PasswordResetRequestView(APIView):
             if user.is_active:
                 uid = urlsafe_base64_encode(force_bytes(user.pk))
                 token = default_token_generator.make_token(user)
-                reset_url = f"/auth/password/reset/confirm?uid={uid}&token={token}"
-                send_mail(
-                    subject="[SGOD Platform] Khôi phục mật khẩu",
-                    message=f"Xin chào,\n\nBạn vừa yêu cầu đặt lại mật khẩu. Vui lòng truy cập đường dẫn sau để tạo mật khẩu mới:\n{reset_url}\n\nNếu bạn không yêu cầu, vui lòng bỏ qua email này.",
-                    from_email=None,
-                    recipient_list=[user.email],
-                    fail_silently=True,
-                )
+                frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
+                reset_url = f"{frontend_url}/auth/password/reset/confirm?uid={uid}&token={token}"
+                try:
+                    send_mail(
+                        subject="[SGOD Platform] Khôi phục mật khẩu",
+                        message=(
+                            "Xin chào,\n\n"
+                            "Bạn vừa yêu cầu đặt lại mật khẩu. Vui lòng truy cập đường dẫn sau để tạo mật khẩu mới:\n"
+                            f"{reset_url}\n\n"
+                            "Nếu bạn không yêu cầu, vui lòng bỏ qua email này."
+                        ),
+                        from_email=getattr(settings, "DEFAULT_FROM_EMAIL", None),
+                        recipient_list=[user.email],
+                        fail_silently=False,
+                    )
+                except Exception:
+                    logger.exception("Failed to send password reset email to user_id=%s", user.pk)
         except user_model.DoesNotExist:
             pass  # User enumeration defense
 
