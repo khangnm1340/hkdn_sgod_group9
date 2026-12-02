@@ -34,7 +34,7 @@ function makeAxiosError(
 }
 
 test('apiClient is configured for Django session cookie and CSRF header', () => {
-  assert.equal(apiClient.defaults.baseURL, '/api/v1');
+  assert.equal(apiClient.defaults.baseURL, '/api');
   assert.equal(apiClient.defaults.withCredentials, true);
   assert.equal(apiClient.defaults.xsrfCookieName, 'csrftoken');
   assert.equal(apiClient.defaults.xsrfHeaderName, 'X-CSRFToken');
@@ -60,7 +60,7 @@ test('getApiErrorMessage extracts DRF detail, field errors, and network fallback
   );
 });
 
-test('401 response interceptor invokes handler except on bootstrap GET /auth/me/ and /auth/login/', async () => {
+test('401 response interceptor invokes handler except on bootstrap GET /users/self and /auth/login', async () => {
   let calls = 0;
   setUnauthorizedHandler(() => {
     calls += 1;
@@ -68,21 +68,21 @@ test('401 response interceptor invokes handler except on bootstrap GET /auth/me/
 
   try {
     await assert.rejects(() =>
-      apiClient.get('/auth/me/', {
+      apiClient.get('/users/self', {
         adapter: async (cfg) => Promise.reject(makeAxiosError(401, {}, cfg)),
       }),
     );
     assert.equal(calls, 0);
 
     await assert.rejects(() =>
-      apiClient.post('/auth/login/', {}, {
+      apiClient.post('/auth/login', {}, {
         adapter: async (cfg) => Promise.reject(makeAxiosError(401, {}, cfg)),
       }),
     );
     assert.equal(calls, 0);
 
     await assert.rejects(() =>
-      apiClient.patch('/auth/me/', {}, {
+      apiClient.patch('/users/self', {}, {
         adapter: async (cfg) => Promise.reject(makeAxiosError(401, {}, cfg)),
       }),
     );

@@ -59,16 +59,21 @@ export function validateRegister(
 
 export interface ProfileErrors {
   firstName?: string;
+  oldPassword?: string;
   password?: string;
 }
 
 export function validateProfile(
   firstName: string,
   newPassword: string,
+  oldPassword = '',
 ): ProfileErrors {
   const errors: ProfileErrors = {};
   if (!firstName.trim()) errors.firstName = 'First name is required.';
   if (newPassword) {
+    if (!oldPassword) {
+      errors.oldPassword = 'Please enter your current password.';
+    }
     const passwordError = validateNewPassword(newPassword);
     if (passwordError) errors.password = passwordError;
   }

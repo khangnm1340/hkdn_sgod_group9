@@ -31,12 +31,15 @@ test('validateRegister enforces first name, valid email, and non-blank >=8 char 
   assert.deepEqual(validateRegister('Alex', 'alex@example.com', 'secure123'), {});
 });
 
-test('validateProfile allows empty password and validates non-empty password', () => {
+test('validateProfile allows empty password and validates non-empty password with current password', () => {
   assert.deepEqual(validateProfile('Alex', ''), {});
-  assert.deepEqual(validateProfile('  ', 'short'), {
+  assert.deepEqual(validateProfile('  ', 'short', 'oldpass123'), {
     firstName: 'First name is required.',
     password: 'Password must be at least 8 characters.',
   });
-  assert.equal(validateProfile('Alex', '        ').password, 'Password cannot be blank spaces.');
-  assert.deepEqual(validateProfile('Alex', 'newpass123'), {});
+  assert.deepEqual(validateProfile('Alex', 'newpass123', ''), {
+    oldPassword: 'Please enter your current password.',
+  });
+  assert.equal(validateProfile('Alex', '        ', 'oldpass123').password, 'Password cannot be blank spaces.');
+  assert.deepEqual(validateProfile('Alex', 'newpass123', 'oldpass123'), {});
 });

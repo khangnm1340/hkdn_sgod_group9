@@ -13,7 +13,9 @@ export function ProfileSettingsPage() {
 
   const [firstName, setFirstName] = useState(user?.first_name ?? '');
   const [lastName, setLastName] = useState(user?.last_name ?? '');
+  const [oldPassword, setOldPassword] = useState('');
   const [password, setPassword] = useState('');
+  const [showOldPassword, setShowOldPassword] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState<ProfileErrors>({});
   const [saved, setSaved] = useState(false);
@@ -23,7 +25,9 @@ export function ProfileSettingsPage() {
     onSuccess: (updatedUser) => {
       setFirstName(updatedUser.first_name);
       setLastName(updatedUser.last_name);
+      setOldPassword('');
       setPassword('');
+      setShowOldPassword(false);
       setShowPassword(false);
       setSaved(true);
     },
@@ -39,7 +43,7 @@ export function ProfileSettingsPage() {
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    const nextErrors = validateProfile(firstName, password);
+    const nextErrors = validateProfile(firstName, password, oldPassword);
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
       setSaved(false);
@@ -51,7 +55,7 @@ export function ProfileSettingsPage() {
     updateMutation.mutate({
       first_name: firstName.trim(),
       last_name: lastName.trim(),
-      ...(password ? { password } : {}),
+      ...(password ? { old_password: oldPassword, new_password: password } : {}),
     });
   };
 
@@ -129,8 +133,51 @@ export function ProfileSettingsPage() {
           </div>
 
           <div className="profile-field">
+            <label htmlFor="profile-old-password" className="profile-label">
+              Current Password
+            </label>
+            <div className="profile-input-wrap">
+              <input
+                id="profile-old-password"
+                name="oldPassword"
+                type={showOldPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                placeholder="Required only when changing password"
+                aria-invalid={Boolean(errors.oldPassword)}
+                aria-describedby={errors.oldPassword ? 'profile-old-password-error' : undefined}
+                value={oldPassword}
+                onChange={(event) => {
+                  setOldPassword(event.target.value);
+                  if (errors.oldPassword) setErrors((prev) => ({ ...prev, oldPassword: undefined }));
+                  if (saved) setSaved(false);
+                  if (updateMutation.isError) updateMutation.reset();
+                }}
+                className={`profile-input profile-input--password${errors.oldPassword ? ' profile-input--error' : ''}`}
+              />
+              <button
+                type="button"
+                className="profile-eye-btn"
+                onClick={() => setShowOldPassword((prev) => !prev)}
+                aria-label={showOldPassword ? 'Hide current password' : 'Show current password'}
+                aria-pressed={showOldPassword}
+              >
+                {showOldPassword ? (
+                  <EyeOff size={18} aria-hidden="true" />
+                ) : (
+                  <Eye size={18} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            {errors.oldPassword && (
+              <p id="profile-old-password-error" className="profile-error-text" role="alert">
+                {errors.oldPassword}
+              </p>
+            )}
+          </div>
+
+          <div className="profile-field">
             <label htmlFor="profile-password" className="profile-label">
-              Change Password
+              New Password
             </label>
             <div className="profile-input-wrap">
               <input

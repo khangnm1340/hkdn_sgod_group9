@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  getCsrfApi,
+  changePasswordApi,
   getMeApi,
   loginApi,
   logoutApi,
@@ -53,12 +53,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true;
 
     const bootstrap = async () => {
-      // Both GET calls are independent; run concurrently to avoid a startup waterfall.
-      const [, meResult] = await Promise.allSettled([getCsrfApi(), getMeApi()]);
-      if (!active) return;
-
-      setUser(meResult.status === 'fulfilled' ? meResult.value : null);
-      setIsLoading(false);
+      try {
+        const me = await getMeApi();
+        if (!active) return;
+        setUser(me);
+      } catch {
+        if (!active) return;
+        setUser(null);
+      } finally {
+        if (active) setIsLoading(false);
+      }
     };
 
     void bootstrap();
@@ -75,13 +79,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const register = useCallback(async (payload: RegisterPayload) => {
-    const nextUser = await registerApi(payload);
+    await registerApi(payload);
+    const nextUser = await loginApi({
+      email: payload.email,
+      password: payload.password,
+    });
     setUser(nextUser);
     return nextUser;
   }, []);
 
   const updateProfile = useCallback(async (payload: UpdateProfilePayload) => {
-    const nextUser = await updateProfileApi(payload);
+    if (payload.new_password) {
+      await changePasswordApi({
+        old_password: payload.old_password ?? '',
+        new_password: payload.new_password,
+      });
+    }
+    await updateProfileApi({
+      first_name: payload.first_name,
+      last_name: payload.last_name,
+    });
+    const nextUser = await getMeApi();
     setUser(nextUser);
     return nextUser;
   }, []);

@@ -9,7 +9,7 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
 }
 
 export const apiClient = axios.create({
-  baseURL: '/api/v1',
+  baseURL: '/api',
   withCredentials: true,
   xsrfCookieName: 'csrftoken',
   xsrfHeaderName: 'X-CSRFToken',
@@ -23,8 +23,8 @@ apiClient.interceptors.response.use(
       const url = error.config?.url ?? '';
       const method = (error.config?.method ?? 'get').toLowerCase();
       // Ignore expected 401 responses during session bootstrap or credential login.
-      const isBootstrapMe = method === 'get' && url.includes('/auth/me/');
-      if (!isBootstrapMe && !url.includes('/auth/login/')) {
+      const isBootstrapMe = method === 'get' && url.includes('/users/self');
+      if (!isBootstrapMe && !url.includes('/auth/login')) {
         unauthorizedHandler?.();
       }
     }

@@ -22,39 +22,62 @@ export interface RegisterPayload {
 export interface UpdateProfilePayload {
   first_name?: string;
   last_name?: string;
-  password?: string;
+  old_password?: string;
+  new_password?: string;
 }
 
-export async function getCsrfApi(): Promise<void> {
-  await apiClient.get('/auth/csrf/');
+export interface ChangePasswordPayload {
+  old_password: string;
+  new_password: string;
+}
+
+export interface ConfirmPasswordResetPayload {
+  uid: string;
+  token: string;
+  new_password: string;
 }
 
 export async function getMeApi(): Promise<AuthUser> {
-  const { data } = await apiClient.get<AuthUser>('/auth/me/');
+  const { data } = await apiClient.get<AuthUser>('/users/self');
   return data;
 }
 
 export async function loginApi(payload: LoginPayload): Promise<AuthUser> {
-  const { data } = await apiClient.post<AuthUser>('/auth/login/', payload);
+  const { data } = await apiClient.post<AuthUser>('/auth/login', payload);
   return data;
 }
 
 export async function registerApi(payload: RegisterPayload): Promise<AuthUser> {
-  const { data } = await apiClient.post<AuthUser>('/auth/register/', payload);
+  const { data } = await apiClient.post<AuthUser>('/auth/register', payload);
   return data;
 }
 
 export async function logoutApi(): Promise<void> {
-  await apiClient.post('/auth/logout/');
+  await apiClient.post('/auth/logout');
 }
 
 export async function updateProfileApi(
-  payload: UpdateProfilePayload,
-): Promise<AuthUser> {
-  const { data } = await apiClient.patch<AuthUser>('/auth/me/', payload);
+  payload: Pick<UpdateProfilePayload, 'first_name' | 'last_name'>,
+): Promise<Pick<AuthUser, 'first_name' | 'last_name'>> {
+  const { data } = await apiClient.patch<Pick<AuthUser, 'first_name' | 'last_name'>>(
+    '/users/self',
+    payload,
+  );
   return data;
 }
 
+export async function changePasswordApi(
+  payload: ChangePasswordPayload,
+): Promise<void> {
+  await apiClient.post('/auth/password/change', payload);
+}
+
 export async function requestPasswordResetApi(email: string): Promise<void> {
-  await apiClient.post('/auth/password-reset/', { email });
+  await apiClient.post('/auth/password/reset', { email });
+}
+
+export async function confirmPasswordResetApi(
+  payload: ConfirmPasswordResetPayload,
+): Promise<void> {
+  await apiClient.post('/auth/password/reset/confirm', payload);
 }
