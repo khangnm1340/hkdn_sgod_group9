@@ -1,24 +1,25 @@
+import { useMutation } from '@tanstack/react-query';
 import { User } from 'lucide-react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth-context';
-import { DEFAULT_DEV_USER } from '../lib/auth-validation';
 import './MainLayout.css';
 
 export function MainLayout() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const currentUser = user ?? DEFAULT_DEV_USER;
+
+  const logoutMutation = useMutation({
+    mutationFn: logout,
+    onSettled: () => navigate('/login', { replace: true }),
+  });
+
+  if (!user) return null;
+
   const fullName =
-    [currentUser.first_name, currentUser.last_name].filter(Boolean).join(' ') ||
-    currentUser.email;
+    [user.first_name, user.last_name].filter(Boolean).join(' ') || user.email;
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `main-nav__link${isActive ? ' main-nav__link--active' : ''}`;
-
-  const handleLogout = () => {
-    logout();
-    navigate('/login');
-  };
 
   return (
     <div className="main-shell">
@@ -57,15 +58,16 @@ export function MainLayout() {
               <User size={16} aria-hidden="true" />
               <span className="main-nav__user-info">
                 <span className="main-nav__user-name">{fullName}</span>
-                <span className="main-nav__user-email">{currentUser.email}</span>
+                <span className="main-nav__user-email">{user.email}</span>
               </span>
             </Link>
             <button
               type="button"
               className="main-nav__logout"
-              onClick={handleLogout}
+              disabled={logoutMutation.isPending}
+              onClick={() => logoutMutation.mutate()}
             >
-              Logout
+              {logoutMutation.isPending ? 'Logging out...' : 'Logout'}
             </button>
           </div>
         </nav>

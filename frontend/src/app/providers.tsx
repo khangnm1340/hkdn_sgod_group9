@@ -18,3 +18,4 @@ export function AppProviders({ children }: { children: ReactNode }) {
     </QueryClientProvider>
   );
 }
+/**bọc ngoài cùng trong App.tsx quanh toàn bộ Router để mọi trang bên trong đều dùng được: */

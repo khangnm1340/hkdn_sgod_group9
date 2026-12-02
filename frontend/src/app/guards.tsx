@@ -1,17 +1,20 @@
-import { Outlet } from 'react-router-dom';
+import { Navigate, Outlet } from 'react-router-dom';
+import { useAuth } from '../lib/auth-context';
 
-/**
- * Tạm mở tự do mọi URL trong giai đoạn setup trang trắng.
- * Khi nối API JWT thật, bật lại kiểm tra `useAuth().isAuthenticated` để chuyển hướng về `/login`.
- */
 export function ProtectedRoute() {
+  const { isAuthenticated, isLoading } = useAuth();
+
+  if (isLoading) return null;
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+
   return <Outlet />;
 }
 
-/**
- * Tạm mở tự do mọi URL trong giai đoạn setup trang trắng.
- * Khi nối API JWT thật, bật lại kiểm tra `useAuth().isAuthenticated` để chuyển hướng về `/projects`.
- */
 export function PublicOnlyRoute() {
+  const { isAuthenticated, isLoading } = useAuth();
+
+  if (isLoading) return null;
+  if (isAuthenticated) return <Navigate to="/projects" replace />;
+
   return <Outlet />;
 }

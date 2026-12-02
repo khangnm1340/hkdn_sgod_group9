@@ -1,6 +1,8 @@
+import { useMutation } from '@tanstack/react-query';
 import { Eye, EyeOff } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { getApiErrorMessage } from '../../lib/api-client';
 import { useAuth } from '../../lib/auth-context';
 import { validateLogin, type LoginErrors } from '../../lib/auth-validation';
 
@@ -12,6 +14,11 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState<LoginErrors>({});
 
+  const loginMutation = useMutation({
+    mutationFn: login,
+    onSuccess: () => navigate('/projects', { replace: true }),
+  });
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
@@ -22,15 +29,7 @@ export function LoginPage() {
     }
 
     setErrors({});
-    // shortcut: mock login without backend JWT API, replace when POST /api/v1/auth/token/ is wired
-    const trimmedEmail = email.trim();
-    login({
-      id: 'dev-user',
-      email: trimmedEmail,
-      first_name: trimmedEmail.split('@')[0] || 'Alex',
-      last_name: '',
-    });
-    navigate('/projects');
+    loginMutation.mutate({ email: email.trim(), password });
   };
 
   return (
@@ -55,6 +54,7 @@ export function LoginPage() {
             onChange={(event) => {
               setEmail(event.target.value);
               if (errors.email) setErrors((prev) => ({ ...prev, email: undefined }));
+              if (loginMutation.isError) loginMutation.reset();
             }}
             className={`auth-input-underline${errors.email ? ' auth-input-underline--error' : ''}`}
           />
@@ -80,6 +80,7 @@ export function LoginPage() {
               onChange={(event) => {
                 setPassword(event.target.value);
                 if (errors.password) setErrors((prev) => ({ ...prev, password: undefined }));
+                if (loginMutation.isError) loginMutation.reset();
               }}
               className={`auth-input-underline${errors.password ? ' auth-input-underline--error' : ''}`}
             />
@@ -106,9 +107,19 @@ export function LoginPage() {
           </Link>
         </div>
 
+        {loginMutation.isError && (
+          <p className="auth-error-text" role="alert">
+            {getApiErrorMessage(loginMutation.error, 'Invalid email or password.')}
+          </p>
+        )}
+
         <div className="auth-submit-wrap">
-          <button type="submit" className="auth-submit-btn">
-            Sign In
+          <button
+            type="submit"
+            className="auth-submit-btn"
+            disabled={loginMutation.isPending}
+          >
+            {loginMutation.isPending ? 'Signing In...' : 'Sign In'}
           </button>
         </div>
       </form>
