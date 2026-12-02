@@ -1,21 +1,40 @@
+import { useMutation } from '@tanstack/react-query';
 import { Eye, EyeOff } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { getApiErrorMessage } from '../../lib/api-client';
 import { useAuth } from '../../lib/auth-context';
-import { DEFAULT_DEV_USER, validateProfile, type ProfileErrors } from '../../lib/auth-validation';
+import { validateProfile, type ProfileErrors } from '../../lib/auth-validation';
 import './ProfileSettingsPage.css';
 
 export function ProfileSettingsPage() {
   const navigate = useNavigate();
-  const { user, login, logout } = useAuth();
-  const currentUser = user ?? DEFAULT_DEV_USER;
+  const { user, updateProfile, logout } = useAuth();
 
-  const [firstName, setFirstName] = useState(currentUser.first_name);
-  const [lastName, setLastName] = useState(currentUser.last_name);
+  const [firstName, setFirstName] = useState(user?.first_name ?? '');
+  const [lastName, setLastName] = useState(user?.last_name ?? '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState<ProfileErrors>({});
   const [saved, setSaved] = useState(false);
+
+  const updateMutation = useMutation({
+    mutationFn: updateProfile,
+    onSuccess: (updatedUser) => {
+      setFirstName(updatedUser.first_name);
+      setLastName(updatedUser.last_name);
+      setPassword('');
+      setShowPassword(false);
+      setSaved(true);
+    },
+  });
+
+  const logoutMutation = useMutation({
+    mutationFn: logout,
+    onSettled: () => navigate('/login', { replace: true }),
+  });
+
+  if (!user) return null;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -28,20 +47,12 @@ export function ProfileSettingsPage() {
     }
 
     setErrors({});
-    // shortcut: updates local AuthContext without backend call, replace with PATCH /api/v1/auth/me/ when API is ready
-    login({
-      ...currentUser,
+    setSaved(false);
+    updateMutation.mutate({
       first_name: firstName.trim(),
       last_name: lastName.trim(),
+      ...(password ? { password } : {}),
     });
-    setPassword('');
-    setShowPassword(false);
-    setSaved(true);
-  };
-
-  const handleSignOut = () => {
-    logout();
-    navigate('/login');
   };
 
   return (
@@ -64,7 +75,7 @@ export function ProfileSettingsPage() {
               id="profile-email"
               name="email"
               type="email"
-              value={currentUser.email}
+              value={user.email}
               readOnly
               aria-readonly="true"
               className="profile-input profile-input--readonly"
@@ -87,6 +98,7 @@ export function ProfileSettingsPage() {
                 setFirstName(event.target.value);
                 if (errors.firstName) setErrors((prev) => ({ ...prev, firstName: undefined }));
                 if (saved) setSaved(false);
+                if (updateMutation.isError) updateMutation.reset();
               }}
               className={`profile-input${errors.firstName ? ' profile-input--error' : ''}`}
             />
@@ -110,6 +122,7 @@ export function ProfileSettingsPage() {
               onChange={(event) => {
                 setLastName(event.target.value);
                 if (saved) setSaved(false);
+                if (updateMutation.isError) updateMutation.reset();
               }}
               className="profile-input"
             />
@@ -132,6 +145,7 @@ export function ProfileSettingsPage() {
                   setPassword(event.target.value);
                   if (errors.password) setErrors((prev) => ({ ...prev, password: undefined }));
                   if (saved) setSaved(false);
+                  if (updateMutation.isError) updateMutation.reset();
                 }}
                 className={`profile-input profile-input--password${errors.password ? ' profile-input--error' : ''}`}
               />
@@ -156,16 +170,27 @@ export function ProfileSettingsPage() {
             )}
           </div>
 
+          {updateMutation.isError && (
+            <p className="profile-error-text" role="alert">
+              {getApiErrorMessage(updateMutation.error, 'Could not update profile. Please try again.')}
+            </p>
+          )}
+
           <div className="profile-actions">
-            <button type="submit" className="profile-btn profile-btn--primary">
-              Save Changes
+            <button
+              type="submit"
+              className="profile-btn profile-btn--primary"
+              disabled={updateMutation.isPending}
+            >
+              {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
             </button>
             <button
               type="button"
               className="profile-btn profile-btn--secondary"
-              onClick={handleSignOut}
+              disabled={logoutMutation.isPending}
+              onClick={() => logoutMutation.mutate()}
             >
-              Sign Out
+              {logoutMutation.isPending ? 'Signing Out...' : 'Sign Out'}
             </button>
           </div>
         </form>

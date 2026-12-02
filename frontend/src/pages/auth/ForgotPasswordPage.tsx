@@ -1,11 +1,19 @@
+import { useMutation } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { requestPasswordResetApi } from '../../api/auth';
+import { getApiErrorMessage } from '../../lib/api-client';
 import { validateEmail } from '../../lib/auth-validation';
 
 export function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string | undefined>(undefined);
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
+
+  const resetMutation = useMutation({
+    mutationFn: requestPasswordResetApi,
+    onSuccess: (_, sentEmail) => setSubmittedEmail(sentEmail),
+  });
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -18,8 +26,8 @@ export function ForgotPasswordPage() {
     }
 
     setError(undefined);
-    // shortcut: client-only confirmation without reset email API, replace when backend endpoint is added
-    setSubmittedEmail(email.trim());
+    setSubmittedEmail(null);
+    resetMutation.mutate(email.trim());
   };
 
   return (
@@ -62,6 +70,7 @@ export function ForgotPasswordPage() {
               setEmail(event.target.value);
               if (error) setError(undefined);
               if (submittedEmail) setSubmittedEmail(null);
+              if (resetMutation.isError) resetMutation.reset();
             }}
             className={`auth-input-forgot${error ? ' auth-input-forgot--error' : ''}`}
           />
@@ -72,11 +81,18 @@ export function ForgotPasswordPage() {
           )}
         </div>
 
+        {resetMutation.isError && (
+          <p className="auth-error-text" role="alert">
+            {getApiErrorMessage(resetMutation.error, 'Could not send reset link. Please try again.')}
+          </p>
+        )}
+
         <button
           type="submit"
           className="auth-submit-btn auth-submit-btn--forgot"
+          disabled={resetMutation.isPending}
         >
-          Send reset link
+          {resetMutation.isPending ? 'Sending...' : 'Send reset link'}
         </button>
       </form>
 

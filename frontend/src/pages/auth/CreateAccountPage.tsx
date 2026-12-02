@@ -1,18 +1,25 @@
+import { useMutation } from '@tanstack/react-query';
 import { Eye, EyeOff } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { getApiErrorMessage } from '../../lib/api-client';
 import { useAuth } from '../../lib/auth-context';
 import { validateRegister, type RegisterErrors } from '../../lib/auth-validation';
 
 export function CreateAccountPage() {
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { register } = useAuth();
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState<RegisterErrors>({});
+
+  const registerMutation = useMutation({
+    mutationFn: register,
+    onSuccess: () => navigate('/projects', { replace: true }),
+  });
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -24,14 +31,12 @@ export function CreateAccountPage() {
     }
 
     setErrors({});
-    // shortcut: mock registration without backend API, replace when POST /api/v1/auth/register/ is wired
-    login({
-      id: 'dev-user',
-      email: email.trim(),
+    registerMutation.mutate({
       first_name: firstName.trim(),
       last_name: lastName.trim(),
+      email: email.trim(),
+      password,
     });
-    navigate('/projects');
   };
 
   return (
@@ -61,6 +66,7 @@ export function CreateAccountPage() {
               onChange={(event) => {
                 setFirstName(event.target.value);
                 if (errors.firstName) setErrors((prev) => ({ ...prev, firstName: undefined }));
+                if (registerMutation.isError) registerMutation.reset();
               }}
               className={`auth-input-box${errors.firstName ? ' auth-input-box--error' : ''}`}
             />
@@ -81,7 +87,10 @@ export function CreateAccountPage() {
               type="text"
               autoComplete="family-name"
               value={lastName}
-              onChange={(event) => setLastName(event.target.value)}
+              onChange={(event) => {
+                setLastName(event.target.value);
+                if (registerMutation.isError) registerMutation.reset();
+              }}
               className="auth-input-box"
             />
           </div>
@@ -103,6 +112,7 @@ export function CreateAccountPage() {
             onChange={(event) => {
               setEmail(event.target.value);
               if (errors.email) setErrors((prev) => ({ ...prev, email: undefined }));
+              if (registerMutation.isError) registerMutation.reset();
             }}
             className={`auth-input-box${errors.email ? ' auth-input-box--error' : ''}`}
           />
@@ -130,6 +140,7 @@ export function CreateAccountPage() {
               onChange={(event) => {
                 setPassword(event.target.value);
                 if (errors.password) setErrors((prev) => ({ ...prev, password: undefined }));
+                if (registerMutation.isError) registerMutation.reset();
               }}
               className={`auth-input-box auth-input-box--password${errors.password ? ' auth-input-box--error' : ''}`}
             />
@@ -150,9 +161,19 @@ export function CreateAccountPage() {
           )}
         </div>
 
+        {registerMutation.isError && (
+          <p className="auth-error-text" role="alert">
+            {getApiErrorMessage(registerMutation.error, 'Could not create account. Please try again.')}
+          </p>
+        )}
+
         <div className="auth-submit-wrap">
-          <button type="submit" className="auth-submit-btn">
-            Sign Up
+          <button
+            type="submit"
+            className="auth-submit-btn"
+            disabled={registerMutation.isPending}
+          >
+            {registerMutation.isPending ? 'Signing Up...' : 'Sign Up'}
           </button>
         </div>
       </form>

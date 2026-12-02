@@ -1,13 +1,4 @@
-import type { AuthUser } from './auth-context';
-
-// shortcut: fallback profile while guards.tsx allows unauthenticated preview, remove when GET /api/v1/auth/me/ is wired
-export const DEFAULT_DEV_USER: AuthUser = {
-  id: 'dev-user',
-  email: 'alex@example.com',
-  first_name: 'Alex',
-  last_name: 'Nguyen',
-};
-
+/** là nơi để check validate auth trước khi gửi request cho be, cũng như hiển thị trạng thái  */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function validateEmail(
