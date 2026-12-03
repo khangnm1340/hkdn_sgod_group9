@@ -8,8 +8,8 @@ class AnnotationSerializer(serializers.ModelSerializer):
     geometry = serializers.SerializerMethodField()
     class Meta:
         model = Annotation
-        fields = ["id", "image_id", "kind", "geometry", "transcription", "version", "created_by", "updated_by", "created_at", "updated_at"]
-        read_only_fields = ["id", "image_id", "version", "created_by", "updated_by", "created_at", "updated_at"]
+        fields = ["id", "image_id", "kind", "geometry", "transcription", "created_by", "created_at", "updated_at"]
+        read_only_fields = ["id", "image_id", "created_by", "created_at", "updated_at"]
     @extend_schema_field({"type": "object", "properties": {"x1": {"type": "number"}, "y1": {"type": "number"}, "x2": {"type": "number"}, "y2": {"type": "number"}}})
     def get_geometry(self, obj):
         return {"x1": float(obj.x1), "y1": float(obj.y1), "x2": float(obj.x2), "y2": float(obj.y2)}
@@ -54,7 +54,7 @@ class CreateAnnotationSerializer(serializers.Serializer):
     def validate(self, attrs):
         text = attrs.get("transcription")
         if attrs["kind"] == Annotation.OCR and text is None:
-            raise serializers.ValidationError({"transcription": "OCR annotations require transcription; empty text is allowed."})
+            raise serializers.ValidationError({"transcription": "OCR annotations require transcription; empty text is not allowed."})
         if attrs["kind"] == Annotation.FACE and text is not None:
             raise serializers.ValidationError({"transcription": "Face annotations must not have transcription."})
         image = self.context["image"]
@@ -64,7 +64,6 @@ class CreateAnnotationSerializer(serializers.Serializer):
         return attrs
 
 class UpdateOCRTextSerializer(serializers.Serializer):
-    version = serializers.IntegerField(min_value=1)
     transcription = serializers.CharField(required=True, allow_blank=True, allow_null=False)
     def validate(self, attrs):
         if self.context["annotation"].kind != Annotation.OCR:

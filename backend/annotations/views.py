@@ -35,7 +35,7 @@ class ImageAnnotationListCreateView(APIView):
     def get(self, request, image_id):
         image = get_object_or_404(Image.objects.select_related("dataset"), pk=image_id)
         require_dataset_owner(request.user, image.dataset)
-        queryset = Annotation.objects.filter(image=image).select_related("created_by", "updated_by", "image")
+        queryset = Annotation.objects.filter(image=image).select_related("created_by", "image")
         kind = request.query_params.get("kind")
         if kind in (Annotation.OCR, Annotation.FACE):
             queryset = queryset.filter(kind=kind)
@@ -57,7 +57,7 @@ class ImageAnnotationListCreateView(APIView):
         box = values["geometry"]
         annotation = Annotation.objects.create(
             image=image, kind=values["kind"], x1=box["x1"], y1=box["y1"], x2=box["x2"], y2=box["y2"],
-            transcription=values.get("transcription"), created_by=request.user, updated_by=request.user,
+            transcription=values.get("transcription"), created_by=request.user,
         )
         return annotation_response(annotation, status.HTTP_201_CREATED)
 
@@ -87,12 +87,8 @@ class AnnotationDetailView(APIView):
             serializer = UpdateOCRTextSerializer(data=request.data, context={"annotation": obj})
             serializer.is_valid(raise_exception=True)
             values = serializer.validated_data
-            if values["version"] != obj.version:
-                return Response({"error": {"code": "stale_version", "message": "Annotation has changed. Reload it before saving."}}, status=status.HTTP_409_CONFLICT)
             obj.transcription = values["transcription"]
-            obj.updated_by = request.user
-            obj.version += 1
-            obj.save(update_fields=["transcription", "updated_by", "version", "updated_at"])
+            obj.save(update_fields=["transcription", "updated_at"])
         return annotation_response(obj)
     @extend_schema(summary="Delete Selected Object", responses={204: None})
     def delete(self, request, annotation_id):

@@ -22,17 +22,11 @@ class AnnotationMVPAPITests(TestCase):
         response = self.create_annotation()
         self.assertEqual(response.status_code, 201)
         self.assertEqual(Annotation.objects.count(), 1)
-        self.assertEqual(response.data["version"], 1)
-    def test_owner_can_edit_ocr_and_increment_version(self):
+    def test_owner_can_edit_ocr(self):
         created = self.create_annotation()
-        response = self.client.patch(f"/api/v1/annotations/{created.data['id']}/", {"version": 1, "transcription": "Hello world"}, format="json")
+        response = self.client.patch(f"/api/v1/annotations/{created.data['id']}/", {"transcription": "Hello world"}, format="json")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["transcription"], "Hello world")
-        self.assertEqual(response.data["version"], 2)
-    def test_stale_version_returns_conflict(self):
-        created = self.create_annotation()
-        response = self.client.patch(f"/api/v1/annotations/{created.data['id']}/", {"version": 99, "transcription": "Overwrite"}, format="json")
-        self.assertEqual(response.status_code, 409)
     def test_owner_can_delete_selected_annotation(self):
         created = self.create_annotation()
         response = self.client.delete(f"/api/v1/annotations/{created.data['id']}/")
@@ -48,7 +42,7 @@ class AnnotationMVPAPITests(TestCase):
         created = self.create_annotation()
         aid = created.data["id"]
         self.client.force_authenticate(user=self.other)
-        edit = self.client.patch(f"/api/v1/annotations/{aid}/", {"version": 1, "transcription": "Changed"}, format="json")
+        edit = self.client.patch(f"/api/v1/annotations/{aid}/", {"transcription": "Changed"}, format="json")
         delete = self.client.delete(f"/api/v1/annotations/{aid}/")
         self.assertEqual(edit.status_code, 404)
         self.assertEqual(delete.status_code, 404)
