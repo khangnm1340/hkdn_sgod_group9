@@ -5,9 +5,8 @@
 }
 
 .main-header {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 16px 24px 0;
+  width: 100%;
+  padding: 16px 48px 0;
 }
 
 .main-nav {
@@ -135,12 +134,18 @@
 }
 
 .main-content {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 20px 24px 56px;
+  width: 100%;
+  padding: 20px 48px 56px;
 }
 
 @media (max-width: 900px) {
+  .main-header {
+    padding: 12px 16px 0;
+  }
+
+  .main-content {
+    padding: 16px 16px 40px;
+  }
   .main-nav {
     flex-direction: column;
     align-items: stretch;

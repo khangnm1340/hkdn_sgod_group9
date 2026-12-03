@@ -1,11 +1,12 @@
 import { useMutation } from '@tanstack/react-query';
 import { User } from 'lucide-react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth-context';
 import './MainLayout.css';
 
 export function MainLayout() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, logout } = useAuth();
 
   const logoutMutation = useMutation({
@@ -20,6 +21,8 @@ export function MainLayout() {
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `main-nav__link${isActive ? ' main-nav__link--active' : ''}`;
+  const isJobsRoute =
+    location.pathname === '/jobs' || location.pathname.includes('/jobs');
 
   return (
     <div className="main-shell">
@@ -34,13 +37,15 @@ export function MainLayout() {
               <NavLink to="/" end className={navLinkClass}>
                 Overview
               </NavLink>
-              <NavLink to="/projects" className={navLinkClass}>
+              <NavLink to="/projects" end className={navLinkClass}>
                 Projects
               </NavLink>
-              <NavLink to="/jobs" className={navLinkClass}>
+              <NavLink
+                to="/jobs"
+                className={`main-nav__link${isJobsRoute ? ' main-nav__link--active' : ''}`}
+              >
                 Jobs
               </NavLink>
-
               <NavLink to="/profile" className={navLinkClass}>
                 Profile Setting
               </NavLink>
