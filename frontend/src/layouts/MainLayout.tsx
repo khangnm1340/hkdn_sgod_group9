@@ -40,13 +40,7 @@ export function MainLayout() {
               <NavLink to="/jobs" className={navLinkClass}>
                 Jobs
               </NavLink>
-              {/* shortcut: no /exports route in router.tsx yet, swap to NavLink when Export page route is added */}
-              <span
-                className="main-nav__link main-nav__link--disabled"
-                aria-disabled="true"
-              >
-                Export Datasets
-              </span>
+
               <NavLink to="/profile" className={navLinkClass}>
                 Profile Setting
               </NavLink>
