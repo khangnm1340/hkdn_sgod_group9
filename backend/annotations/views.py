@@ -1,5 +1,6 @@
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -48,11 +49,13 @@ class LabelListCreateView(APIView):
 
     permission_classes = (IsAuthenticated,)
 
+    @extend_schema(responses=LabelSerializer(many=True), tags=["Labels"])
     def get(self, request, dataset_id):
         dataset = _owned_dataset(request.user, dataset_id)
         labels = dataset.labels.order_by("name")
         return Response(LabelSerializer(labels, many=True).data)
 
+    @extend_schema(request=LabelSerializer, responses={201: LabelSerializer}, tags=["Labels"])
     def post(self, request, dataset_id):
         dataset = _owned_dataset(request.user, dataset_id)
         serializer = LabelSerializer(data=request.data, context={"dataset": dataset})
@@ -69,11 +72,18 @@ class ImageAnnotationListCreateView(APIView):
 
     permission_classes = (IsAuthenticated,)
 
+    @extend_schema(responses=AnnotationSerializer(many=True), tags=["Annotations"])
     def get(self, request, image_id):
         image = _owned_image(request.user, image_id)
         annotations = image.annotations.select_related("label").order_by("created_at")
         return Response(AnnotationSerializer(annotations, many=True).data)
 
+    @extend_schema(
+        request=AnnotationCreateSerializer,
+        responses={201: AnnotationSerializer},
+        description="Vẽ rectangle (2 điểm: góc trên-trái, dưới-phải) hoặc polygon (từ 3 điểm). Tọa độ theo pixel ảnh gốc.",
+        tags=["Annotations"],
+    )
     def post(self, request, image_id):
         image = _owned_image(request.user, image_id)
         serializer = AnnotationCreateSerializer(
@@ -95,10 +105,17 @@ class AnnotationDetailView(APIView):
 
     permission_classes = (IsAuthenticated,)
 
+    @extend_schema(responses=AnnotationSerializer, tags=["Annotations"])
     def get(self, request, annotation_id):
         annotation = get_object_or_404(_owned_annotations(request.user), pk=annotation_id)
         return Response(AnnotationSerializer(annotation).data)
 
+    @extend_schema(
+        request=AnnotationUpdateSerializer,
+        responses={200: AnnotationSerializer},
+        description="Resize (gửi points) hoặc đổi label (gửi label_id). Bắt buộc gửi version đã đọc; không khớp trả 409.",
+        tags=["Annotations"],
+    )
     def patch(self, request, annotation_id):
         with transaction.atomic():
             # Lock the row so two saves cannot both pass the version check.
@@ -130,6 +147,7 @@ class AnnotationDetailView(APIView):
 
         return Response(AnnotationSerializer(annotation).data)
 
+    @extend_schema(responses={204: None}, tags=["Annotations"])
     def delete(self, request, annotation_id):
         annotation = get_object_or_404(_owned_annotations(request.user), pk=annotation_id)
         annotation.delete()
