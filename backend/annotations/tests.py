@@ -1,12 +1,11 @@
 from django.contrib.auth import get_user_model
-from django.db.models import ProtectedError
 from django.test import SimpleTestCase
 from rest_framework.test import APITestCase
 
 from datasets.models import Dataset, Image
 
 from .geometry import POLYGON, RECTANGLE, GeometryError, validate_shape
-from .models import Annotation, Label
+from .models import Annotation
 
 User = get_user_model()
 
@@ -77,36 +76,39 @@ class AnnotationApiTestCase(APITestCase):
         self.image = Image.objects.create(
             dataset=self.dataset, original_filename="sign.jpg", width=200, height=100
         )
-        self.text_label = Label.objects.create(dataset=self.dataset, name="text_region")
-        self.face_label = Label.objects.create(dataset=self.dataset, name="face")
 
-        other_dataset = Dataset.objects.create(name="Other", created_by=self.stranger)
-        self.foreign_label = Label.objects.create(dataset=other_dataset, name="text_region")
 
         self.client.force_login(self.owner)
 
-    def make_rectangle(self, points=((10, 10), (50, 40)), label=None):
+    def make_rectangle(
+        self,
+        points=((10, 10), (50, 40)),
+        kind=Annotation.Kind.OCR,
+    ):
         return Annotation.objects.create(
             image=self.image,
-            label=label or self.text_label,
+            kind=kind,
             shape=RECTANGLE,
             points=[list(p) for p in points],
+            transcription=(
+                "" if kind == Annotation.Kind.OCR else None
+            ),
             created_by=self.owner,
-            updated_by=self.owner,
         )
 
     def annotation_url(self, annotation):
         return f"/api/v1/annotations/{annotation.id}/"
 
-
-class DrawAnnotationTests(AnnotationApiTestCase):
     def post_annotation(self, payload):
         return self.client.post(f"/api/v1/images/{self.image.id}/annotations/", payload, format="json")
+
+
+class DrawAnnotationTests(AnnotationApiTestCase):
 
     def test_owner_draws_rectangle(self):
         response = self.post_annotation(
             {
-                "label_id": str(self.text_label.id),
+                "kind": "ocr",
                 "shape": RECTANGLE,
                 "points": [[10, 10], [50, 40]],
             }
@@ -115,14 +117,16 @@ class DrawAnnotationTests(AnnotationApiTestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["shape"], RECTANGLE)
         self.assertEqual(response.data["points"], [[10.0, 10.0], [50.0, 40.0]])
-        self.assertEqual(response.data["version"], 1)
-        self.assertEqual(response.data["label_id"], str(self.text_label.id))
+        self.assertEqual(response.data["kind"], "ocr")
+        self.assertEqual(response.data["transcription"], "")
+        for field in ("label", "label_id", "name", "version", "updated_by"):
+            self.assertNotIn(field, response.data)
         self.assertEqual(response.data["created_by"], self.owner.id)
 
     def test_owner_draws_polygon(self):
         response = self.post_annotation(
             {
-                "label_id": str(self.text_label.id),
+                "kind": "ocr",
                 "shape": POLYGON,
                 "points": [[10, 10], [60, 10], [60, 40], [10, 40]],
             }
@@ -135,7 +139,7 @@ class DrawAnnotationTests(AnnotationApiTestCase):
     def test_rectangle_outside_image_is_rejected(self):
         response = self.post_annotation(
             {
-                "label_id": str(self.text_label.id),
+                "kind": "ocr",
                 "shape": RECTANGLE,
                 "points": [[10, 10], [250, 40]],
             }
@@ -148,27 +152,36 @@ class DrawAnnotationTests(AnnotationApiTestCase):
 
     def test_polygon_with_two_points_is_rejected(self):
         response = self.post_annotation(
-            {"label_id": str(self.text_label.id), "shape": POLYGON, "points": [[10, 10], [20, 20]]}
+            {"kind": "ocr", "shape": POLYGON, "points": [[10, 10], [20, 20]]}
         )
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(Annotation.objects.count(), 0)
 
-    def test_label_from_another_dataset_is_rejected(self):
+    def test_invalid_kind_is_rejected(self):
         response = self.post_annotation(
             {
-                "label_id": str(self.foreign_label.id),
+                "kind": "object",
                 "shape": RECTANGLE,
                 "points": [[10, 10], [50, 40]],
             }
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("label_id", response.data["error"]["details"])
+        self.assertIn("kind", response.data["error"]["details"])
+        self.assertEqual(Annotation.objects.count(), 0)
+
+    def test_missing_kind_is_rejected(self):
+        response = self.post_annotation(
+            {"shape": RECTANGLE, "points": [[10, 10], [50, 40]]}
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Annotation.objects.count(), 0)
 
     def test_unknown_shape_type_is_rejected(self):
         response = self.post_annotation(
-            {"label_id": str(self.text_label.id), "shape": "circle", "points": [[10, 10], [20, 20]]}
+            {"kind": "ocr", "shape": "circle", "points": [[10, 10], [20, 20]]}
         )
 
         self.assertEqual(response.status_code, 400)
@@ -183,43 +196,82 @@ class DrawAnnotationTests(AnnotationApiTestCase):
 
 
 class ResizeAnnotationTests(AnnotationApiTestCase):
-    def test_resize_rectangle_increments_version(self):
+
+    def test_resize_rectangle_updates_points(self):
         annotation = self.make_rectangle()
 
         response = self.client.patch(
             self.annotation_url(annotation),
-            {"version": 1, "points": [[10, 10], [80, 70]]},
+            {
+                "points": [[10, 10], [80, 70]]
+            },
             format="json",
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["points"], [[10.0, 10.0], [80.0, 70.0]])
-        self.assertEqual(response.data["version"], 2)
-        self.assertEqual(response.data["updated_by"], self.owner.id)
 
-    def test_successive_resizes_need_the_latest_version(self):
+        self.assertEqual(
+            response.data["points"],
+            [[10.0, 10.0], [80.0, 70.0]]
+        )
+
+    def test_successive_resizes_overwrite_points(self):
+
         annotation = self.make_rectangle()
         url = self.annotation_url(annotation)
 
-        self.client.patch(url, {"version": 1, "points": [[10, 10], [60, 60]]}, format="json")
-        response = self.client.patch(url, {"version": 2, "points": [[10, 10], [70, 70]]}, format="json")
+        first = self.client.patch(
+            url,
+            {
+                "points": [[10, 10], [60, 60]]
+            },
+            format="json"
+        )
+
+        self.assertEqual(first.status_code, 200)
+
+        response = self.client.patch(
+            url,
+            {
+                "points": [[10, 10], [70, 70]]
+            },
+            format="json"
+        )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["version"], 3)
+
+        self.assertEqual(
+            response.data["points"],
+            [[10.0, 10.0], [70.0, 70.0]]
+        )
+
+        annotation.refresh_from_db()
+
+        self.assertEqual(
+            annotation.points,
+            [[10.0, 10.0], [70.0, 70.0]]
+        )
 
     def test_resize_polygon_keeps_it_a_polygon(self):
+
         annotation = Annotation.objects.create(
             image=self.image,
-            label=self.text_label,
             shape=POLYGON,
             points=[[10, 10], [50, 10], [30, 40]],
             created_by=self.owner,
-            updated_by=self.owner,
+            kind=Annotation.Kind.OCR,
+            transcription="",
         )
 
         response = self.client.patch(
             self.annotation_url(annotation),
-            {"version": 1, "points": [[10, 10], [90, 10], [50, 60]]},
+            {
+                "points": [
+                    [10, 10],
+                    [90, 10],
+                    [50, 60]
+                ]
+            },
             format="json",
         )
 
@@ -227,96 +279,185 @@ class ResizeAnnotationTests(AnnotationApiTestCase):
         self.assertEqual(response.data["shape"], POLYGON)
 
     def test_invalid_resize_leaves_annotation_unchanged(self):
+
         annotation = self.make_rectangle()
 
         response = self.client.patch(
             self.annotation_url(annotation),
-            {"version": 1, "points": [[60, 40], [10, 10]]},
+            {
+                "points": [[60, 40], [10, 10]]
+            },
             format="json",
         )
 
         self.assertEqual(response.status_code, 400)
-        annotation.refresh_from_db()
-        self.assertEqual(annotation.points, [[10, 10], [50, 40]])
-        self.assertEqual(annotation.version, 1)
 
-    def test_stale_version_returns_409_and_does_not_overwrite(self):
+        annotation.refresh_from_db()
+
+        self.assertEqual(
+            annotation.points,
+            [[10, 10], [50, 40]]
+        )
+
+    def test_second_patch_overwrites_previous_points(self):
+
         annotation = self.make_rectangle()
-        self.client.patch(
+
+        first = self.client.patch(
             self.annotation_url(annotation),
-            {"version": 1, "points": [[10, 10], [60, 60]]},
+            {
+                "points": [[10, 10], [60, 60]]
+            },
             format="json",
         )
 
+        self.assertEqual(first.status_code, 200)
+
         response = self.client.patch(
             self.annotation_url(annotation),
-            {"version": 1, "points": [[0, 0], [5, 5]]},
+            {
+                "points": [[0, 0], [5, 5]]
+            },
             format="json",
         )
 
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.data["error"]["code"], "stale_version")
-        annotation.refresh_from_db()
-        self.assertEqual(annotation.points, [[10, 10], [60, 60]])
-        self.assertEqual(annotation.version, 2)
+        self.assertEqual(response.status_code, 200)
 
-    def test_patch_without_version_is_rejected(self):
+        annotation.refresh_from_db()
+
+        self.assertEqual(
+            annotation.points,
+            [[0, 0], [5, 5]]
+        )
+
+    def test_patch_without_version_is_accepted(self):
+
         annotation = self.make_rectangle()
 
         response = self.client.patch(
-            self.annotation_url(annotation), {"points": [[10, 10], [60, 60]]}, format="json"
+            self.annotation_url(annotation),
+            {
+                "points": [[10, 10], [60, 60]]
+            },
+            format="json",
         )
 
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("version", response.data["error"]["details"])
+        self.assertEqual(response.status_code, 200)
+
+        self.assertEqual(
+            response.data["points"],
+            [[10.0, 10.0], [60.0, 60.0]]
+        )
 
 
 class ChangeLabelTests(AnnotationApiTestCase):
-    def test_change_label_updates_annotation(self):
-        annotation = self.make_rectangle(label=self.text_label)
+
+    def test_change_kind_ocr_to_face(self):
+
+        annotation = self.make_rectangle()
+        annotation.transcription = "HELLO WORLD"
+        annotation.save(update_fields=["transcription"])
 
         response = self.client.patch(
             self.annotation_url(annotation),
-            {"version": 1, "label_id": str(self.face_label.id)},
+            {"kind": "face"},
             format="json",
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["label_id"], str(self.face_label.id))
-        self.assertEqual(response.data["version"], 2)
-        self.assertEqual(response.data["points"], [[10.0, 10.0], [50.0, 40.0]])
+        self.assertEqual(response.data["kind"], "face")
+        self.assertIsNone(response.data["transcription"])
 
-    def test_change_label_to_another_datasets_label_is_rejected(self):
-        annotation = self.make_rectangle(label=self.text_label)
+        self.assertEqual(response.data["id"], str(annotation.id))
+        self.assertEqual(response.data["shape"], RECTANGLE)
+        self.assertEqual(response.data["points"], [[10, 10], [50, 40]])
+
+        annotation.refresh_from_db()
+        self.assertEqual(annotation.kind, "face")
+        self.assertIsNone(annotation.transcription)
+
+    def test_change_kind_face_to_ocr(self):
+
+        annotation = self.make_rectangle(
+            kind=Annotation.Kind.FACE,
+        )
 
         response = self.client.patch(
             self.annotation_url(annotation),
-            {"version": 1, "label_id": str(self.foreign_label.id)},
+            {"kind": "ocr"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["kind"], "ocr")
+        self.assertEqual(response.data["transcription"], "")
+
+        self.assertEqual(response.data["id"], str(annotation.id))
+        annotation.refresh_from_db()
+        self.assertEqual(annotation.kind, "ocr")
+        self.assertEqual(annotation.transcription, "")
+
+    def test_invalid_kind_is_rejected(self):
+
+        annotation = self.make_rectangle()
+
+        response = self.client.patch(
+            self.annotation_url(annotation),
+            {"kind": "object"},
             format="json",
         )
 
         self.assertEqual(response.status_code, 400)
-        annotation.refresh_from_db()
-        self.assertEqual(annotation.label, self.text_label)
 
-    def test_label_and_geometry_can_change_together(self):
-        annotation = self.make_rectangle(label=self.text_label)
+    def test_change_kind_does_not_affect_other_boxes(self):
+
+        first = self.make_rectangle()
+        second = self.make_rectangle()
 
         response = self.client.patch(
-            self.annotation_url(annotation),
-            {"version": 1, "label_id": str(self.face_label.id), "points": [[20, 20], [60, 60]]},
+            self.annotation_url(first),
+            {"kind": "face"},
             format="json",
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["label_id"], str(self.face_label.id))
-        self.assertEqual(response.data["points"], [[20.0, 20.0], [60.0, 60.0]])
-        self.assertEqual(response.data["version"], 2)
 
-    def test_patch_with_neither_label_nor_points_is_rejected(self):
+        first.refresh_from_db()
+        second.refresh_from_db()
+
+        self.assertEqual(first.kind, "face")
+        self.assertEqual(second.kind, "ocr")
+
+    def test_kind_and_geometry_can_change_together(self):
+
         annotation = self.make_rectangle()
 
-        response = self.client.patch(self.annotation_url(annotation), {"version": 1}, format="json")
+        response = self.client.patch(
+            self.annotation_url(annotation),
+            {
+                "kind": "face",
+                "points": [[20, 20], [60, 60]],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["kind"], "face")
+
+        self.assertEqual(
+            response.data["points"],
+            [[20.0, 20.0], [60.0, 60.0]],
+        )
+
+    def test_empty_patch_is_rejected(self):
+
+        annotation = self.make_rectangle()
+
+        response = self.client.patch(
+            self.annotation_url(annotation),
+            {},
+            format="json",
+        )
 
         self.assertEqual(response.status_code, 400)
 
@@ -346,7 +487,7 @@ class DeleteAndAccessTests(AnnotationApiTestCase):
 
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertEqual(
-            self.client.patch(url, {"version": 1, "points": [[0, 0], [5, 5]]}, format="json").status_code,
+            self.client.patch(url, {"points": [[0, 0], [5, 5]]}, format="json").status_code,
             404,
         )
         self.assertEqual(self.client.delete(url).status_code, 404)
@@ -359,7 +500,7 @@ class DeleteAndAccessTests(AnnotationApiTestCase):
 
         response = self.client.post(
             f"/api/v1/images/{self.image.id}/annotations/",
-            {"label_id": str(self.foreign_label.id), "shape": RECTANGLE, "points": [[10, 10], [50, 40]]},
+            {"kind": "ocr", "shape": RECTANGLE, "points": [[10, 10], [50, 40]]},
             format="json",
         )
 
@@ -374,31 +515,3 @@ class DeleteAndAccessTests(AnnotationApiTestCase):
         # Session auth returns 403 here. The contract asks for 401, which needs an auth
         # scheme with a WWW-Authenticate header (for example JWT). See the summary.
         self.assertIn(response.status_code, (401, 403))
-
-
-class LabelModelTests(AnnotationApiTestCase):
-    def test_label_in_use_cannot_be_deleted(self):
-        self.make_rectangle(label=self.text_label)
-
-        with self.assertRaises(ProtectedError):
-            self.text_label.delete()
-
-    def test_label_names_are_unique_within_a_dataset(self):
-        response = self.client.post(
-            f"/api/v1/datasets/{self.dataset.id}/labels/",
-            {"name": "face", "color": "#112233"},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("name", response.data["error"]["details"])
-
-    def test_create_label_in_owned_dataset(self):
-        response = self.client.post(
-            f"/api/v1/datasets/{self.dataset.id}/labels/",
-            {"name": "vehicle", "color": "#112233"},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.data["name"], "vehicle")

@@ -1,0 +1,262 @@
+openapi: 3.0.3
+info:
+  title: Annotation API (MVP)
+  version: 1.0.0
+  description: Vẽ rectangle và polygon, resize, đổi label trên ảnh.
+paths:
+  /api/v1/annotations/{annotation_id}/:
+    get:
+      operationId: v1_annotations_retrieve
+      description: Retrieve, update and delete an annotation.
+      parameters:
+      - in: path
+        name: annotation_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - Annotations
+      security:
+      - cookieAuth: []
+      - basicAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Annotation'
+          description: ''
+    patch:
+      operationId: v1_annotations_partial_update
+      description: 'Resize box (points), change label (kind: ocr or face), or edit
+        OCR transcription.'
+      parameters:
+      - in: path
+        name: annotation_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - Annotations
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedAnnotationUpdate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedAnnotationUpdate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedAnnotationUpdate'
+      security:
+      - cookieAuth: []
+      - basicAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Annotation'
+          description: ''
+    delete:
+      operationId: v1_annotations_destroy
+      description: Retrieve, update and delete an annotation.
+      parameters:
+      - in: path
+        name: annotation_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - Annotations
+      security:
+      - cookieAuth: []
+      - basicAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/images/{image_id}/annotations/:
+    get:
+      operationId: v1_images_annotations_list
+      description: List and create annotations on an image.
+      parameters:
+      - in: path
+        name: image_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - Annotations
+      security:
+      - cookieAuth: []
+      - basicAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Annotation'
+          description: ''
+    post:
+      operationId: v1_images_annotations_create
+      description: Draw rectangle or polygon. Kind must be OCR or Face.
+      parameters:
+      - in: path
+        name: image_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - Annotations
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnnotationCreate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AnnotationCreate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AnnotationCreate'
+        required: true
+      security:
+      - cookieAuth: []
+      - basicAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Annotation'
+          description: ''
+components:
+  schemas:
+    Annotation:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        image_id:
+          type: string
+          format: uuid
+          readOnly: true
+        kind:
+          allOf:
+          - $ref: '#/components/schemas/KindEnum'
+          readOnly: true
+        shape:
+          allOf:
+          - $ref: '#/components/schemas/AnnotationShapeEnum'
+          readOnly: true
+        points:
+          readOnly: true
+        transcription:
+          type: string
+          readOnly: true
+          nullable: true
+        created_by:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - created_by
+      - id
+      - image_id
+      - kind
+      - points
+      - shape
+      - transcription
+      - updated_at
+    AnnotationCreate:
+      type: object
+      properties:
+        kind:
+          $ref: '#/components/schemas/KindEnum'
+        shape:
+          $ref: '#/components/schemas/AnnotationCreateShapeEnum'
+        points:
+          type: array
+          items:
+            type: array
+            items:
+              type: number
+              format: double
+            maxItems: 2
+            minItems: 2
+          minItems: 2
+        transcription:
+          type: string
+          nullable: true
+      required:
+      - kind
+      - points
+      - shape
+    AnnotationCreateShapeEnum:
+      enum:
+      - rectangle
+      - polygon
+      type: string
+      description: |-
+        * `rectangle` - rectangle
+        * `polygon` - polygon
+    AnnotationShapeEnum:
+      enum:
+      - rectangle
+      - polygon
+      type: string
+      description: |-
+        * `rectangle` - Rectangle
+        * `polygon` - Polygon
+    KindEnum:
+      enum:
+      - ocr
+      - face
+      type: string
+      description: |-
+        * `ocr` - OCR
+        * `face` - Face
+    PatchedAnnotationUpdate:
+      type: object
+      properties:
+        kind:
+          $ref: '#/components/schemas/KindEnum'
+        points:
+          type: array
+          items:
+            type: array
+            items:
+              type: number
+              format: double
+            maxItems: 2
+            minItems: 2
+          minItems: 2
+        transcription:
+          type: string
+          nullable: true
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: sessionid

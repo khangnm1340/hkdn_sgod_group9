@@ -1,11 +1,18 @@
 from rest_framework import serializers
 
-from .geometry import POLYGON, RECTANGLE, GeometryError, validate_shape
-from .models import Annotation, Label
+from .geometry import (
+    POLYGON,
+    RECTANGLE,
+    GeometryError,
+    validate_shape,
+)
+
+from .models import Annotation
 
 
 def _points_field(**kwargs):
-    """A list of [x, y] pairs. Shape rules (count, bounds) are checked in validate()."""
+    """A list of [x, y] pairs."""
+
     return serializers.ListField(
         child=serializers.ListField(
             child=serializers.FloatField(),
@@ -18,121 +25,197 @@ def _points_field(**kwargs):
     )
 
 
-class LabelSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Label
-        fields = ("id", "name", "color", "created_at")
-        read_only_fields = ("id", "created_at")
-
-    def validate_name(self, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise serializers.ValidationError("Label name cannot be blank.")
-        return value
-
-    def validate(self, attrs):
-        dataset = self.context["dataset"]
-        if Label.objects.filter(dataset=dataset, name=attrs["name"]).exists():
-            raise serializers.ValidationError(
-                {"name": ["A label with this name already exists in the dataset."]}
-            )
-        return attrs
-
-
 class AnnotationSerializer(serializers.ModelSerializer):
-    """Read representation returned by GET and by successful writes."""
 
-    image_id = serializers.UUIDField(read_only=True)
-    label_id = serializers.UUIDField(read_only=True)
-    created_by = serializers.IntegerField(source="created_by_id", read_only=True)
-    updated_by = serializers.IntegerField(source="updated_by_id", read_only=True)
+    image_id = serializers.UUIDField(
+        read_only=True,
+    )
+
+    created_by = serializers.IntegerField(
+        source="created_by_id",
+        read_only=True,
+    )
 
     class Meta:
         model = Annotation
+
         fields = (
             "id",
             "image_id",
-            "label_id",
+            "kind",
             "shape",
             "points",
-            "version",
+            "transcription",
             "created_by",
-            "updated_by",
             "created_at",
             "updated_at",
         )
 
+        read_only_fields = fields
+
 
 class AnnotationCreateSerializer(serializers.Serializer):
-    label_id = serializers.UUIDField()
-    shape = serializers.ChoiceField(choices=(RECTANGLE, POLYGON))
+
+    kind = serializers.ChoiceField(
+        choices=Annotation.Kind.choices,
+    )
+
+    shape = serializers.ChoiceField(
+        choices=(RECTANGLE, POLYGON),
+    )
+
     points = _points_field()
 
+    transcription = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        trim_whitespace=False,
+    )
+
     def validate(self, attrs):
+
         image = self.context["image"]
 
+        # Validate geometry
         try:
-            label = Label.objects.get(pk=attrs["label_id"], dataset_id=image.dataset_id)
-        except Label.DoesNotExist:
-            raise serializers.ValidationError(
-                {"label_id": ["No label with this id exists in the image's dataset."]}
+            attrs["points"] = validate_shape(
+                attrs["shape"],
+                attrs["points"],
+                image.width,
+                image.height,
             )
 
-        try:
-            points = validate_shape(attrs["shape"], attrs["points"], image.width, image.height)
         except GeometryError as exc:
-            raise serializers.ValidationError({"points": [str(exc)]})
+            raise serializers.ValidationError({
+                "points": [str(exc)]
+            })
 
-        attrs["label"] = label
-        attrs["points"] = points
+        # Validate transcription by kind
+        if attrs["kind"] == Annotation.Kind.OCR:
+
+            if "transcription" not in attrs:
+                attrs["transcription"] = ""
+
+            elif attrs["transcription"] is None:
+                raise serializers.ValidationError({
+                    "transcription": [
+                        "OCR transcription cannot be null."
+                    ]
+                })
+
+        else:
+
+            if attrs.get("transcription") is not None:
+                raise serializers.ValidationError({
+                    "transcription": [
+                        "Face annotations do not support transcription."
+                    ]
+                })
+
+            attrs["transcription"] = None
+
         return attrs
 
     def create(self, validated_data):
+
         user = self.context["request"].user
+
         return Annotation.objects.create(
             image=self.context["image"],
-            label=validated_data["label"],
+            kind=validated_data["kind"],
             shape=validated_data["shape"],
             points=validated_data["points"],
+            transcription=validated_data["transcription"],
             created_by=user,
-            updated_by=user,
         )
 
 
 class AnnotationUpdateSerializer(serializers.Serializer):
-    """Edit geometry (resize/move) and/or change the label.
 
-    The shape type cannot change: a rectangle stays a rectangle.
-    `version` is required so that a stale edit is rejected instead of overwriting newer work.
-    """
+    kind = serializers.ChoiceField(
+        choices=Annotation.Kind.choices,
+        required=False,
+    )
 
-    version = serializers.IntegerField(min_value=1)
-    label_id = serializers.UUIDField(required=False)
-    points = _points_field(required=False)
+    points = _points_field(
+        required=False,
+    )
+
+    transcription = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        trim_whitespace=False,
+    )
 
     def validate(self, attrs):
-        if "label_id" not in attrs and "points" not in attrs:
-            raise serializers.ValidationError("Provide label_id, points, or both.")
+
+        # Reject empty update requests
+        if not any(
+            field in attrs
+            for field in (
+                "kind",
+                "points",
+                "transcription",
+            )
+        ):
+            raise serializers.ValidationError(
+                "Provide kind, points, or transcription."
+            )
 
         annotation = self.context["annotation"]
+
         image = annotation.image
 
-        if "label_id" in attrs:
-            try:
-                attrs["label"] = Label.objects.get(
-                    pk=attrs.pop("label_id"), dataset_id=image.dataset_id
-                )
-            except Label.DoesNotExist:
-                raise serializers.ValidationError(
-                    {"label_id": ["No label with this id exists in the image's dataset."]}
-                )
+        target_kind = attrs.get(
+            "kind",
+            annotation.kind,
+        )
 
+        # Validate geometry
         if "points" in attrs:
+
             try:
                 attrs["points"] = validate_shape(
-                    annotation.shape, attrs["points"], image.width, image.height
+                    annotation.shape,
+                    attrs["points"],
+                    image.width,
+                    image.height,
                 )
+
             except GeometryError as exc:
-                raise serializers.ValidationError({"points": [str(exc)]})
+                raise serializers.ValidationError({
+                    "points": [str(exc)]
+                })
+
+        # Validate transcription based on target kind
+        if target_kind == Annotation.Kind.OCR:
+
+            if "transcription" in attrs:
+
+                if attrs["transcription"] is None:
+                    raise serializers.ValidationError({
+                        "transcription": [
+                            "OCR transcription cannot be null."
+                        ]
+                    })
+
+            elif (
+                annotation.kind != Annotation.Kind.OCR
+                or annotation.transcription is None
+            ):
+                attrs["transcription"] = ""
+
+        else:
+
+            if attrs.get("transcription") is not None:
+                raise serializers.ValidationError({
+                    "transcription": [
+                        "Face annotations do not support transcription."
+                    ]
+                })
+
+            attrs["transcription"] = None
 
         return attrs
