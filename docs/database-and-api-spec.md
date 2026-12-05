@@ -909,9 +909,9 @@ Deleting a project deletes its rows in every table (`ON DELETE CASCADE`); the AP
 
 | Folder | File | Content | Lifecycle |
 |---|---|---|---|
-| `raw-images/` | `{project_id}/{media_id}.{jpg\|png}` | original images | until the image or project is deleted |
+| `raw-images/` | `{task_id}/{media_id}.{jpg\|png}` | original images | until the image or project is deleted |
 | `raw-images/staging/` | `{rq_id or batch_id}.zip` | uploaded file waiting to be imported | deleted when the import ends |
-| `annotations/` | `{project_id}/{media_id}.json` | readable copy of the image's boxes (PostgreSQL stays the source of truth) | rewritten on every save |
+| `annotations/` | `{task_id}/{media_id}.json` | readable copy of the image's boxes (PostgreSQL stays the source of truth) | rewritten on every save |
 | `exports/` | `{rq_id}.zip` | export result | 24 hours (`REQUESTS_EXPIRY_HOURS`) |
 
 ### 11.4 Consistency
@@ -984,7 +984,9 @@ import và export không trả kết quả ngay mà tạo **request** chạy n�
 | Bước | API | Kết quả |
 |---|---|---|
 | Danh sách format | `GET /server/annotation/formats/` | `{importers[], exporters[]}`: `Label Space 1.0`, `COCO 1.0` |
-| Tạo project | `POST /tasks/` `{name, description, labels[]}` | 201 project (chưa có ảnh) |
+| Tạo task | `POST /tasks/` `{name, description?, labels[]?}` | 201 task (chưa có ảnh, `status: "uploading"`) |
+| Upload ảnh lẻ | `POST /tasks/{id}/images/` multipart `files` (1 hoặc nhiều JPG/PNG) | 201 `{images: [{id, filename, width, height, ordinal, size, checksum, file_url}], task_status: "ready"}`; 400 nếu có tệp không phải ảnh (không lưu gì); 403 reviewer |
+| Danh sách ảnh | `GET /tasks/{id}/images/` | 200 `[{id, filename, width, height, ordinal, size, checksum, file_url}]` theo thứ tự (ordinal từ 0) |
 | Import dataset | `POST /tasks/{id}/dataset/import/?format=&filename=` multipart `file` (.zip) hoặc `files[]` (ảnh + 1 .json, chỉ Label Space) | 202 `{rq_id}`; 403 reviewer; 405 format sai |
 | Export dataset | `POST /tasks/{id}/dataset/export/?format=&save_images=&filename=` | 202 `{rq_id}` (export giống hệt đang chạy → trả lại rq_id cũ) |
 | Trạng thái | `GET /requests/{rq_id}/`, `GET /requests/` | `{status: queued\|started\|finished\|failed, progress 0..1, message, operation, result_url, result_id, report, expiry_date}` |

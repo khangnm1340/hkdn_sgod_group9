@@ -27,6 +27,14 @@ npm run dev                               # http://localhost:5173
 
 Without Docker: install PostgreSQL, create the database and user from `.env` (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`), and keep `DATABASE_URL` pointing at it. For a quick try without PostgreSQL set `DATABASE_URL=sqlite:///db.sqlite3`. Files go to `STORAGE_DIR` (default `backend/storage/`). Tests: `uv run pytest` (files are kept in memory during tests).
 
+### Task and local images (merged from branch `thu_create-task-local-image`)
+
+There is one **Task** for the whole app (table `datasets`, shown as "Task" in the UI).
+- `POST /api/v1/tasks/` creates a task (`{name}`; `labels`, `description` optional). Its `status` is `uploading` until the first image, then `ready`.
+- `GET/POST /api/v1/tasks/{id}/images/` lists / uploads local JPG/PNG images (multipart `files`, several at once). They become ordinary task images (table `media`, files in `backend/storage/`), so jobs, the editor and every export see them. Web UI: **Upload images** on the Tasks page.
+- Swagger UI: `http://127.0.0.1:8000/api/docs/` (schema: `/api/schema/`).
+- In code, "project" is called "task" everywhere (`imports/task_urls.py`, `imports/task_views.py`, `TasksPage.tsx`…). Run `uv run python manage.py migrate` after updating: `imports/0005_rename_project_to_task` renames the columns `requests.project_id` and `uploads.project_id` to `task_id` (data is kept).
+
 ### Import / export dataset (like CVAT)
 
 - **Formats** (import + export): Label Space 1.0, COCO 1.0, CVAT 1.1, YOLO 1.1, Pascal VOC 1.1, ICDAR Localization 1.0 (OCR boxes + text), WiderFace 1.0 (face boxes). `auto` picks the format from the file names.

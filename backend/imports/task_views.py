@@ -1,4 +1,4 @@
-"""CVAT-style project dataset API (docs/database-and-api-spec.md section 13).
+"""CVAT-style task dataset API (docs/database-and-api-spec.md section 13).
 
     GET  /server/annotation/formats/                 importers + exporters
     GET  /tasks/            POST /tasks/       list / create (name, description, labels)
@@ -61,7 +61,7 @@ def request_json(doc: dict) -> dict:
     op = doc["operation"]
     result_url = None
     if op["type"] == rq.EXPORT_DATASET and doc["status"] == rq.FINISHED and doc.get("result_key"):
-        result_url = f"/api/v1/tasks/{op['project_id']}/dataset/download/?rq_id={doc['_id']}"
+        result_url = f"/api/v1/tasks/{op['task_id']}/dataset/download/?rq_id={doc['_id']}"
     return {
         "id": doc["_id"],
         "status": doc["status"],
@@ -109,13 +109,13 @@ class FormatsView(APIView):
         })
 
 
-class ProjectListCreateView(DatasetListView):
+class TaskListCreateView(DatasetListView):
     def post(self, request):
         name = str(request.data.get("name") or "").strip()
         if not name or len(name) > 150:
             return _error(400, "validation_error", "Tên task là bắt buộc (tối đa 150 ký tự).", field="name")
         raw = request.data.get("labels")
-        # Like CVAT, a project may start without labels; the first imported dataset brings them.
+        # Like CVAT, a task may start without labels; the first imported dataset brings them.
         labels, problem = ([], None) if raw in (None, []) else repo.clean_labels(raw)
         if problem:
             return _error(400, "validation_error", problem, field="labels")
@@ -124,29 +124,35 @@ class ProjectListCreateView(DatasetListView):
         return Response(dataset_json(doc, request.user.id, repo.dataset_stats([doc["_id"]])), status=201)
 
 
-class ProjectDetailView(DatasetDetailView):
-    pass
+class TaskDetailView(DatasetDetailView):
+    """GET / DELETE /tasks/{task_id}/ (a task is a ``datasets.Dataset`` row)."""
+
+    def get(self, request, task_id):
+        return super().get(request, dataset_id=task_id)
+
+    def delete(self, request, task_id):
+        return super().delete(request, dataset_id=task_id)
 
 
 MEMORY_HINT = (f" [backend PID {os.getpid()}]"
                " Nếu có 2 backend cùng chạy cổng 8000 (Windows cho phép), mỗi request rơi vào một process khác nhau.")
 
 
-class ProjectNotFound(Exception):
+class TaskNotFound(Exception):
     pass
 
 
-def project_for(request, project_id) -> dict:
+def task_for(request, task_id) -> dict:
     """member_dataset() with a clear message instead of DRF's bare "Not found."."""
     try:
-        return member_dataset(request.user, project_id)
+        return member_dataset(request.user, task_id)
     except Http404:
-        raise ProjectNotFound() from None
+        raise TaskNotFound() from None
 
 
-def _project_404(project_id):
-    return _error(404, "project_not_found",
-                  f"Không tìm thấy task {project_id} (không tồn tại hoặc bạn không phải thành viên)." + MEMORY_HINT)
+def _task_404(task_id):
+    return _error(404, "task_not_found",
+                  f"Không tìm thấy task {task_id} (không tồn tại hoặc bạn không phải thành viên)." + MEMORY_HINT)
 
 
 def _filename(raw: str, default: str) -> str:
@@ -157,7 +163,7 @@ def _filename(raw: str, default: str) -> str:
     return name or default
 
 
-class ProjectDatasetImportView(APIView):
+class TaskDatasetImportView(APIView):
     """Start "Import dataset" (202 {rq_id}).
 
     Two ways to send the file, like CVAT:
@@ -168,11 +174,11 @@ class ProjectDatasetImportView(APIView):
 
     parser_classes = [MultiPartParser, FormParser]
 
-    def post(self, request, project_id):
+    def post(self, request, task_id):
         try:
-            dataset = project_for(request, project_id)
-        except ProjectNotFound:
-            return _project_404(project_id)
+            dataset = task_for(request, task_id)
+        except TaskNotFound:
+            return _task_404(task_id)
         if not rq.can_import(dataset, request.user.id):
             return _error(403, "permission_denied", "Reviewer không được import dataset.")
         fmt = request.query_params.get("format") or "auto"
@@ -203,7 +209,7 @@ class ProjectDatasetImportView(APIView):
 
     def _from_upload(self, request, dataset, fmt):
         up = uploads.get_upload(request.user.id, request.query_params["upload_id"])
-        if up is None or str(up.project_id) != dataset["_id"]:
+        if up is None or str(up.task_id) != dataset["_id"]:
             return _error(404, "upload_not_found", "Không tìm thấy file đã tải lên (đã hết hạn hoặc đã import).")
         received = uploads.offset_of(up)
         if received != up.length:
@@ -226,12 +232,12 @@ class ProjectDatasetImportView(APIView):
         return Response({"rq_id": doc["_id"]}, status=202)
 
 
-class ProjectDatasetExportView(APIView):
-    def post(self, request, project_id):
+class TaskDatasetExportView(APIView):
+    def post(self, request, task_id):
         try:
-            dataset = project_for(request, project_id)
-        except ProjectNotFound:
-            return _project_404(project_id)
+            dataset = task_for(request, task_id)
+        except TaskNotFound:
+            return _task_404(task_id)
         fmt = request.query_params.get("format") or FMT_LABEL_SPACE
         if fmt not in EXPORT_FORMATS:
             return _error(405, "format_not_available", f'Format "{fmt}" không được hỗ trợ để export.')
@@ -242,15 +248,15 @@ class ProjectDatasetExportView(APIView):
             filename += ".zip"
         rq.purge_expired()
         doc = rq.enqueue_export(dataset, request.user.id, fmt, save_images, filename)
-        # a finished export of the unchanged project is reused: 200 instead of 202 (nothing to wait for)
+        # a finished export of the unchanged task is reused: 200 instead of 202 (nothing to wait for)
         return Response({"rq_id": doc["_id"], "reused": bool(doc.get("reused"))}, status=200 if doc.get("reused") else 202)
 
 
-class ProjectDatasetDownloadView(APIView):
-    def get(self, request, project_id):
-        member_dataset(request.user, project_id)
+class TaskDatasetDownloadView(APIView):
+    def get(self, request, task_id):
+        member_dataset(request.user, task_id)
         doc = rq.get_request(request.user.id, request.query_params.get("rq_id", ""))
-        if doc is None or doc["operation"].get("project_id") != str(project_id) \
+        if doc is None or doc["operation"].get("task_id") != str(task_id) \
                 or doc["operation"]["type"] != rq.EXPORT_DATASET:
             raise Http404
         if doc["status"] != rq.FINISHED or not doc.get("result_key"):
@@ -310,5 +316,5 @@ class JobDatasetExportView(APIView):
             filename += ".zip"
         rq.purge_expired()
         doc = rq.enqueue_export(dataset, request.user.id, fmt, save_images, filename, job=job)
-        # a finished export of the unchanged project is reused: 200 instead of 202 (nothing to wait for)
+        # a finished export of the unchanged task is reused: 200 instead of 202 (nothing to wait for)
         return Response({"rq_id": doc["_id"], "reused": bool(doc.get("reused"))}, status=200 if doc.get("reused") else 202)

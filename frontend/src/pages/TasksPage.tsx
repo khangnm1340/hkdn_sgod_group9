@@ -3,16 +3,17 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { getAbout, listDatasets } from '../api/client'
 import type { Dataset } from '../api/types'
-import CreateProjectModal from '../components/CreateProjectModal'
-import DeleteProjectModal from '../components/DeleteProjectModal'
-import ExportDatasetModal, { projectTarget } from '../components/ExportDatasetModal'
+import CreateTaskModal from '../components/CreateTaskModal'
+import DeleteTaskModal from '../components/DeleteTaskModal'
+import ExportDatasetModal, { taskTarget } from '../components/ExportDatasetModal'
 import ImportDatasetModal from '../components/ImportDatasetModal'
+import UploadImagesModal from '../components/UploadImagesModal'
 import { ago } from '../components/format'
 
-type Dialog = { kind: 'create' } | { kind: 'import' | 'export' | 'delete'; dataset: Dataset } | null
+type Dialog = { kind: 'create' } | { kind: 'import' | 'upload' | 'export' | 'delete'; dataset: Dataset } | null
 
-/** 04 · Projects Dashboard. "Open Jobs" goes to Jobs Management filtered by the project. */
-export default function ProjectsPage() {
+/** 04 · Tasks Dashboard. "Open Jobs" goes to Jobs Management filtered by the task. */
+export default function TasksPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
@@ -42,8 +43,8 @@ export default function ProjectsPage() {
       )}
 
       {q.data?.map((d) => (
-        <article className="card project-card" key={d.id}>
-          <div className="project-main">
+        <article className="card task-card" key={d.id}>
+          <div className="task-main">
             <h2>{d.name}</h2>
             <p className="hint">{d.description || 'Không có mô tả.'}</p>
             <p className="meta">{d.image_count} images · {d.annotation_count} annotations</p>
@@ -51,10 +52,13 @@ export default function ProjectsPage() {
               Created by {d.created_by_user?.name ?? '—'} · Updated {ago(d.updated_at)}
             </p>
           </div>
-          <div className="project-side">
-            <button type="button" className="btn outline" onClick={() => navigate(`/jobs?project=${d.id}`)}>Open Jobs</button>
+          <div className="task-side">
+            <button type="button" className="btn outline" onClick={() => navigate(`/jobs?task=${d.id}`)}>Open Jobs</button>
             {d.current_user_role !== 'reviewer' && (
               <button type="button" className="btn" onClick={() => setDialog({ kind: 'import', dataset: d })}>Import dataset</button>
+            )}
+            {d.current_user_role !== 'reviewer' && (
+              <button type="button" className="btn" onClick={() => setDialog({ kind: 'upload', dataset: d })}>Upload images</button>
             )}
             <button type="button" className="btn" onClick={() => setDialog({ kind: 'export', dataset: d })}>Export dataset</button>
             {d.current_user_role === 'owner' && (
@@ -69,13 +73,16 @@ export default function ProjectsPage() {
           Backend PID {about.data.pid} · Database: {about.data.database} · Files: {about.data.storage}
         </p>
       )}
-      {dialog?.kind === 'create' && <CreateProjectModal onClose={() => setDialog(null)} onCreated={refresh} />}
+      {dialog?.kind === 'create' && <CreateTaskModal onClose={() => setDialog(null)} onCreated={refresh} />}
       {dialog?.kind === 'import' && (
-        <ImportDatasetModal project={dialog.dataset} onClose={() => setDialog(null)} onDone={refresh} />
+        <ImportDatasetModal task={dialog.dataset} onClose={() => setDialog(null)} onDone={refresh} />
       )}
-      {dialog?.kind === 'export' && <ExportDatasetModal target={projectTarget(dialog.dataset)} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'upload' && (
+        <UploadImagesModal task={dialog.dataset} onClose={() => setDialog(null)} onDone={refresh} />
+      )}
+      {dialog?.kind === 'export' && <ExportDatasetModal target={taskTarget(dialog.dataset)} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'delete' && (
-        <DeleteProjectModal project={dialog.dataset} onClose={() => setDialog(null)}
+        <DeleteTaskModal task={dialog.dataset} onClose={() => setDialog(null)}
           onDeleted={() => { refresh(); qc.invalidateQueries({ queryKey: ['requests'] }); qc.invalidateQueries({ queryKey: ['jobs'] }) }} />
       )}
     </>

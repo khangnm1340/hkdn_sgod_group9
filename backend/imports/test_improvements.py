@@ -3,7 +3,7 @@
 1. work lost on a backend restart fails at once (not after 4 hours);
 2. ICDAR Localization 1.0 (OCR) and WiderFace 1.0 (face) import/export;
 3. cancel a queued or running request;
-4. an export of an unchanged project reuses the finished ZIP.
+4. an export of an unchanged task reuses the finished ZIP.
 """
 
 import io
@@ -21,7 +21,7 @@ from store.db import now
 
 from . import rq
 from .models import BackgroundRequest
-from .test_project_dataset import FACE, face_zip
+from .test_task_dataset import FACE, face_zip
 from .tests import png_bytes
 
 WORD = [{"name": "word", "shape": "rectangle", "color": "#16a34a"}]
@@ -65,7 +65,7 @@ class Base(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
-    def project(self, labels, name="P"):
+    def task(self, labels, name="P"):
         return self.client.post(reverse("task-list"), {"name": name, "labels": labels}, format="json").json()["id"]
 
     def upload(self, pid, data, fmt):
@@ -93,25 +93,25 @@ class Base(TestCase):
 
 
 class IcdarTests(Base):
-    def test_import_maps_text_to_project_ocr_label(self):
-        pid = self.project(WORD)
+    def test_import_maps_text_to_task_ocr_label(self):
+        pid = self.task(WORD)
         st = self.upload(pid, icdar_zip(), "ICDAR Localization 1.0")
         self.assertEqual(st["status"], "finished", st)
         anns = repo.annotations_for([m["_id"] for m in repo.media_list(pid)])
         self.assertEqual(sorted(a["transcription"] for a in anns), ["HELLO", "Xin chào, bạn"])
-        self.assertEqual({a["label"] for a in anns}, {"word"})  # "text" -> the project's OCR label
+        self.assertEqual({a["label"] for a in anns}, {"word"})  # "text" -> the task's OCR label
         box = next(a for a in anns if a["transcription"] == "HELLO")
         self.assertEqual((box["x1"], box["y1"], box["x2"], box["y2"]), (50, 10, 90, 30))
 
-    def test_auto_detect_and_empty_project_takes_text_label(self):
-        pid = self.project([], name="Empty")
+    def test_auto_detect_and_empty_task_takes_text_label(self):
+        pid = self.task([], name="Empty")
         st = self.upload(pid, icdar_zip(), "auto")
         self.assertEqual((st["status"], st["report"]["format"]), ("finished", "ICDAR Localization 1.0"), st)
         labels = self.client.get(reverse("task-detail", args=[pid])).json()["labels"]
         self.assertEqual([lbl["name"] for lbl in labels], ["text"])
 
     def test_bad_line_fails_without_writing(self):
-        pid = self.project(WORD)
+        pid = self.task(WORD)
         data = raw_zip({"a.png": png_bytes(), "gt_a.txt": "1,2,oops\n"})
         st = self.upload(pid, data, "ICDAR Localization 1.0")
         self.assertEqual(st["status"], "failed")
@@ -119,7 +119,7 @@ class IcdarTests(Base):
         self.assertEqual(repo.count_media(pid), 0)
 
     def test_export_roundtrip(self):
-        pid = self.project(WORD)
+        pid = self.task(WORD)
         self.upload(pid, icdar_zip(), "ICDAR Localization 1.0")
         with self.download(self.export(pid, "ICDAR Localization 1.0").json()["rq_id"]) as zf:
             gts = [n for n in zf.namelist() if n.startswith("text_localization/default/gt_")]
@@ -127,14 +127,14 @@ class IcdarTests(Base):
             text = zf.read(gts[0]).decode()
             self.assertIn('"Xin chào, bạn"', text)
             data = raw_zip({n: zf.read(n) for n in zf.namelist()})
-        pid2 = self.project(WORD, name="Copy")
+        pid2 = self.task(WORD, name="Copy")
         self.assertEqual(self.upload(pid2, data, "auto")["status"], "finished")
         self.assertEqual(len(repo.annotations_for([m["_id"] for m in repo.media_list(pid2)])), 2)
 
 
 class WiderFaceTests(Base):
     def test_import(self):
-        pid = self.project(FACE)
+        pid = self.task(FACE)
         st = self.upload(pid, wider_zip(), "auto")
         self.assertEqual((st["status"], st["report"]["format"]), ("finished", "WiderFace 1.0"), st)
         self.assertEqual(repo.count_media(pid), 2)
@@ -145,14 +145,14 @@ class WiderFaceTests(Base):
         self.assertEqual(st["report"]["warnings"][0]["code"], "skipped_boxes")
 
     def test_export_roundtrip(self):
-        pid = self.project(FACE)
+        pid = self.task(FACE)
         self.upload(pid, wider_zip(), "WiderFace 1.0")
         with self.download(self.export(pid, "WiderFace 1.0").json()["rq_id"]) as zf:
             gt = zf.read("wider_face_split/wider_face_train_bbx_gt.txt").decode().splitlines()
             self.assertIn("10 12 30 40 0 0 0 0 0 0", gt)
             self.assertIn("0 0 0 0 0 0 0 0 0 0", gt)  # the image without faces
             data = raw_zip({n: zf.read(n) for n in zf.namelist()})
-        pid2 = self.project(FACE, name="Copy")
+        pid2 = self.task(FACE, name="Copy")
         self.assertEqual(self.upload(pid2, data, "auto")["status"], "finished")
         self.assertEqual(repo.count_media(pid2), 2)
 
@@ -164,12 +164,12 @@ class RequestControlTests(Base):
     def queued(self, pid, **extra):
         t = now()
         return BackgroundRequest.objects.create(owner=self.user, status=extra.pop("status", "queued"),
-                                                op_type="import:dataset", project_id=pid, format="auto",
+                                                op_type="import:dataset", task_id=pid, format="auto",
                                                 created_date=extra.pop("created", t),
                                                 expiry_date=t + timedelta(hours=1), **extra)
 
     def test_cancel_queued(self):
-        pid = self.project(FACE)
+        pid = self.task(FACE)
         r = self.queued(pid)
         res = self.client.post(reverse("request-cancel", args=[r.id]))
         self.assertEqual(res.status_code, 200, res.content)
@@ -182,7 +182,7 @@ class RequestControlTests(Base):
         self.assertEqual(other.post(reverse("request-cancel", args=[self.queued(pid).id])).status_code, 404)
 
     def test_cancelled_request_never_runs(self):
-        pid = self.project(FACE)
+        pid = self.task(FACE)
         r = self.queued(pid)
         self.client.post(reverse("request-cancel", args=[r.id]))
         rq.run_import(str(r.id))  # a worker picking it up afterwards does nothing
@@ -190,7 +190,7 @@ class RequestControlTests(Base):
         self.assertEqual((r.status, r.message), ("failed", rq.CANCELLED_MESSAGE))
 
     def test_running_request_stops_at_next_progress_step(self):
-        pid = self.project(FACE)
+        pid = self.task(FACE)
         r = self.queued(pid, status="started")
         set_progress = rq._progress_setter(str(r.id), 0.3, 0.9)
         set_progress(0.1)
@@ -200,7 +200,7 @@ class RequestControlTests(Base):
 
     @override_settings(REQUESTS_SYNC=False)
     def test_work_lost_on_restart_fails_at_once(self):
-        pid = self.project(FACE)
+        pid = self.task(FACE)
         old = self.queued(pid, status="started", created=now() - timedelta(minutes=2))
         rq._BOOT, rq._boot_checked = now() - timedelta(minutes=1), False
         try:
@@ -215,8 +215,8 @@ class RequestControlTests(Base):
 
 
 class ExportReuseTests(Base):
-    def test_unchanged_project_reuses_finished_export(self):
-        pid = self.project(FACE)
+    def test_unchanged_task_reuses_finished_export(self):
+        pid = self.task(FACE)
         self.upload(pid, face_zip(), "Label Space 1.0")
         first = self.export(pid, "COCO 1.0")
         self.assertEqual(first.status_code, 202)
@@ -225,7 +225,7 @@ class ExportReuseTests(Base):
                          (200, first.json()["rq_id"], True))
         # other options: a new export
         self.assertEqual(self.export(pid, "COCO 1.0", save_images=False).status_code, 202)
-        # the project changed: a new export
+        # the task changed: a new export
         repo.touch(pid)
         changed = self.export(pid, "COCO 1.0")
         self.assertEqual(changed.status_code, 202)
@@ -233,7 +233,7 @@ class ExportReuseTests(Base):
 
     @override_settings(EXPORT_REUSE=False)
     def test_reuse_can_be_turned_off(self):
-        pid = self.project(FACE)
+        pid = self.task(FACE)
         self.upload(pid, face_zip(), "Label Space 1.0")
         self.export(pid, "COCO 1.0")
         self.assertEqual(self.export(pid, "COCO 1.0").status_code, 202)

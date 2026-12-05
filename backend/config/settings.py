@@ -39,7 +39,7 @@ ALLOWED_HOSTS = env.list(
     default=["localhost", "127.0.0.1"]
 )
 
-# ALL data (users, projects, images metadata, annotations, jobs, import/export requests)
+# ALL data (users, tasks, images metadata, annotations, jobs, import/export requests)
 # lives in this database: PostgreSQL. Image and ZIP files live in STORAGE_DIR (below).
 # DATABASE_URL=sqlite:///db.sqlite3 also works for a quick try without PostgreSQL.
 DATABASES = {
@@ -65,12 +65,14 @@ INSTALLED_APPS = [
     "rest_framework",
     "rest_framework_simplejwt",
     "corsheaders",
+    "drf_spectacular",          # Swagger / OpenAPI: /api/docs/ (from branch thu_create-task-local-image)
 
     # Your applications
     "accounts",
     "datasets",
     "annotations",
     "imports",
+    "tasks",                    # /tasks/{id}/images/: upload local images into a task
 ]
 
 MIDDLEWARE = [
@@ -187,6 +189,15 @@ REST_FRAMEWORK = {
     # ?format= for the dataset format (as CVAT does), so move DRF's override to ?scheme=,
     # exactly like CVAT's settings (cvat/settings/base.py: URL_FORMAT_OVERRIDE = "scheme").
     "URL_FORMAT_OVERRIDE": "scheme",
+    # OpenAPI schema for Swagger (drf-spectacular)
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Label Space API",
+    "DESCRIPTION": "Tasks, local image upload, jobs, annotations, dataset import / export",
+    "VERSION": "1.0.0",
+    "COMPONENT_SPLIT_REQUEST": True,
 }
 
 # ---------------------------------------------------------------------------
@@ -216,7 +227,7 @@ REQUESTS_SYNC = env.bool("REQUESTS_SYNC", default=False)
 # Work queued/started before the backend (re)started can never finish (the thread pool died
 # with the old process): mark it failed at once. Turn off if several processes share the DB.
 REQUESTS_FAIL_ON_RESTART = env.bool("REQUESTS_FAIL_ON_RESTART", default=True)
-# Export of an unchanged project reuses the finished ZIP (CVAT export cache)
+# Export of an unchanged task reuses the finished ZIP (CVAT export cache)
 EXPORT_REUSE = env.bool("EXPORT_REUSE", default=True)
 
 # Allow the frontend to read the download filename.
@@ -228,10 +239,10 @@ CORS_ALLOW_HEADERS = [*default_headers, "tus-resumable", "upload-length", "uploa
 
 # ---------------------------------------------------------------------------
 # File storage: a local folder (no MinIO / S3). The database only keeps paths.
-#   storage/raw-images/<project_id>/<image_id>.jpg   ảnh gốc
+#   storage/raw-images/<task_id>/<image_id>.jpg   ảnh gốc
 #   storage/raw-images/staging/<id>.zip              ZIP import tạm
 #   storage/raw-images/staging/uploads/<id>.upload   file đang tải lên từng phần
-#   storage/annotations/<project_id>/<image_id>.json bản JSON nhãn từng ảnh
+#   storage/annotations/<task_id>/<image_id>.json bản JSON nhãn từng ảnh
 #   storage/exports/<rq_id>.zip                      ZIP export (24 giờ)
 # ---------------------------------------------------------------------------
 STORAGE_DIR = env("STORAGE_DIR", default=str(BASE_DIR / "storage"))

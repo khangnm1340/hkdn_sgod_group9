@@ -80,7 +80,7 @@ class CreateJobTests(JobTestBase):
         self.assertEqual((body["worker"]["email"], body["created_by"]["email"]), ("worker@example.com", "owner@example.com"))
         assigned = [m["_id"] for m in repo.media_list(self.dataset_id, job_id=body["id"])]
         self.assertEqual(assigned, self.images[:2])
-        # assignee becomes an annotator of the project
+        # assignee becomes an annotator of the task
         self.assertEqual(self.role(self.worker), "annotator")
 
     def test_jobs_never_share_images_and_numbers_increase(self):
@@ -236,6 +236,6 @@ class JobImportExportTests(JobTestBase):
         ok = upload("street-001.png")
         self.assertEqual((ok["status"], ok["added"]), ("imported", 1))
         self.assertEqual(Media.objects.get(original_filename="street-001.png").review_status, "pending")
-        bad = upload("street-005.png")  # belongs to the project but not to this job
+        bad = upload("street-005.png")  # belongs to the task but not to this job
         self.assertEqual(bad["status"], "failed")
         self.assertIn("job này", bad["errors"][0]["message"])

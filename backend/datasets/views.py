@@ -1,4 +1,4 @@
-"""Datasets (shown as "Projects" in the UI): list/detail, export, import annotations.
+"""Datasets (shown as "Tasks" in the UI): list/detail, export, import annotations.
 
 Rows come from PostgreSQL (datasets/repo.py), files from the local storage folder.
 Spec sections 5.2, 5.7 and 11.
@@ -45,17 +45,19 @@ def dataset_json(d: dict, user_id: int, stats: dict, users: dict | None = None) 
         "name": d["name"],
         "description": d.get("description", ""),
         "created_by": d["created_by"],
-        "created_by_user": users.get(d["created_by"]),  # người tạo project: {id, email, name}
+        "created_by_user": users.get(d["created_by"]),  # người tạo task: {id, email, name}
         "created_at": d["created_at"],
         "updated_at": d["updated_at"],
         "current_user_role": repo.role_of(d, user_id),
         "image_count": s.get("image_count", 0),
+        # "uploading" until the first image, then "ready" (field of the task branch)
+        "status": "ready" if s.get("image_count", 0) else "uploading",
         "annotation_count": s.get("annotation_count", 0),
         "total_size_bytes": s.get("total_size_bytes", 0),
         "unassigned_count": s.get("unassigned_count", 0),
         "job_count": s.get("job_count", 0),
         "job_seq": d.get("job_seq", 0),
-        "labels": repo.project_labels(d),
+        "labels": repo.task_labels(d),
     }
 
 
@@ -78,11 +80,11 @@ def member_dataset(user, dataset_id) -> dict:
     return dataset
 
 
-def delete_project(dataset: dict) -> dict:
-    """Remove a project and everything in it: the database rows first, then the files.
+def delete_task(dataset: dict) -> dict:
+    """Remove a task and everything in it: the database rows first, then the files.
 
     PostgreSQL: the ``datasets`` row; members, media, annotations, jobs, import_batches
-    and requests of the project go with it (ON DELETE CASCADE).
+    and requests of the task go with it (ON DELETE CASCADE).
     Files:      raw-images/<id>/…, annotations/<id>/…, exports/<rq_id>.zip, staged ZIPs.
     """
     pid = dataset["_id"]
@@ -91,10 +93,10 @@ def delete_project(dataset: dict) -> dict:
     for m in media:
         keys.append(key_of(m["storage"]))
         keys.append(annotation_snapshot_key(pid, m["_id"]))
-    for r in BackgroundRequest.objects.filter(project_id=pid).values("result_key", "staged_key"):
+    for r in BackgroundRequest.objects.filter(task_id=pid).values("result_key", "staged_key"):
         keys += [v for v in r.values() if v]
     keys += [k for k in ImportBatch.objects.filter(dataset_id=pid).values_list("staged_key", flat=True) if k]
-    keys += list(Upload.objects.filter(project_id=pid).values_list("storage_key", flat=True))
+    keys += list(Upload.objects.filter(task_id=pid).values_list("storage_key", flat=True))
     repo.delete_dataset(pid)
     delete_quietly(keys)  # after the delete: a failed file delete only leaves an orphan file
     return {"images": len(media), "files": len(keys)}
@@ -113,10 +115,10 @@ class DatasetDetailView(APIView):
         from imports.rq import fail_stale
 
         fail_stale()  # work lost on a backend restart must not block the delete forever
-        if BackgroundRequest.objects.filter(project_id=d["_id"], status__in=["queued", "started"]).exists():
-            return _error(409, "project_busy",
+        if BackgroundRequest.objects.filter(task_id=d["_id"], status__in=["queued", "started"]).exists():
+            return _error(409, "task_busy",
                           "Task đang có import/export chạy nền. Đợi chạy xong rồi xóa.")
-        delete_project(d)
+        delete_task(d)
         return Response(status=204)
 
 

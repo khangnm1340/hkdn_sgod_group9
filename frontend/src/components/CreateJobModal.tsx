@@ -10,7 +10,7 @@ import StatusSelect from './StatusSelect'
 const MAX_QUANTITY = 100
 
 interface Props {
-  /** Projects the current user owns (only owners create jobs). */
+  /** Tasks the current user owns (only owners create jobs). */
   datasets: Dataset[]
   initialDatasetId?: string
   onClose: () => void
@@ -19,7 +19,7 @@ interface Props {
 
 /**
  * "Create New Job" (Figma): Job #n, Created/Updated, Select User, Stage,
- * Status, Quantity (1-100, never more than the project's unassigned images).
+ * Status, Quantity (1-100, never more than the task's unassigned images).
  * The server assigns the oldest unassigned images, so jobs never overlap.
  */
 export default function CreateJobModal({ datasets, initialDatasetId, onClose, onCreated }: Props) {
@@ -38,8 +38,8 @@ export default function CreateJobModal({ datasets, initialDatasetId, onClose, on
   const [openedAt] = useState(() => new Date())
 
   const dataset = datasets.find((d) => d.id === datasetId)
-  // Opened from a project's Jobs page (or only one project): no project picker, like the Figma.
-  const fixedProject = datasets.length === 1 || datasets.some((d) => d.id === initialDatasetId)
+  // Opened from a task's Jobs page (or only one task): no task picker, like the Figma.
+  const fixedTask = datasets.length === 1 || datasets.some((d) => d.id === initialDatasetId)
   const cap = Math.min(MAX_QUANTITY, dataset?.unassigned_count ?? 0)
 
   // Defaults: the signed-in user, and 20 images (or fewer if fewer are left).
@@ -85,7 +85,7 @@ export default function CreateJobModal({ datasets, initialDatasetId, onClose, on
       <form onSubmit={onSubmit} noValidate>
         <div className="row job-modal-head">
           <h3 className="job-no-big">Job #{created ? created.seq : (dataset?.job_seq ?? 0) + 1}</h3>
-          {fixedProject ? (
+          {fixedTask ? (
             <span className="hint">{dataset?.name}</span>
           ) : (
             <label className="inline-field">

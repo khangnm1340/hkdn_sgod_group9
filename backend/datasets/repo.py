@@ -1,4 +1,4 @@
-"""Data access for projects (datasets), members, images (media), annotations and jobs.
+"""Data access for tasks (datasets), members, images (media), annotations and jobs.
 
 Storage: PostgreSQL through the Django ORM (models: datasets.models, annotations.models).
 The rest of the code works with plain dicts ("documents") built by the ``*_doc``
@@ -54,8 +54,8 @@ LABEL_SHAPES = ("any", "rectangle")
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
-def project_labels(dataset: dict) -> list[dict]:
-    """Labels of a project; old documents without the field get the defaults."""
+def task_labels(dataset: dict) -> list[dict]:
+    """Labels of a task; old documents without the field get the defaults."""
     labels = dataset.get("labels")
     return [dict(lbl) for lbl in DEFAULT_LABELS] if labels is None else labels
 
@@ -65,14 +65,14 @@ _AUTO_COLORS = ["#33ddff", "#fa3253", "#34d1b7", "#ff007c", "#ff6037", "#ddff33"
 
 
 def labels_from_names(names, existing: list[dict] | None = None) -> list[dict]:
-    """CVAT import_labels_to_project(): new labels of type "any" with automatic colours."""
+    """CVAT import_labels_to_task(): new labels of type "any" with automatic colours."""
     used = {lbl["color"] for lbl in existing or []}
     palette = [c for c in _AUTO_COLORS if c not in used] or _AUTO_COLORS
     return [{"name": n, "shape": "any", "color": palette[i % len(palette)]} for i, n in enumerate(names)]
 
 
 def clean_labels(raw) -> tuple[list[dict] | None, str | None]:
-    """Validate the "Label" rows of Create Project: (labels, None) or (None, error message).
+    """Validate the "Label" rows of Create Task: (labels, None) or (None, error message).
 
     Each label: name (1-60 chars, unique ignoring case), shape ("any" | "rectangle"),
     color ("#rrggbb"). ``None`` / missing means "use the default ocr + face labels".
@@ -179,7 +179,7 @@ def _annotation_row(doc: dict) -> Annotation:
 
 def create_dataset(name: str, description: str, owner_id: int, labels: list[dict] | None = None,
                    media_count: int = 0, dataset_id: str | None = None) -> dict:
-    """Insert a project with its owner; returns its document."""
+    """Insert a task with its owner; returns its document."""
     t = now()
     with transaction.atomic():
         d = Dataset.objects.create(
@@ -207,7 +207,7 @@ def datasets_for(user_id: int, search: str | None = None) -> list[dict]:
 
 
 def get_dataset(dataset_id) -> dict | None:
-    """The project whatever the user (background workers, admin commands)."""
+    """The task whatever the user (background workers, admin commands)."""
     pk = as_uuid(dataset_id)
     d = Dataset.objects.prefetch_related("members").filter(pk=pk).first() if pk else None
     return dataset_doc(d) if d else None
@@ -250,7 +250,7 @@ def touch(dataset_id: str) -> None:
 
 
 def set_labels_if_empty(dataset_id: str, labels: list[dict]) -> None:
-    """A project created without labels takes the labels of its first import (CVAT does the same)."""
+    """A task created without labels takes the labels of its first import (CVAT does the same)."""
     with transaction.atomic():
         d = Dataset.objects.select_for_update().filter(pk=dataset_id).first()
         if d is not None and not d.labels:
@@ -260,7 +260,7 @@ def set_labels_if_empty(dataset_id: str, labels: list[dict]) -> None:
 
 
 def next_job_seq(dataset_id: str) -> int:
-    """Next job number of a project (row lock, so two jobs never get the same number)."""
+    """Next job number of a task (row lock, so two jobs never get the same number)."""
     with transaction.atomic():
         Dataset.objects.filter(pk=dataset_id).update(job_seq=F("job_seq") + 1, updated_at=now())
         return Dataset.objects.values_list("job_seq", flat=True).get(pk=dataset_id)
@@ -275,7 +275,7 @@ def reserve_media_orders(dataset_id: str, count: int) -> int:
 
 
 def delete_dataset(dataset_id: str) -> None:
-    """Remove the project row; members, images, annotations, jobs, batches and requests follow (CASCADE)."""
+    """Remove the task row; members, images, annotations, jobs, batches and requests follow (CASCADE)."""
     Dataset.objects.filter(pk=dataset_id).delete()
 
 

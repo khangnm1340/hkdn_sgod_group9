@@ -20,7 +20,7 @@ class NotEnoughImages(Exception):
 def create_job(dataset: dict, creator_id: int, assignee_id: int, stage: str, status: str, quantity: int) -> dict:
     """Create a job and assign the oldest ``quantity`` unassigned images to it.
 
-    Runs in one transaction and locks the project row first, so two jobs
+    Runs in one transaction and locks the task row first, so two jobs
     created at the same moment are serialized and never receive the same
     image. The assignee becomes an annotator of the dataset if not a member.
     """

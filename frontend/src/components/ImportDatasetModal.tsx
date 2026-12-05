@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
-import { cancelRequest, importProjectDataset, waitForRequest } from '../api/client'
+import { cancelRequest, importTaskDataset, waitForRequest } from '../api/client'
 import type { Dataset, RequestInfo } from '../api/types'
 import FormatSelect, { AUTO_FORMAT, DEFAULT_FORMAT } from './FormatSelect'
 import Modal from './Modal'
@@ -61,11 +61,11 @@ export function DropZone({ files, error, disabled, onPick }: {
 }
 
 /**
- * "Import dataset" into an existing project, like CVAT: choose the format and a
+ * "Import dataset" into an existing task, like CVAT: choose the format and a
  * file -> upload (202 rq_id) -> poll the request until finished / failed.
  */
-export default function ImportDatasetModal({ project, onClose, onDone }: {
-  project: Dataset; onClose: () => void; onDone: () => void
+export default function ImportDatasetModal({ task, onClose, onDone }: {
+  task: Dataset; onClose: () => void; onDone: () => void
 }) {
   const [format, setFormat] = useState(AUTO_FORMAT)
   const [files, setFiles] = useState<File[]>([])
@@ -88,7 +88,7 @@ export default function ImportDatasetModal({ project, onClose, onDone }: {
     setRequest(null)
     setPhase('uploading')
     try {
-      const { rq_id } = await importProjectDataset(project.id, files, format, setUpload)
+      const { rq_id } = await importTaskDataset(task.id, files, format, setUpload)
       setPhase('processing')
       abort.current = new AbortController()
       const done = await waitForRequest(rq_id, setRequest, abort.current.signal)
@@ -102,14 +102,14 @@ export default function ImportDatasetModal({ project, onClose, onDone }: {
   }
 
   return (
-    <Modal title={`Import dataset to task “${project.name}”`} onClose={onClose} className="wide">
+    <Modal title={`Import dataset to task “${task.name}”`} onClose={onClose} className="wide">
       <label className="f">
         Import format
         <FormatSelect kind="importers" value={format} disabled={busy || phase === 'finished'}
           onChange={(v) => { setFormat(v); setFileError('') }} />
       </label>
       <p className="hint">
-        Label của task: {project.labels.map((l) => l.name).join(', ')} — mọi label trong tệp phải có trong danh sách này.
+        Label của task: {task.labels.map((l) => l.name).join(', ')} — mọi label trong tệp phải có trong danh sách này.
       </p>
       <DropZone files={files} error={fileError} disabled={busy || phase === 'finished'}
         onPick={(p) => { if (p.length) { setFiles(p.slice(0, 1)); setFileError(checkDatasetFiles(p, format)); setPhase('form') } }} />

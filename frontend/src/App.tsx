@@ -10,7 +10,7 @@ import { ResetPasswordPage } from './pages/auth/ResetPasswordPage'
 import JobViewPage from './pages/JobViewPage'
 import JobsPage from './pages/JobsPage'
 import OverviewPage from './pages/OverviewPage'
-import ProjectsPage from './pages/ProjectsPage'
+import TasksPage from './pages/TasksPage'
 
 /** Signed-in pages: without a session go to Sign In. */
 function RequireAuth() {
@@ -37,7 +37,7 @@ export default function App() {
       <Route element={<RequireAuth />}>
         <Route element={<Layout />}>
           <Route path="/overview" element={<OverviewPage />} />
-          <Route path="/tasks" element={<ProjectsPage />} />
+          <Route path="/tasks" element={<TasksPage />} />
           <Route path="/projects" element={<Navigate to="/tasks" replace />} />
           <Route path="/profile" element={<ProfileSettingsPage />} />
           <Route path="/jobs" element={<JobsPage />} />

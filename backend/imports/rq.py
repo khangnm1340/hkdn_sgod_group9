@@ -8,11 +8,11 @@ default 2). ``REQUESTS_SYNC=True`` runs the work inline, which the tests use.
 Request (as a dict, see ``_doc``)::
 
     {_id: rq_id, owner_id, status: queued|started|finished|failed, progress: 0..1,
-     message, operation: {type: "import:dataset"|"export:dataset", target: "project"|"job",
-     project_id, job_id, format, save_images, filename},
+     message, operation: {type: "import:dataset"|"export:dataset", target: "task"|"job",
+     task_id, job_id, format, save_images, filename},
      created_date, started_date, finished_date, expiry_date,
      staged_key?  (import: uploaded file), result_key? (export: ZIP),
-     result_id?   (import: project id), report?  (import: validation report)}
+     result_id?   (import: task id), report?  (import: validation report)}
 
 Files (local storage folder, settings.STORAGE_DIR): an import is staged at
 ``raw-images/staging/{rq_id}.zip`` (or, after a chunked upload, at
@@ -23,7 +23,7 @@ Like CVAT, a request running longer than REQUESTS_TIMEOUT_HOURS (4 h) fails.
 Also like CVAT: a queued request can be cancelled; a started one stops at its next
 progress step (the import is rolled back, nothing is half written). Work lost
 because the backend restarted is marked failed at once (``fail_lost_on_restart``),
-and an export of an unchanged project reuses the finished ZIP (``enqueue_export``).
+and an export of an unchanged task reuses the finished ZIP (``enqueue_export``).
 """
 
 from __future__ import annotations
@@ -93,7 +93,7 @@ def _doc(r: BackgroundRequest) -> dict:
     return {
         "_id": str(r.id), "owner_id": r.owner_id, "status": r.status, "progress": r.progress,
         "message": r.message,
-        "operation": {"type": r.op_type, "target": r.target, "project_id": str(r.project_id) if r.project_id else None,
+        "operation": {"type": r.op_type, "target": r.target, "task_id": str(r.task_id) if r.task_id else None,
                       "job_id": str(r.job_id) if r.job_id else None, "format": r.format,
                       "save_images": r.save_images, "filename": r.filename},
         "created_date": r.created_date, "started_date": r.started_date, "finished_date": r.finished_date,
@@ -138,7 +138,7 @@ def _new_request(owner_id: int, op: dict, rq_id: str | None = None, **extra) -> 
     t = now()
     return BackgroundRequest.objects.create(
         id=rq_id or new_id(), owner_id=owner_id, status=QUEUED, progress=0.0, message="",
-        op_type=op["type"], target=op.get("target", "project"), project_id=op["project_id"],
+        op_type=op["type"], target=op.get("target", "task"), task_id=op["task_id"],
         job_id=op.get("job_id"), format=op["format"], save_images=op.get("save_images"),
         filename=op.get("filename") or "", created_date=t, expiry_date=t + timedelta(hours=_expiry_hours()),
         **extra,
@@ -245,7 +245,7 @@ def enqueue_import(dataset: dict, owner_id: int, fmt: str, filename: str, data: 
             get_store().put_file(staged_key, fileobj, "application/zip")
         else:
             get_store().put(staged_key, data or b"", "application/zip")
-    op = {"type": IMPORT_DATASET, "target": "project", "project_id": dataset["_id"], "format": fmt,
+    op = {"type": IMPORT_DATASET, "target": "task", "task_id": dataset["_id"], "format": fmt,
           "filename": filename}
     try:
         r = _new_request(owner_id, op, rq_id=rq_id, staged_key=staged_key)
@@ -263,7 +263,7 @@ def run_import(rq_id: str) -> None:
     staged_key = r.staged_key
     counts = {"images": 0, "annotations": 0}
     try:
-        dataset = repo.get_dataset(r.project_id)
+        dataset = repo.get_dataset(r.task_id)
         if dataset is None:
             raise LookupError("Task không còn tồn tại.")
         # read the staged file in place (seekable), no copy: it may be several GB
@@ -278,8 +278,8 @@ def run_import(rq_id: str) -> None:
                 _update_running(rq_id, progress=0.25)  # also the cancel check after the long validation
                 new_labels: list[str] = []
                 if analysis.ok:
-                    services.remap_generic_labels(analysis, repo.project_labels(dataset))
-                    new_labels = services.check_labels(analysis, repo.project_labels(dataset))
+                    services.remap_generic_labels(analysis, repo.task_labels(dataset))
+                    new_labels = services.check_labels(analysis, repo.task_labels(dataset))
                 report = analysis.report()
                 if not analysis.ok:
                     _fail(rq_id, f"Dữ liệu không hợp lệ: {analysis.errors_count} lỗi.", report)
@@ -287,7 +287,7 @@ def run_import(rq_id: str) -> None:
                 _update_running(rq_id, progress=0.3, message="Đang lưu ảnh vào thư mục storage…", report=report)
                 counts = services.import_into_dataset(zf, analysis, dataset, r.owner_id, rq_id,
                                                       progress=_progress_setter(rq_id, 0.3, 0.95))
-                if new_labels:  # project had no labels: take the file's (CVAT does the same)
+                if new_labels:  # task had no labels: take the file's (CVAT does the same)
                     repo.set_labels_if_empty(dataset["_id"], repo.labels_from_names(new_labels))
         # the data is committed: report it as finished even if a cancel arrived just now
         _update(rq_id, status=FINISHED, progress=1.0, finished_date=now(), result_id=dataset["_id"],
@@ -316,17 +316,17 @@ def _fail(rq_id: str, message: str, report: dict | None) -> None:
 
 def enqueue_export(dataset: dict, owner_id: int, fmt: str, save_images: bool, filename: str,
                    job: dict | None = None) -> dict:
-    """Queue an export of a project, or of one job's images when ``job`` is given.
+    """Queue an export of a task, or of one job's images when ``job`` is given.
 
     Reused instead of redone (like CVAT's export cache):
       * an identical export still running (CVAT answers 409 with its rq_id);
-      * an identical export already finished, when the project has not changed since
+      * an identical export already finished, when the task has not changed since
         (``datasets.updated_at``), no import into it is running, its ZIP is still in
         storage and has at least REUSE_MIN_HOURS left. The download name is updated.
     """
     job_id = job["_id"] if job else None
     same = BackgroundRequest.objects.filter(
-        owner_id=owner_id, op_type=EXPORT_DATASET, project_id=dataset["_id"],
+        owner_id=owner_id, op_type=EXPORT_DATASET, task_id=dataset["_id"],
         job_id=job_id, format=fmt, save_images=save_images,
     )
     running = same.filter(status__in=[QUEUED, STARTED]).first()
@@ -338,7 +338,7 @@ def enqueue_export(dataset: dict, owner_id: int, fmt: str, save_images: bool, fi
             _update(str(reused.id), filename=filename)
             reused.filename = filename
         return {**_doc(reused), "reused": True}
-    op = {"type": EXPORT_DATASET, "target": "job" if job else "project", "project_id": dataset["_id"],
+    op = {"type": EXPORT_DATASET, "target": "job" if job else "task", "task_id": dataset["_id"],
           "job_id": job_id, "format": fmt, "save_images": save_images, "filename": filename}
     r = _new_request(owner_id, op)
     _submit(run_export, str(r.id))
@@ -351,9 +351,9 @@ REUSE_MIN_HOURS = 1
 def _reusable_export(same, dataset: dict) -> BackgroundRequest | None:
     if not getattr(settings, "EXPORT_REUSE", True):
         return None
-    if BackgroundRequest.objects.filter(op_type=IMPORT_DATASET, project_id=dataset["_id"],
+    if BackgroundRequest.objects.filter(op_type=IMPORT_DATASET, task_id=dataset["_id"],
                                         status__in=[QUEUED, STARTED]).exists():
-        return None  # an import is about to change the project
+        return None  # an import is about to change the task
     r = same.filter(status=FINISHED, finished_date__gte=dataset["updated_at"],
                     expiry_date__gt=now() + timedelta(hours=REUSE_MIN_HOURS)).order_by("-finished_date").first()
     if r is None or not r.result_key or get_store().size(r.result_key) == 0:
@@ -367,7 +367,7 @@ def run_export(rq_id: str) -> None:
         return
     key = objects.key("exports", f"{rq_id}.zip")
     try:
-        dataset = repo.get_dataset(r.project_id)
+        dataset = repo.get_dataset(r.task_id)
         if dataset is None:
             raise LookupError("Task không còn tồn tại.")
         job = None

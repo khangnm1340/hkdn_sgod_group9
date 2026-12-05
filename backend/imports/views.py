@@ -42,7 +42,7 @@ IMAGE_EXTS = (".jpg", ".jpeg", ".png")
 def _zip_from_loose_files(files):
     """Pack multiple uploaded images (+ optional one .json) into a ZIP.
 
-    Lets the "Create Project" dialog accept several images or a text/JSON file
+    Lets the "Create Task" dialog accept several images or a text/JSON file
     and feed them through exactly the same validation as a real ZIP.
     Returns (file, display_name) or raises ValueError with a user message.
     """

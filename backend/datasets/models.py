@@ -1,4 +1,4 @@
-"""PostgreSQL tables for projects (datasets), their members, images (media) and jobs.
+"""PostgreSQL tables for tasks (datasets), their members, images (media) and jobs.
 
 Image files are not stored in the database: ``Media.file_path`` is the path of the
 file inside the local storage folder (settings.STORAGE_DIR, default backend/storage/).
@@ -22,14 +22,14 @@ def image_upload_to(instance, filename):
 
 
 class Dataset(models.Model):
-    """A project ("Projects" page). ``labels`` = [{name, shape, color}] (small config, kept as JSON)."""
+    """A task ("Tasks" page). ``labels`` = [{name, shape, color}] (small config, kept as JSON)."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True, default="")
     labels = models.JSONField(default=list, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+",
-                                   db_comment="Người tạo project (accounts_user.id)")
+                                   db_comment="Người tạo task (accounts_user.id)")
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(default=timezone.now)
     job_seq = models.PositiveIntegerField(default=0)    # last job number given out (Job #1, #2…)
@@ -44,7 +44,7 @@ class Dataset(models.Model):
 
 
 class DatasetMember(models.Model):
-    """Who may see a project and with which role (owner / annotator / reviewer)."""
+    """Who may see a task and with which role (owner / annotator / reviewer)."""
 
     ROLE_CHOICES = [(r, r) for r in Role.values]
 
@@ -61,7 +61,7 @@ class DatasetMember(models.Model):
 
 
 class Job(models.Model):
-    """A slice (1-100 images) of a project handed to one user."""
+    """A slice (1-100 images) of a task handed to one user."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="jobs")
@@ -84,18 +84,18 @@ class Job(models.Model):
 
 
 class Media(models.Model):
-    """One image of a project. The file itself is ``STORAGE_DIR / file_path``."""
+    """One image of a task. The file itself is ``STORAGE_DIR / file_path``."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="media")
-    order = models.PositiveIntegerField()  # import order inside the project
+    order = models.PositiveIntegerField()  # import order inside the task
     original_filename = models.CharField(max_length=255)
     width = models.PositiveIntegerField()
     height = models.PositiveIntegerField()
     mime_type = models.CharField(max_length=50)
     size_bytes = models.PositiveBigIntegerField()
     sha256 = models.CharField(max_length=64)
-    file_path = models.CharField(max_length=500)  # e.g. raw-images/<project_id>/<media_id>.jpg
+    file_path = models.CharField(max_length=500)  # e.g. raw-images/<task_id>/<media_id>.jpg
     job = models.ForeignKey(Job, on_delete=models.SET_NULL, null=True, blank=True, related_name="media")
     review_status = models.CharField(max_length=20, choices=[(s, s) for s in Review.values],
                                      default=Review.UNLABELED)

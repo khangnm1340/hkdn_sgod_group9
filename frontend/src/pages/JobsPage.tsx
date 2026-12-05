@@ -11,16 +11,16 @@ import StatusSelect from '../components/StatusSelect'
 
 type Dialog = { kind: 'create' } | { kind: 'import'; job: Job } | { kind: 'export'; job: Job } | null
 
-/** 07 · Jobs Management. ?project=<id> narrows the list to one project. */
+/** 07 · Jobs Management. ?task=<id> narrows the list to one task. */
 export default function JobsPage() {
   const qc = useQueryClient()
   const [params, setParams] = useSearchParams()
-  const project = params.get('project') ?? ''
+  const task = params.get('task') ?? ''
   const [dialog, setDialog] = useState<Dialog>(null)
   const [statusError, setStatusError] = useState('')
 
   const datasets = useQuery({ queryKey: ['datasets', ''], queryFn: () => listDatasets('') })
-  const jobs = useQuery({ queryKey: ['jobs', project], queryFn: () => listJobs(project) })
+  const jobs = useQuery({ queryKey: ['jobs', task], queryFn: () => listJobs(task) })
   const owned = (datasets.data ?? []).filter((d) => d.current_user_role === 'owner')
 
   const refresh = () => {
@@ -39,9 +39,9 @@ export default function JobsPage() {
     <>
       <div className="toolbar end">
         <div>
-          {project && (
+          {task && (
             <span className="filter-chip">
-              Task: {(datasets.data ?? []).find((d) => d.id === project)?.name ?? '…'}
+              Task: {(datasets.data ?? []).find((d) => d.id === task)?.name ?? '…'}
               <button type="button" aria-label="Bỏ lọc theo task" onClick={() => setParams({})}>×</button>
             </span>
           )}
@@ -56,7 +56,7 @@ export default function JobsPage() {
       {jobs.isError && <div className="note r" role="alert">{jobs.error.message}</div>}
       {jobs.data?.length === 0 && (
         <p className="hint">
-          Chưa có job nào{project ? ' trong task này' : ''}. {owned.length ? 'Bấm “+ Create Job” để chia ảnh của task cho user.' : ''}
+          Chưa có job nào{task ? ' trong task này' : ''}. {owned.length ? 'Bấm “+ Create Job” để chia ảnh của task cho user.' : ''}
         </p>
       )}
 
@@ -89,7 +89,7 @@ export default function JobsPage() {
       ))}
 
       {dialog?.kind === 'create' && (
-        <CreateJobModal datasets={owned} initialDatasetId={project} onClose={() => setDialog(null)} onCreated={refresh} />
+        <CreateJobModal datasets={owned} initialDatasetId={task} onClose={() => setDialog(null)} onCreated={refresh} />
       )}
       {dialog?.kind === 'import' && (
         <ImportAnnotationsModal

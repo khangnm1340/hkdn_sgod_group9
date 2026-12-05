@@ -13,7 +13,7 @@ export const slug = (t: string) =>
 
 interface Props {
   scope: Scope
-  /** Shown in the dialog title, e.g. the project name or "Job #1 — Street Sign OCR". */
+  /** Shown in the dialog title, e.g. the task name or "Job #1 — Street Sign OCR". */
   title: string
   /** Base of the suggested file name, e.g. "Street Sign OCR" or "Street Sign OCR-job-1". */
   fileBase: string
@@ -26,7 +26,7 @@ interface Props {
 }
 
 /**
- * "Export ZIP" / "Export annotations" for a project or a job.
+ * "Export ZIP" / "Export annotations" for a task or a job.
  * Include images = ZIP with images/ + annotations.json; otherwise annotations.json only.
  */
 export default function ExportModal(props: Props) {

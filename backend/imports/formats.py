@@ -1,6 +1,6 @@
 """Dataset formats besides Label Space / COCO, following CVAT's own exporters.
 
-Layouts (what CVAT writes for a project with images):
+Layouts (what CVAT writes for a task with images):
 
 * **CVAT 1.1** ("CVAT for images 1.1")::
 
@@ -28,7 +28,7 @@ Layouts (what CVAT writes for a project with images):
       text_localization/default/gt_<img stem>.txt
                               one box per line: "x1,y1,x2,y2,"text"" (ICDAR 2013)
                               or "x1,y1,x2,y2,x3,y3,x4,y4,text" (ICDAR 2015, read as its bounding box)
-                              ICDAR has no label names: boxes get label "text", or the project's
+                              ICDAR has no label names: boxes get label "text", or the task's
                               first OCR label (see services.remap_generic_labels).
 
 * **WiderFace 1.0** (face detection)::
@@ -41,7 +41,7 @@ Layouts (what CVAT writes for a project with images):
 Every parser turns its files into the internal document
 ``{"images": [...], "annotations": [{image_file_name, kind, label, bbox, transcription?}]}``
 and hands it to the same validator as Label Space, so the rules (box inside the
-image, label in the project, …) are identical for every format.
+image, label in the task, …) are identical for every format.
 YOLO has no attributes, so OCR text is empty after a YOLO round trip.
 """
 
@@ -412,7 +412,7 @@ def write(fmt: str, zf, dataset: dict, media: list[dict], labels: list[dict], sa
     if fmt == FMT_CVAT:
         color = {lbl["name"].lower(): lbl.get("color", "#000000") for lbl in labels}
         out = ['<?xml version="1.0" encoding="utf-8"?>', "<annotations>", "  <version>1.1</version>",
-               "  <meta>", "    <project>", f"      <name>{escape(dataset['name'])}</name>", "      <labels>"]
+               "  <meta>", "    <task>", f"      <name>{escape(dataset['name'])}</name>", "      <labels>"]
         for n in names:
             out += ["        <label>", f"          <name>{escape(n)}</name>",
                     f"          <color>{color.get(n.lower(), '#000000')}</color>", "          <type>rectangle</type>",
@@ -420,7 +420,7 @@ def write(fmt: str, zf, dataset: dict, media: list[dict], labels: list[dict], sa
                                                 "<input_type>text</input_type><default_value></default_value>"
                                                 "<values></values></attribute>" if S.kind_for_label(n) == Kind.OCR else "")
                     + "</attributes>", "        </label>"]
-        out += ["      </labels>", "    </project>", "  </meta>"]
+        out += ["      </labels>", "    </task>", "  </meta>"]
         for i, m in enumerate(media, start=1):
             put_image(i, m, S.IMAGES_PREFIX + file_of[m["_id"]])
             out.append(f'  <image id="{i - 1}" name="{escape(file_of[m["_id"]], {chr(34): "&quot;"})}" '

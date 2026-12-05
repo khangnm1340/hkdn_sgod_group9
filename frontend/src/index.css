@@ -77,11 +77,11 @@ h3 { font-size: 14px; margin: 0; }
 .drop:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .page { padding: 20px 24px 48px; max-width: 920px; }
 
-/* projects */
+/* tasks */
 .toolbar { display: flex; gap: 12px; margin-bottom: 14px; }
 .search { flex: 1; padding: 7px 10px; border: 1px solid var(--ink); border-radius: 6px; background: var(--card); color: var(--ink); font: inherit; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin-bottom: 12px; }
-.project h2 { margin-bottom: 2px; }
+.task h2 { margin-bottom: 2px; }
 .meta { font: 11px/1.6 ui-monospace, Menlo, monospace; color: var(--muted); margin: 12px 0 0; }
 .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: var(--tile); }
@@ -160,7 +160,7 @@ pre.tree { background: var(--code); border-radius: 6px; padding: 12px 14px; marg
 .sub { color: var(--muted); margin: 0 0 16px; font-size: 13px; }
 .btn.dark { background: var(--bar); color: #fff; }
 
-/* ---------- shared bits added for Projects / Jobs (Figma 04, 07, 08) ---------- */
+/* ---------- shared bits added for Tasks / Jobs (Figma 04, 07, 08) ---------- */
 a.btn { text-decoration: none; display: inline-block; }
 .btn.outline { background: var(--card); border-color: var(--line); }
 .btn.cream { background: #f6f4dc; color: #111; }
@@ -184,13 +184,13 @@ select:focus-visible, .ss-btn:focus-visible, input[type=number]:focus-visible, c
 .ok-text { color: var(--green); font-size: 14px; }
 .err-text { color: var(--red); font-size: 12px; }
 
-/* 04 Projects Dashboard */
+/* 04 Tasks Dashboard */
 .search-wrap { position: relative; flex: 1; display: flex; }
 .search-wrap svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
 .search-wrap .search { padding-left: 30px; border-radius: 8px; }
-.project-card { display: flex; justify-content: space-between; gap: 16px; border-radius: 12px; border-color: transparent; padding: 16px 20px; }
-.project-card h2 { font-size: 15px; margin-bottom: 2px; }
-.project-side { display: flex; flex-direction: column; gap: 10px; justify-content: flex-end; align-items: stretch; min-width: 96px; }
+.task-card { display: flex; justify-content: space-between; gap: 16px; border-radius: 12px; border-color: transparent; padding: 16px 20px; }
+.task-card h2 { font-size: 15px; margin-bottom: 2px; }
+.task-side { display: flex; flex-direction: column; gap: 10px; justify-content: flex-end; align-items: stretch; min-width: 96px; }
 .updated { font-size: 11px; color: var(--muted); margin: 2px 0 0; }
 
 /* status dropdown (In Progress / Rejected / Completed) */
@@ -270,8 +270,8 @@ select:focus-visible, .ss-btn:focus-visible, input[type=number]:focus-visible, c
 @media (max-width: 760px) {
   .job-grid { grid-template-columns: 1fr 1fr; }
   .editor { grid-template-columns: 1fr; }
-  .project-card, .job-card { flex-direction: column; }
-  .project-side { flex-direction: row; justify-content: flex-start; }
+  .task-card, .job-card { flex-direction: column; }
+  .task-side { flex-direction: row; justify-content: flex-start; }
 }
 @media (prefers-color-scheme: dark) {
   .info-box, .job-grid select, .job-grid input[type=number], .ss-btn, .ss-list { background: var(--card); color: var(--ink); }
@@ -289,12 +289,12 @@ select:focus-visible, .ss-btn:focus-visible, input[type=number]:focus-visible, c
 .box-tag { position: absolute; pointer-events: none; color: #fff; font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 3px; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .viewer-loading { position: absolute; inset: 0; display: grid; place-items: center; color: #9ca3af; font-size: 12px; }
 
-/* ---------- Figma pass: top bar, Create New Project, colour picker, Overview, Profile ---------- */
+/* ---------- Figma pass: top bar, Create New Task, colour picker, Overview, Profile ---------- */
 .chip { display: flex; align-items: center; gap: 8px; padding: 4px 12px; }
 .topbar nav .nav { opacity: 1; }
 
-.modal.project-modal { width: min(760px, 100%); padding: 26px 34px 22px; border-color: #374151; }
-.project-modal .modal-title { font-size: 26px; margin-bottom: 20px; }
+.modal.task-modal { width: min(760px, 100%); padding: 26px 34px 22px; border-color: #374151; }
+.task-modal .modal-title { font-size: 26px; margin-bottom: 20px; }
 .f.big { font-size: 15px; font-weight: 500; margin: 0 0 6px; }
 label.f.big { margin-bottom: 12px; }
 label.f.big input, label.f.big textarea { margin-top: 6px; font-weight: 400; font-size: 13px; }
@@ -315,7 +315,7 @@ input.invalid, input[aria-invalid="true"] { border-color: #ef4444 !important; }
 .drop.figma { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 30px 20px; border-color: #9aa4d6; background: transparent; color: var(--ink); margin-bottom: 4px; }
 .drop.figma .mono { font: 11px/1.6 ui-monospace, Menlo, monospace; color: var(--muted); }
 .drop.figma.bad { border-color: #ef4444; }
-.project-modal .form-foot { margin-top: 18px; }
+.task-modal .form-foot { margin-top: 18px; }
 .ok-text small { color: var(--muted); font-size: 12px; }
 
 /* colour picker popup */

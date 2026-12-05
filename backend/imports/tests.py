@@ -523,7 +523,7 @@ class AnnotationImportTests(DatasetMaker, ImportExportBase):
         self.assertEqual((body["status"], body["errors"][0]["code"]), ("failed", "invalid_json"))
 
 
-class CreateProjectFlowTests(DatasetMaker, ImportExportBase):
+class CreateTaskFlowTests(DatasetMaker, ImportExportBase):
     def validate_loose(self, files, name="Loose"):
         return self.client.post(reverse("import-validate"),
                                 {"files": files, "dataset_name": name}, format="multipart")
@@ -548,7 +548,7 @@ class CreateProjectFlowTests(DatasetMaker, ImportExportBase):
         self.assertEqual(res.status_code, 400)
         self.assertEqual(res.json()["error"]["code"], "unsupported_file")
 
-    def test_images_without_json_create_empty_project(self):
+    def test_images_without_json_create_empty_task(self):
         body = self.validate_loose([SimpleUploadedFile("a.png", png_bytes(), "image/png")]).json()
         self.assertEqual(body["status"], "validated")
 

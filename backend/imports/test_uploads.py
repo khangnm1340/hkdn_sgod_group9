@@ -12,7 +12,7 @@ from datasets.constants import Role
 from store.objects import get_store
 
 from .models import BackgroundRequest, Upload
-from .test_project_dataset import FACE, face_zip
+from .test_task_dataset import FACE, face_zip
 from .tests import png_bytes
 
 OCTET = "application/offset+octet-stream"
@@ -129,7 +129,7 @@ class ChunkedUploadTests(TestCase):
                    HTTP_UPLOAD_METADATA=meta("a.zip"))
         self.assertEqual(r.status_code, 403)
 
-    def test_cancel_and_project_delete_remove_files(self):
+    def test_cancel_and_task_delete_remove_files(self):
         uid = self.create(10).json()["id"]
         self.patch(uid, 0, b"12345")
         self.assertEqual(self.client.delete(reverse("upload-detail", args=[uid])).status_code, 204)
@@ -151,7 +151,7 @@ class StaleRequestTests(TestCase):
         from datetime import timedelta
 
         from store.db import now
-        r = BackgroundRequest.objects.create(owner=user, status="started", op_type="import:dataset", project_id=pid,
+        r = BackgroundRequest.objects.create(owner=user, status="started", op_type="import:dataset", task_id=pid,
                                              format="auto", created_date=now() - timedelta(minutes=1),
                                              expiry_date=now() + timedelta(hours=1))
         st = client.get(reverse("request-detail", args=[r.id])).json()

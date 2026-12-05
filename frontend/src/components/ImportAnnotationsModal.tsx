@@ -5,13 +5,13 @@ import type { AnnotationImportMode, AnnotationImportResult, Scope } from '../api
 import Modal from './Modal'
 
 /**
- * "Import annotations": add/replace annotations of an existing project or job
+ * "Import annotations": add/replace annotations of an existing task or job
  * from an annotations.json file. For a job, only that job's images are matched.
  * Nothing is written unless the whole file is valid.
  */
 export default function ImportAnnotationsModal(props: {
   scope: Scope
-  /** Project name or "Job #1 — Street Sign OCR". */
+  /** Task name or "Job #1 — Street Sign OCR". */
   title: string
   onClose: () => void
   onDone: () => void

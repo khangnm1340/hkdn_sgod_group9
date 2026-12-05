@@ -24,7 +24,7 @@ connection only costs the current chunk. Label Space implements the same core:
     POST  /api/v1/tasks/{id}/dataset/import/?format=…&upload_id=…   start the import (202 {rq_id})
 
 The bytes go straight to ``raw-images/staging/uploads/{upload_id}.upload`` in the
-storage folder; the database row (table ``uploads``) keeps owner, project,
+storage folder; the database row (table ``uploads``) keeps owner, task,
 expected length and expiry. The received size is the file size on disk.
 """
 
@@ -113,10 +113,10 @@ def purge_expired_uploads() -> None:
 class UploadCreateView(APIView):
     """POST /tasks/{id}/dataset/uploads/ - start a chunked upload."""
 
-    def post(self, request, project_id):
+    def post(self, request, task_id):
         from .rq import can_import  # rq imports services; keep this module light
 
-        dataset = member_dataset(request.user, project_id)
+        dataset = member_dataset(request.user, task_id)
         if not can_import(dataset, request.user.id):
             return _error(403, "permission_denied", "Reviewer không được import dataset.")
         try:
@@ -137,7 +137,7 @@ class UploadCreateView(APIView):
                           f"Ổ đĩa chứa thư mục storage chỉ còn {_mb(free)}, không đủ cho file {_mb(length)}.")
         purge_expired_uploads()
         t = now()
-        up = Upload(project_id=dataset["_id"], owner_id=request.user.id, filename=filename, length=length,
+        up = Upload(task_id=dataset["_id"], owner_id=request.user.id, filename=filename, length=length,
                     created_at=t, updated_at=t, expires_at=t + timedelta(hours=settings.UPLOAD_EXPIRY_HOURS))
         up.storage_key = upload_key(up.id)
         up.save()

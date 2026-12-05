@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ApiError, createProject, importProjectDataset, waitForRequest } from '../api/client'
+import { ApiError, createTask, importTaskDataset, waitForRequest } from '../api/client'
 import type { Dataset, Label, RequestInfo } from '../api/types'
 import ColorPicker from './ColorPicker'
 import FormatSelect, { AUTO_FORMAT } from './FormatSelect'
@@ -28,13 +28,13 @@ function PipetteIcon() {
 }
 
 /**
- * "Create New Project" (Figma 05) with the CVAT flow behind it:
- *   1. POST /tasks/ {name, description, labels}           -> 201 project
+ * "Create New Task" (Figma 05) with the CVAT flow behind it:
+ *   1. POST /tasks/ {name, description, labels}           -> 201 task
  *   2. POST /tasks/{id}/dataset/import/?format=…  (file)  -> 202 {rq_id}
  *   3. GET /requests/{rq_id}/ every second                    -> finished | failed
- * If the import fails the project stays (as in CVAT); "Import lại" retries step 2 only.
+ * If the import fails the task stays (as in CVAT); "Import lại" retries step 2 only.
  */
-export default function CreateProjectModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+export default function CreateTaskModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const [phase, setPhase] = useState<Phase>('form')
   const [name, setName] = useState('')
   const [nameError, setNameError] = useState('')
@@ -46,7 +46,7 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
   const [fileError, setFileError] = useState('')
   const [error, setError] = useState('')
   const [upload, setUpload] = useState(0)
-  const [project, setProject] = useState<Dataset | null>(null)
+  const [task, setTask] = useState<Dataset | null>(null)
   const [request, setRequest] = useState<RequestInfo | null>(null)
   const firstLabel = useRef<HTMLInputElement>(null)
   const abort = useRef<AbortController | null>(null)
@@ -54,14 +54,14 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
   useEffect(() => () => abort.current?.abort(), [])
 
   const busy = phase === 'creating' || phase === 'uploading' || phase === 'processing'
-  const locked = busy || project !== null // name/labels are fixed once the project exists
+  const locked = busy || task !== null // name/labels are fixed once the task exists
   const editRow = (key: number, patch: Partial<LabelRow>) =>
     setLabels((rows) => rows.map((r) => (r.key === key ? { ...r, ...patch } : r)))
 
   /** Client-side checks that mirror the server's (Figma: red border + "Please specify a name"). */
   function validateForm(): boolean {
     let ok = true
-    if (!project) {
+    if (!task) {
       setNameError(name.trim() ? '' : 'Please specify a task name')
       if (!name.trim()) ok = false
       const seen = new Set<string>()
@@ -79,8 +79,8 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
       setLabels(checked)
       if (checked.some((r) => r.error)) firstLabel.current?.focus()
     }
-    // The import file is optional too (CVAT: create the project, import a dataset later).
-    const problem = files.length ? checkDatasetFiles(files, format) : (project ? 'Chọn tệp để import.' : '')
+    // The import file is optional too (CVAT: create the task, import a dataset later).
+    const problem = files.length ? checkDatasetFiles(files, format) : (task ? 'Chọn tệp để import.' : '')
     setFileError(problem)
     return ok && !problem
   }
@@ -89,15 +89,15 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
     e.preventDefault()
     setError('')
     if (!validateForm()) return
-    let target = project
+    let target = task
     try {
       if (!target) {
         setPhase('creating')
-        target = await createProject({
+        target = await createTask({
           name: name.trim(), description: description.trim(),
           labels: labels.filter((r) => r.name.trim()).map(({ name: n, shape, color }) => ({ name: n.trim(), shape, color })),
         })
-        setProject(target)
+        setTask(target)
         onCreated()
         if (files.length === 0) {
           setPhase('done')
@@ -107,7 +107,7 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
       setRequest(null)
       setUpload(0)
       setPhase('uploading')
-      const { rq_id } = await importProjectDataset(target.id, files, format, setUpload)
+      const { rq_id } = await importTaskDataset(target.id, files, format, setUpload)
       setPhase('processing')
       abort.current = new AbortController()
       const done = await waitForRequest(rq_id, setRequest, abort.current.signal)
@@ -116,9 +116,9 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
     } catch (err) {
       if (abort.current?.signal.aborted) return
       setError(err instanceof Error ? err.message : 'Tạo task thất bại.')
-      if (err instanceof ApiError && err.code === 'project_not_found') {
-        // The server no longer has this project (e.g. in-memory backend restarted): allow creating it again.
-        setProject(null)
+      if (err instanceof ApiError && err.code === 'task_not_found') {
+        // The server no longer has this task (e.g. in-memory backend restarted): allow creating it again.
+        setTask(null)
         setPhase('form')
         return
       }
@@ -129,7 +129,7 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
   const pickingRow = labels.find((r) => r.key === picking)
 
   return (
-    <Modal title="Create New Task" onClose={onClose} busy={phase === 'creating'} className="wide project-modal">
+    <Modal title="Create New Task" onClose={onClose} busy={phase === 'creating'} className="wide task-modal">
       <form onSubmit={onSubmit} noValidate>
         <label className="f big">
           Task Name <span className="req">*</span>
@@ -193,8 +193,8 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
         {phase === 'uploading' && <RequestProgress request={null} uploadPercent={upload} />}
         {(phase === 'processing' || phase === 'done' || phase === 'failed') && <RequestProgress request={request} />}
         {phase === 'failed' && request?.report && <ValidationReport report={request.report} />}
-        {phase === 'failed' && project && (
-          <p className="hint">Project “{project.name}” đã được tạo; sửa tệp rồi bấm “Import lại”, hoặc đóng và import sau từ trang Projects.</p>
+        {phase === 'failed' && task && (
+          <p className="hint">Task “{task.name}” đã được tạo; sửa tệp rồi bấm “Import lại”, hoặc đóng và import sau từ trang Tasks.</p>
         )}
         {error && <div className="note r" role="alert">{error}</div>}
 
@@ -212,7 +212,7 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
                 <button type="button" className="btn" onClick={onClose} disabled={phase === 'creating'}>
                   {phase === 'uploading' || phase === 'processing' ? 'Chạy nền' : 'Cancel'}
                 </button>
-                <button className="btn primary" disabled={busy}>{project ? 'Import lại' : 'Submit & Continue'}</button>
+                <button className="btn primary" disabled={busy}>{task ? 'Import lại' : 'Submit & Continue'}</button>
               </>
             )}
           </div>

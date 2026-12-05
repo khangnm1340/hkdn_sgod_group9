@@ -1,8 +1,8 @@
 """Run "Import dataset" from the command line and print every step.
 
-    uv run python manage.py diagnose_import <project_id> <file.zip|image.jpg> [--email you@example.com] [--format auto]
+    uv run python manage.py diagnose_import <task_id> <file.zip|image.jpg> [--email you@example.com] [--format auto]
 
-It shows which storage is used, whether the project exists and who its members
+It shows which storage is used, whether the task exists and who its members
 are, then validates and imports the file exactly like
 POST /tasks/{id}/dataset/import/ (inline, no background thread). Use it when
 the web UI answers 404 / "Not found": the output says which step fails.
@@ -21,25 +21,25 @@ from datasets.models import Dataset
 
 
 class Command(BaseCommand):
-    help = "Import a dataset file into a project and print each step (diagnostics)."
+    help = "Import a dataset file into a task and print each step (diagnostics)."
 
     def add_arguments(self, parser):
-        parser.add_argument("project_id")
+        parser.add_argument("task_id")
         parser.add_argument("path")
-        parser.add_argument("--email", help="user to act as (default: the project owner)")
+        parser.add_argument("--email", help="user to act as (default: the task owner)")
         parser.add_argument("--format", default="auto")
 
-    def handle(self, project_id, path, email=None, format="auto", **_):
+    def handle(self, task_id, path, email=None, format="auto", **_):
         out = self.stdout.write
         from django.db import connection
 
         out(f"Database      = {connection.vendor} {connection.settings_dict.get('NAME')}")
         out(f"STORAGE_DIR   = {settings.STORAGE_DIR}  (backend {settings.STORAGE_BACKEND})")
-        doc = repo.get_dataset(project_id)
+        doc = repo.get_dataset(task_id)
         if doc is None:
             ids = [str(i) for i in Dataset.objects.values_list("id", flat=True)[:20]]
-            raise CommandError(f"Project {project_id} KHÔNG có trong database này. Các project đang có: {ids}")
-        out(f"Project: {doc['name']!r}, labels={[l['name'] for l in repo.project_labels(doc)]}")
+            raise CommandError(f"Task {task_id} KHÔNG có trong database này. Các task đang có: {ids}")
+        out(f"Task: {doc['name']!r}, labels={[l['name'] for l in repo.task_labels(doc)]}")
         out(f"Members: {[(m['user_id'], type(m['user_id']).__name__, m['role']) for m in doc.get('members', [])]}")
         if email:
             user = User.objects.filter(email=email).first()
@@ -51,8 +51,8 @@ class Command(BaseCommand):
             if user is None:
                 raise CommandError(f"User owner id={owner} không có trong database này.")
         out(f"Act as user id={user.id} ({type(user.id).__name__}) {user.email}")
-        found = repo.dataset_for(user.id, project_id)
-        out(f"dataset_for(user, project) -> {'OK' if found else 'NONE  <-- đây là lý do 404'}")
+        found = repo.dataset_for(user.id, task_id)
+        out(f"dataset_for(user, task) -> {'OK' if found else 'NONE  <-- đây là lý do 404'}")
         if not found:
             return
         p = Path(path)

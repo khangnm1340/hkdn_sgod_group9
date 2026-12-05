@@ -1,6 +1,6 @@
 from django.urls import path
 
-from imports.project_views import JobDatasetExportView
+from imports.task_views import JobDatasetExportView
 
 from .job_views import (
     ImageAnnotationsView, ImageDetailView, ImageFileView, ImageReviewView,

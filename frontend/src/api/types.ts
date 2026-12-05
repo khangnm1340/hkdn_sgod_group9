@@ -7,7 +7,7 @@ export interface User {
   last_name: string
 }
 
-/** A project label from "Create New Project" (name, shape, colour). */
+/** A task label from "Create New Task" (name, shape, colour). */
 export interface Label {
   name: string
   shape: 'any' | 'rectangle'
@@ -20,6 +20,8 @@ export interface Dataset {
   description: string
   current_user_role: Role
   image_count: number
+  /** "uploading" until the task has its first image, then "ready". */
+  status?: 'uploading' | 'ready'
   annotation_count: number
   total_size_bytes: number
   /** Images not yet assigned to any job. */
@@ -28,7 +30,7 @@ export interface Dataset {
   /** Number of the last job created; the next one is job_seq + 1. */
   job_seq: number
   labels: Label[]
-  /** Người tạo project. */
+  /** Người tạo task. */
   created_by_user: UserBrief | null
   created_at: string
   updated_at: string
@@ -114,7 +116,7 @@ export interface Job {
   created_at: string
   updated_at: string
   current_user_role: Role
-  /** Owner of the project: may create jobs, delete images. */
+  /** Owner of the task: may create jobs, delete images. */
   can_manage: boolean
   /** Owner or assignee: may change status, edit and import annotations. */
   can_edit: boolean
@@ -195,8 +197,8 @@ export interface RequestInfo {
   message: string
   operation: {
     type: 'import:dataset' | 'export:dataset'
-    target: 'project' | 'job'
-    project_id: string
+    target: 'task' | 'job'
+    task_id: string
     job_id?: string | null
     format: string
     save_images?: boolean
@@ -208,9 +210,26 @@ export interface RequestInfo {
   expiry_date: string | null
   /** Export only: where to download the finished ZIP. */
   result_url: string | null
-  /** Import only: the project the data went into. */
+  /** Import only: the task the data went into. */
   result_id: string | null
   report: DatasetReport | null
   /** queued / started: POST /requests/{id}/cancel/ stops it (like CVAT). */
   cancellable?: boolean
+}
+
+/** One image of a task, from GET/POST /tasks/{id}/images/ (local image upload). */
+export interface TaskImage {
+  id: string
+  filename: string
+  width: number
+  height: number
+  /** 0-based position inside the task */
+  ordinal: number
+  size: number
+  checksum: string
+}
+
+export interface TaskImageUploadResult {
+  images: TaskImage[]
+  task_status: 'uploading' | 'ready'
 }

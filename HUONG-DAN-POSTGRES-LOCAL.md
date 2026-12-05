@@ -54,9 +54,9 @@ Không cần chạy MongoDB và Silo nữa.
 
 ```
 storage/
-  raw-images/<project_id>/<image_id>.jpg     ảnh gốc
+  raw-images/<task_id>/<image_id>.jpg     ảnh gốc
   raw-images/staging/<rq_id>.zip             file import tạm (tự xóa khi import xong)
-  annotations/<project_id>/<image_id>.json   bản JSON nhãn của từng ảnh
+  annotations/<task_id>/<image_id>.json   bản JSON nhãn của từng ảnh
   exports/<rq_id>.zip                        file export (giữ 24 giờ)
 ```
 
@@ -76,7 +76,7 @@ Không được chuyển tự động. Cách đơn giản: trước khi đổi, 
 
 - Mới: `datasets/models.py`, `annotations/models.py`, `imports/models.py` (các bảng) và migration `datasets/0004_postgres_tables`, `annotations/0003_postgres_table`, `imports/0003_postgres_tables`. Thêm `store/db.py`.
 - Viết lại bằng Django ORM: `datasets/repo.py`, `datasets/job_services.py`, `imports/rq.py`.
-- Sửa chỗ đọc/ghi dữ liệu trong `datasets/views.py`, `datasets/job_views.py`, `imports/services.py`, `imports/views.py`, `imports/project_views.py`, `config/exceptions.py`, `diagnose_import`.
+- Sửa chỗ đọc/ghi dữ liệu trong `datasets/views.py`, `datasets/job_views.py`, `imports/services.py`, `imports/views.py`, `imports/task_views.py`, `config/exceptions.py`, `diagnose_import`.
 - `store/objects.py`: chỉ còn lưu file local (và bộ nhớ cho test).
 - Xóa: `store/mongo.py`, `store/memory_db.py`, `scripts/start-minio.ps1`, `infra/minio`.
 - Cấu hình: `config/settings.py` (`DATABASE_URL` mặc định PostgreSQL, `STORAGE_DIR`), `.env.example`, `compose.yaml` (chỉ còn PostgreSQL), `pyproject.toml` + `requirements.txt` (bỏ `pymongo`, `minio`).

@@ -23,17 +23,17 @@ const TREE: Record<string, (images: boolean) => string> = {
  * (202 rq_id) -> poll until finished -> download result_url.
  */
 export interface ExportTarget {
-  kind: 'project' | 'job'
+  kind: 'task' | 'job'
   id: string
-  /** Shown in the title, e.g. the project name or "Job #1 — Sgod". */
+  /** Shown in the title, e.g. the task name or "Job #1 — Sgod". */
   title: string
   /** Base of the default file name. */
   fileBase: string
   imageCount: number
 }
 
-export const projectTarget = (p: Dataset): ExportTarget => ({
-  kind: 'project', id: p.id, title: p.name, fileBase: p.name, imageCount: p.image_count,
+export const taskTarget = (p: Dataset): ExportTarget => ({
+  kind: 'task', id: p.id, title: p.name, fileBase: p.name, imageCount: p.image_count,
 })
 
 export default function ExportDatasetModal({ target, onClose }: { target: ExportTarget; onClose: () => void }) {

@@ -13,7 +13,7 @@ def staging_upload_to(instance, filename):
 
 
 class ImportBatch(models.Model):
-    """"Create Project" import: a validated ZIP waiting for confirmation (POST /imports/…)."""
+    """"Create Task" import: a validated ZIP waiting for confirmation (POST /imports/…)."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="import_batches")
@@ -43,8 +43,8 @@ class BackgroundRequest(models.Model):
     message = models.TextField(blank=True, default="")
     # operation
     op_type = models.CharField(max_length=30)  # import:dataset | export:dataset
-    target = models.CharField(max_length=20, default="project")  # project | job
-    project = models.ForeignKey("datasets.Dataset", on_delete=models.CASCADE, null=True, related_name="+")
+    target = models.CharField(max_length=20, default="task")  # task | job
+    task = models.ForeignKey("datasets.Dataset", on_delete=models.CASCADE, null=True, related_name="+")
     job_id = models.UUIDField(null=True, blank=True)
     format = models.CharField(max_length=40)
     save_images = models.BooleanField(null=True, blank=True)
@@ -57,7 +57,7 @@ class BackgroundRequest(models.Model):
     # files / results
     staged_key = models.CharField(max_length=500, null=True, blank=True)  # import: uploaded file
     result_key = models.CharField(max_length=500, null=True, blank=True)  # export: ZIP
-    result_id = models.CharField(max_length=36, null=True, blank=True)    # import: project id
+    result_id = models.CharField(max_length=36, null=True, blank=True)    # import: task id
     report = models.JSONField(null=True, blank=True)
 
     class Meta:
@@ -79,8 +79,8 @@ class Upload(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+",
                               db_comment="Người tải file lên (accounts_user.id)")
-    project = models.ForeignKey("datasets.Dataset", on_delete=models.CASCADE, related_name="+",
-                                db_comment="Project sẽ import file này")
+    task = models.ForeignKey("datasets.Dataset", on_delete=models.CASCADE, related_name="+",
+                                db_comment="Task sẽ import file này")
     filename = models.CharField(max_length=255)
     length = models.BigIntegerField(db_comment="Dung lượng đầy đủ của file (byte)")
     storage_key = models.CharField(max_length=500, db_comment="File tạm trong STORAGE_DIR")

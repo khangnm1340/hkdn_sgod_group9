@@ -91,7 +91,7 @@ class AnnotationPlan:
     x2: Decimal
     y2: Decimal
     transcription: str | None
-    label: str = ""  # project label name; defaults to the kind
+    label: str = ""  # task label name; defaults to the kind
 
 
 @dataclass
@@ -552,9 +552,9 @@ def labels_in_file(analysis: Analysis) -> list[str]:
 def remap_generic_labels(analysis: Analysis, labels: list[dict]) -> None:
     """ICDAR files have no label names, so their boxes arrive as "text".
 
-    In a project that has no "text" label they take the project's first OCR label
-    (any label other than "face"), so an ICDAR dataset imports into an OCR project
-    as it is. A project without labels keeps "text" (it becomes the project's label).
+    In a task that has no "text" label they take the task's first OCR label
+    (any label other than "face"), so an ICDAR dataset imports into an OCR task
+    as it is. A task without labels keeps "text" (it becomes the task's label).
     """
     from .formats import ICDAR_LABEL
 
@@ -570,11 +570,11 @@ def remap_generic_labels(analysis: Analysis, labels: list[dict]) -> None:
 
 
 def check_labels(analysis: Analysis, labels: list[dict]) -> list[str]:
-    """CVAT load_dataset_data(): every label used in the file must exist in the project.
+    """CVAT load_dataset_data(): every label used in the file must exist in the task.
 
-    A project without labels is the exception: it takes the file's labels
+    A task without labels is the exception: it takes the file's labels
     (returned so the caller can store them). Otherwise an unknown label is an
-    error, as CVAT's 'Target project does not have label with name "X"'.
+    error, as CVAT's 'Target task does not have label with name "X"'.
     """
     used = labels_in_file(analysis)
     if not labels:
@@ -598,12 +598,12 @@ def _ext(mime: str) -> str:
 
 
 def media_key(dataset_id: str, media_id: str, mime: str) -> str:
-    """raw-images/<project_id>/<media_id>.jpg (inside STORAGE_DIR)."""
+    """raw-images/<task_id>/<media_id>.jpg (inside STORAGE_DIR)."""
     return objects.key("images", f"{dataset_id}/{media_id}{_ext(mime)}")
 
 
 def annotation_snapshot_key(dataset_id: str, media_id: str) -> str:
-    """annotations/<project_id>/<media_id>.json (inside STORAGE_DIR)."""
+    """annotations/<task_id>/<media_id>.json (inside STORAGE_DIR)."""
     return objects.key("annotations", f"{dataset_id}/{media_id}.json")
 
 
@@ -622,7 +622,7 @@ def write_annotation_snapshots(media: list[dict]) -> None:
         by_media.setdefault(a["media_id"], []).append(a)
     for m in media:
         doc = {
-            "format": FORMAT_NAME, "version": FORMAT_VERSION, "project_id": m["dataset_id"],
+            "format": FORMAT_NAME, "version": FORMAT_VERSION, "task_id": m["dataset_id"],
             "image": {"id": m["_id"], "file_name": m["original_filename"], "width": m["width"], "height": m["height"],
                       "storage": m["storage"]},
             "annotations": [annotation_json(a) for a in by_media.get(m["_id"], [])],
@@ -699,9 +699,9 @@ def _create_dataset(zf, analysis: Analysis, name: str, user_id: int, description
 
 
 def import_into_dataset(zf, analysis: Analysis, dataset: dict, user_id: int, rq_id: str, progress=None) -> dict:
-    """CVAT "Import dataset" into an existing project: append images + annotations.
+    """CVAT "Import dataset" into an existing task: append images + annotations.
 
-    ``analysis`` must be ok (and checked against the project's labels). On any
+    ``analysis`` must be ok (and checked against the task's labels). On any
     failure nothing is inserted (one transaction) and the written files are deleted.
     Returns {"images": n, "annotations": m}.
     """
@@ -858,7 +858,7 @@ def export_archive(dataset: dict, fmt: str, save_images: bool, progress=None, jo
     Returns an open temp file at position 0. Raises :class:`ExportTooLarge`.
     """
     media = _scoped_media(dataset, job)
-    labels = repo.project_labels(dataset)
+    labels = repo.task_labels(dataset)
     if save_images and settings.EXPORT_MAX_BYTES and sum(m["size_bytes"] for m in media) > settings.EXPORT_MAX_BYTES:
         raise ExportTooLarge()
     store = get_store()

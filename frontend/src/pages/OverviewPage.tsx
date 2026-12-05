@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { downloadResult, getMe, listDatasets, listJobs, listRequests } from '../api/client'
 import { JOB_STATUS, STAGE_LABEL } from '../components/format'
 
-/** Overview: totals across the user's projects and the jobs assigned to them. */
+/** Overview: totals across the user's tasks and the jobs assigned to them. */
 export default function OverviewPage() {
   const me = useQuery({ queryKey: ['me'], queryFn: getMe })
   const datasets = useQuery({ queryKey: ['datasets', ''], queryFn: () => listDatasets('') })
@@ -59,11 +59,11 @@ export default function OverviewPage() {
         {requests.data?.results.length === 0 && <p className="hint">Chưa có request nào.</p>}
         <ul className="plain-list">
           {requests.data?.results.map((r) => {
-            const project = ds.find((d) => d.id === r.operation.project_id)?.name ?? r.operation.project_id.slice(0, 8)
+            const task = ds.find((d) => d.id === r.operation.task_id)?.name ?? r.operation.task_id.slice(0, 8)
             return (
               <li key={r.id}>
                 <span>
-                  {r.operation.type === 'import:dataset' ? 'Import' : 'Export'} · {project} · {r.operation.format}
+                  {r.operation.type === 'import:dataset' ? 'Import' : 'Export'} · {task} · {r.operation.format}
                   {r.operation.type === 'export:dataset' && (r.operation.save_images ? ' · có ảnh' : ' · không ảnh')}
                 </span>
                 <span className="hint">

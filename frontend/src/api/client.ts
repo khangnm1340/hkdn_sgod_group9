@@ -6,7 +6,7 @@
 import type {
   AnnotationImportMode, AnnotationImportResult, ConfirmResult, Dataset, EditorAnnotation, Formats,
   ImageAnnotations, ImportReport, RequestInfo, Job, JobCreateInput, JobImage, JobStatus, Label, Paginated, ReviewStatus,
-  Scope, User, UserBrief,
+  Scope, TaskImage, TaskImageUploadResult, User, UserBrief,
 } from './types'
 
 export const API_BASE: string =
@@ -263,7 +263,7 @@ export async function downloadExport(
   return filename
 }
 
-// ---------------------------------------------------------------- projects / users / jobs
+// ---------------------------------------------------------------- tasks / users / jobs
 
 export const getDataset = (id: string) => json<Dataset>(`/datasets/${id}/`)
 
@@ -282,8 +282,8 @@ export const updateJobStatus = (id: string, status: JobStatus) =>
 export const listJobImages = (jobId: string) =>
   json<{ job: Job; results: JobImage[] }>(`/jobs/${jobId}/images/`)
 
-/** Owner only. Removes the project with its images, annotations, jobs and export files. */
-export async function deleteProject(id: string): Promise<void> {
+/** Owner only. Removes the task with its images, annotations, jobs and export files. */
+export async function deleteTask(id: string): Promise<void> {
   const res = await authFetch(`/tasks/${id}/`, { method: 'DELETE' })
   if (!res.ok) throw await toApiError(res)
 }
@@ -325,7 +325,7 @@ export const reviewImage = (id: string, decision: Extract<ReviewStatus, 'approve
   json<{ id: string; review_status: ReviewStatus; job_status: JobStatus | null }>(
     `/images/${id}/review/`, sendJson('POST', { decision }))
 
-// ---------------------------------------------------------------- CVAT-style project dataset API
+// ---------------------------------------------------------------- CVAT-style task dataset API
 // POST /tasks/ -> POST /tasks/{id}/dataset/import/ (202 rq_id) -> poll GET /requests/{rq_id}/
 // POST /tasks/{id}/dataset/export/ (202 rq_id) -> poll -> GET result_url
 
@@ -334,7 +334,7 @@ export const getFormats = () => json<Formats>('/server/annotation/formats/')
 export const getAbout = () =>
   json<{ name: string; version: string; pid: number; database: string; storage: string }>('/server/about/')
 
-export const createProject = (input: { name: string; description: string; labels: Label[] }) =>
+export const createTask = (input: { name: string; description: string; labels: Label[] }) =>
   json<Dataset>('/tasks/', sendJson('POST', input))
 
 /** Size of one PATCH when sending a dataset file in chunks (server limit: UPLOAD_CHUNK_MAX_MB, 100 MB). */
@@ -361,9 +361,9 @@ export const getUpload = (uploadId: string) =>
  * much arrived and continues from there, so a 25 GB file never starts over.
  */
 export async function uploadInChunks(
-  projectId: string, file: File, onProgress: (percent: number) => void, signal?: AbortSignal,
+  taskId: string, file: File, onProgress: (percent: number) => void, signal?: AbortSignal,
 ): Promise<string> {
-  const created = await json<{ id: string; offset: number }>(`/tasks/${projectId}/dataset/uploads/`, {
+  const created = await json<{ id: string; offset: number }>(`/tasks/${taskId}/dataset/uploads/`, {
     method: 'POST',
     headers: { 'Tus-Resumable': TUS, 'Upload-Length': String(file.size), 'Upload-Metadata': `filename ${b64(file.name)}` },
     signal,
@@ -415,27 +415,27 @@ export async function uploadInChunks(
  * The file is sent in chunks first (any size up to the server limit, 25 GB by default),
  * then the import request starts with ?upload_id= (202 {rq_id}).
  */
-export async function importProjectDataset(
-  projectId: string, files: File[], format: string, onProgress: (percent: number) => void, signal?: AbortSignal,
+export async function importTaskDataset(
+  taskId: string, files: File[], format: string, onProgress: (percent: number) => void, signal?: AbortSignal,
 ): Promise<{ rq_id: string }> {
   const file = files[0] // exactly one .zip or one JPG/PNG
-  const uploadId = await uploadInChunks(projectId, file, onProgress, signal)
+  const uploadId = await uploadInChunks(taskId, file, onProgress, signal)
   const q = new URLSearchParams({ format, filename: file?.name ?? '', upload_id: uploadId })
-  return json<{ rq_id: string }>(`/tasks/${projectId}/dataset/import/?${q}`, { method: 'POST' })
+  return json<{ rq_id: string }>(`/tasks/${taskId}/dataset/import/?${q}`, { method: 'POST' })
 }
 
-/** Start "Export dataset" of a project, or of one job's images (CVAT "Export job dataset"). */
+/** Start "Export dataset" of a task, or of one job's images (CVAT "Export job dataset"). */
 export function exportDataset(
-  target: { kind: 'project' | 'job'; id: string }, format: string, saveImages: boolean, filename: string,
+  target: { kind: 'task' | 'job'; id: string }, format: string, saveImages: boolean, filename: string,
 ) {
   const q = new URLSearchParams({ format, save_images: String(saveImages), filename })
   const base = target.kind === 'job' ? 'jobs' : 'tasks'
-  // reused = an export of the unchanged project already finished: its ZIP is used again (CVAT export cache)
+  // reused = an export of the unchanged task already finished: its ZIP is used again (CVAT export cache)
   return json<{ rq_id: string; reused?: boolean }>(`/${base}/${target.id}/dataset/export/?${q}`, { method: 'POST' })
 }
 
-export const exportProjectDataset = (projectId: string, format: string, saveImages: boolean, filename: string) =>
-  exportDataset({ kind: 'project', id: projectId }, format, saveImages, filename)
+export const exportTaskDataset = (taskId: string, format: string, saveImages: boolean, filename: string) =>
+  exportDataset({ kind: 'task', id: taskId }, format, saveImages, filename)
 
 export const getRequest = (rqId: string) => json<RequestInfo>(`/requests/${rqId}/`)
 
@@ -475,3 +475,13 @@ export async function downloadResult(resultUrl: string, fallbackName: string): P
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
   return filename
 }
+
+/** POST /tasks/{id}/images/ (multipart "files"): add local JPG/PNG images to a task. */
+export const uploadTaskImages = (taskId: string, files: File[]) => {
+  const form = new FormData()
+  files.forEach((f) => form.append('files', f))
+  return json<TaskImageUploadResult>(`/tasks/${taskId}/images/`, { method: 'POST', body: form })
+}
+
+/** GET /tasks/{id}/images/: the task's images in upload order. */
+export const listTaskImages = (taskId: string) => json<TaskImage[]>(`/tasks/${taskId}/images/`)

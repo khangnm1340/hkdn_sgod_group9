@@ -30,13 +30,13 @@ def face_zip():
     })
 
 
-class ProjectDatasetFlowTests(TestCase):
+class TaskDatasetFlowTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user("owner@example.com", "pw-12345-x")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
-    def create_project(self, labels=FACE, name="Faces"):
+    def create_task(self, labels=FACE, name="Faces"):
         return self.client.post(reverse("task-list"), {"name": name, "labels": labels}, format="json")
 
     def upload(self, pid, data, fmt="Label Space 1.0"):
@@ -55,15 +55,15 @@ class ProjectDatasetFlowTests(TestCase):
                           "ICDAR Localization 1.0", "WiderFace 1.0"])
 
     def test_create_validates_labels(self):
-        self.assertEqual(self.create_project(labels=[{"name": ""}]).status_code, 400)
-        self.assertEqual(self.create_project(name="").status_code, 400)
-        r = self.create_project()
+        self.assertEqual(self.create_task(labels=[{"name": ""}]).status_code, 400)
+        self.assertEqual(self.create_task(name="").status_code, 400)
+        r = self.create_task()
         self.assertEqual(r.status_code, 201)
         self.assertEqual(r.json()["labels"][0]["name"], "face")
         self.assertEqual(r.json()["image_count"], 0)
-        self.assertEqual(r.json()["created_by_user"]["email"], "owner@example.com")  # người tạo project
+        self.assertEqual(r.json()["created_by_user"]["email"], "owner@example.com")  # người tạo task
         # like CVAT, labels are optional; the first import brings them
-        r = self.create_project(labels=[], name="No labels")
+        r = self.create_task(labels=[], name="No labels")
         self.assertEqual((r.status_code, r.json()["labels"]), (201, []))
         st = self.status(self.upload(r.json()["id"], face_zip()).json()["rq_id"])
         self.assertEqual(st["status"], "finished", st)
@@ -71,7 +71,7 @@ class ProjectDatasetFlowTests(TestCase):
         self.assertEqual([lbl["name"] for lbl in labels], ["face"])
 
     def test_import_then_export_roundtrip(self):
-        pid = self.create_project().json()["id"]
+        pid = self.create_task().json()["id"]
         r = self.upload(pid, face_zip())
         self.assertEqual(r.status_code, 202)
         st = self.status(r.json()["rq_id"])
@@ -90,14 +90,14 @@ class ProjectDatasetFlowTests(TestCase):
         self.assertEqual(coco["annotations"][0]["bbox"], [1, 2, 30, 20])
 
     def test_unknown_label_fails_without_writing(self):
-        pid = self.create_project(labels=[{"name": "ocr", "shape": "any", "color": "#000000"}]).json()["id"]
+        pid = self.create_task(labels=[{"name": "ocr", "shape": "any", "color": "#000000"}]).json()["id"]
         st = self.status(self.upload(pid, face_zip()).json()["rq_id"])
         self.assertEqual(st["status"], "failed")
         self.assertEqual(st["report"]["errors"][0]["code"], "unknown_label")
         self.assertEqual(self.client.get(reverse("task-detail", args=[pid])).json()["image_count"], 0)
 
     def test_bad_format_and_permissions(self):
-        pid = self.create_project().json()["id"]
+        pid = self.create_task().json()["id"]
         self.assertEqual(self.upload(pid, face_zip(), fmt="Datumaro 1.0").status_code, 405)
         reviewer = User.objects.create_user("rev@example.com", "pw-12345-x")
         repo.add_member(pid, reviewer.id, Role.REVIEWER, self.user.id)
@@ -108,7 +108,7 @@ class ProjectDatasetFlowTests(TestCase):
         self.assertEqual(self.client.post(reverse("task-dataset-export", args=[pid])).status_code, 404)
 
     def test_requests_are_private(self):
-        pid = self.create_project().json()["id"]
+        pid = self.create_task().json()["id"]
         rq_id = self.upload(pid, face_zip()).json()["rq_id"]
         other = User.objects.create_user("o@example.com", "pw-12345-x")
         self.client.force_authenticate(other)
@@ -116,16 +116,16 @@ class ProjectDatasetFlowTests(TestCase):
 
 
 
-class ProjectDeleteTests(TestCase):
-    """DELETE /tasks/{id}/ removes the project, its images, labels and requests."""
+class TaskDeleteTests(TestCase):
+    """DELETE /tasks/{id}/ removes the task, its images, labels and requests."""
 
-    setUp = ProjectDatasetFlowTests.setUp
-    create_project = ProjectDatasetFlowTests.create_project
-    upload = ProjectDatasetFlowTests.upload
-    status = ProjectDatasetFlowTests.status
+    setUp = TaskDatasetFlowTests.setUp
+    create_task = TaskDatasetFlowTests.create_task
+    upload = TaskDatasetFlowTests.upload
+    status = TaskDatasetFlowTests.status
 
-    def test_owner_deletes_project(self):
-        pid = self.create_project().json()["id"]
+    def test_owner_deletes_task(self):
+        pid = self.create_task().json()["id"]
         rq = self.upload(pid, face_zip()).json()["rq_id"]
         self.assertEqual(self.status(rq)["status"], "finished")
         r = self.client.delete(reverse("task-detail", args=[pid]))
@@ -134,7 +134,7 @@ class ProjectDeleteTests(TestCase):
         self.assertEqual(self.client.get(reverse("request-list")).json()["results"], [])
 
     def test_only_owner_can_delete(self):
-        pid = self.create_project().json()["id"]
+        pid = self.create_task().json()["id"]
         other = User.objects.create_user("x@example.com", "pw-12345-x")
         repo.add_member(pid, other.id, Role.ANNOTATOR, self.user.id)
         c = APIClient()
