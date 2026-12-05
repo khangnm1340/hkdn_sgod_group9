@@ -1,18 +1,18 @@
-.projects-page {
+.tasks-page {
   display: flex;
   flex-direction: column;
   gap: 24px;
   padding-top: 12px;
 }
 
-.projects-page__toolbar {
+.tasks-page__toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
 }
 
-.projects-page__search {
+.tasks-page__search {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -25,16 +25,16 @@
   border-radius: 8px;
 }
 
-.projects-page__search:focus-within {
+.tasks-page__search:focus-within {
   outline: 2px solid rgba(217, 119, 6, 0.25);
 }
 
-.projects-page__search-icon {
+.tasks-page__search-icon {
   color: #4b5563;
   flex-shrink: 0;
 }
 
-.projects-page__search-input {
+.tasks-page__search-input {
   width: 100%;
   border: none;
   outline: none;
@@ -43,11 +43,11 @@
   color: var(--auth-text);
 }
 
-.projects-page__search-input::placeholder {
+.tasks-page__search-input::placeholder {
   color: #4b5563;
 }
 
-.projects-page__create-btn {
+.tasks-page__create-btn {
   height: 42px;
   padding: 0 18px;
   border: none;
@@ -61,17 +61,17 @@
   transition: background-color 0.15s ease;
 }
 
-.projects-page__create-btn:hover {
+.tasks-page__create-btn:hover {
   background-color: var(--auth-accent-hover);
 }
 
-.projects-page__list {
+.tasks-page__list {
   display: flex;
   flex-direction: column;
   gap: 24px;
 }
 
-.projects-page__empty {
+.tasks-page__empty {
   padding: 36px 24px;
   text-align: center;
   background-color: #ffffff;
@@ -80,7 +80,7 @@
   font-size: 14px;
 }
 
-.project-card {
+.task-card {
   display: flex;
   align-items: stretch;
   justify-content: space-between;
@@ -91,14 +91,14 @@
   box-shadow: 0 1px 2px rgba(17, 19, 23, 0.04);
 }
 
-.project-card__info {
+.task-card__info {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   min-width: 0;
 }
 
-.project-card__title {
+.task-card__title {
   margin: 0;
   font-size: 17px;
   font-weight: 700;
@@ -106,27 +106,27 @@
   line-height: 1.3;
 }
 
-.project-card__desc {
+.task-card__desc {
   margin: 6px 0 24px;
   font-size: 13.5px;
   color: #4b5563;
   line-height: 1.45;
 }
 
-.project-card__stats {
+.task-card__stats {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12.5px;
   font-weight: 500;
   color: #334155;
 }
 
-.project-card__updated {
+.task-card__updated {
   margin-top: 4px;
   font-size: 12px;
   color: #64748b;
 }
 
-.project-card__actions {
+.task-card__actions {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -135,7 +135,7 @@
   flex-shrink: 0;
 }
 
-.project-card__delete-btn {
+.task-card__delete-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -148,12 +148,12 @@
   transition: color 0.15s ease, background-color 0.15s ease;
 }
 
-.project-card__delete-btn:hover {
+.task-card__delete-btn:hover {
   color: var(--auth-error);
   background-color: rgba(220, 38, 38, 0.08);
 }
 
-.project-card__btn {
+.task-card__btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -167,29 +167,29 @@
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.project-card__btn--open {
+.task-card__btn--open {
   background-color: #ffffff;
   border: 1px solid #e2e8f0;
   color: var(--auth-text);
 }
 
-.project-card__btn--open:hover {
+.task-card__btn--open:hover {
   background-color: #f8fafc;
   border-color: #cbd5e1;
 }
 
-.project-card__btn--export {
+.task-card__btn--export {
   background-color: #c2c6ce;
   border: none;
   color: #334155;
 }
 
-.project-card__btn--export:hover {
+.task-card__btn--export:hover {
   background-color: #b4b9c2;
 }
 
-/* Create New Project Modal */
-.project-modal-backdrop {
+/* Create New Task Modal */
+.task-modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 50;
@@ -201,7 +201,7 @@
   background-color: rgba(17, 19, 23, 0.45);
 }
 
-.project-modal {
+.task-modal {
   position: relative;
   width: min(1180px, 100%);
   padding: 28px 32px 24px;
@@ -211,7 +211,7 @@
   color: var(--auth-text);
 }
 
-.project-modal__title {
+.task-modal__title {
   margin: 0 0 24px;
   text-align: center;
   font-size: 26px;
@@ -219,29 +219,29 @@
   color: var(--auth-text);
 }
 
-.project-modal__form {
+.task-modal__form {
   display: flex;
   flex-direction: column;
   gap: 18px;
 }
 
-.project-modal__field {
+.task-modal__field {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.project-modal__label {
+.task-modal__label {
   font-size: 14.5px;
   font-weight: 500;
   color: #374151;
 }
 
-.project-modal__required {
+.task-modal__required {
   color: var(--auth-error);
 }
 
-.project-modal__input {
+.task-modal__input {
   height: 38px;
   padding: 0 12px;
   border: 1px solid transparent;
@@ -251,17 +251,17 @@
   color: var(--auth-text);
 }
 
-.project-modal__input:focus {
+.task-modal__input:focus {
   outline: none;
   background-color: #ffffff;
   border-color: #9ca3af;
 }
 
-.project-modal__input--error {
+.task-modal__input--error {
   border-color: var(--auth-error);
 }
 
-.project-modal__textarea {
+.task-modal__textarea {
   min-height: 58px;
   padding: 10px 12px;
   border: 1px solid var(--auth-border-light);
@@ -273,25 +273,25 @@
   resize: vertical;
 }
 
-.project-modal__textarea:focus {
+.task-modal__textarea:focus {
   outline: none;
   border-color: #9ca3af;
 }
 
-.project-modal__label-row {
+.task-modal__label-row {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 28px;
 }
 
-.project-modal__label-col {
+.task-modal__label-col {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.project-modal__label-input {
+.task-modal__label-input {
   width: 180px;
   height: 38px;
   padding: 0 12px;
@@ -302,16 +302,16 @@
   color: var(--auth-text);
 }
 
-.project-modal__label-input:focus {
+.task-modal__label-input:focus {
   outline: none;
   border-color: #6b7280;
 }
 
-.project-modal__label-input--error {
+.task-modal__label-input--error {
   border-color: var(--auth-error);
 }
 
-.project-modal__shape-select {
+.task-modal__shape-select {
   width: 140px;
   height: 38px;
   padding: 0 10px;
@@ -323,11 +323,11 @@
   cursor: pointer;
 }
 
-.project-modal__color-anchor {
+.task-modal__color-anchor {
   position: relative;
 }
 
-.project-modal__color-btn {
+.task-modal__color-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -341,20 +341,20 @@
   cursor: pointer;
 }
 
-.project-modal__color-dot {
+.task-modal__color-dot {
   width: 14px;
   height: 14px;
   border-radius: 50%;
   border: 1px solid rgba(17, 19, 23, 0.18);
 }
 
-.project-modal__error {
+.task-modal__error {
   font-size: 12.5px;
   color: var(--auth-error);
 }
 
 /* Dropzone */
-.project-modal__dropzone {
+.task-modal__dropzone {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -370,30 +370,30 @@
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
-.project-modal__dropzone:hover,
-.project-modal__dropzone--active {
+.task-modal__dropzone:hover,
+.task-modal__dropzone--active {
   border-color: #d97706;
   background-color: rgba(255, 255, 255, 0.65);
 }
 
-.project-modal__dropzone--error {
+.task-modal__dropzone--error {
   border-color: var(--auth-error);
 }
 
-.project-modal__dropzone-title {
+.task-modal__dropzone-title {
   margin-top: 4px;
   font-size: 13.5px;
   font-weight: 600;
   color: #1f2937;
 }
 
-.project-modal__dropzone-hint {
+.task-modal__dropzone-hint {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
   color: #4b5563;
 }
 
-.project-modal__file-summary {
+.task-modal__file-summary {
   margin-top: 4px;
   font-size: 12.5px;
   font-weight: 500;
@@ -401,7 +401,7 @@
 }
 
 /* Footer */
-.project-modal__footer {
+.task-modal__footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -409,20 +409,20 @@
   margin-top: 8px;
 }
 
-.project-modal__success {
+.task-modal__success {
   font-size: 15px;
   font-weight: 500;
   color: #0f766e;
 }
 
-.project-modal__footer-actions {
+.task-modal__footer-actions {
   display: flex;
   align-items: center;
   gap: 12px;
   margin-left: auto;
 }
 
-.project-modal__cancel-btn {
+.task-modal__cancel-btn {
   height: 36px;
   padding: 0 16px;
   border: none;
@@ -434,11 +434,11 @@
   cursor: pointer;
 }
 
-.project-modal__cancel-btn:hover {
+.task-modal__cancel-btn:hover {
   background-color: #cfd4dc;
 }
 
-.project-modal__submit-btn {
+.task-modal__submit-btn {
   height: 36px;
   padding: 0 18px;
   border: none;
@@ -450,7 +450,7 @@
   cursor: pointer;
 }
 
-.project-modal__submit-btn:hover {
+.task-modal__submit-btn:hover {
   background-color: var(--auth-accent-hover);
 }
 
@@ -619,33 +619,33 @@
 }
 
 @media (max-width: 720px) {
-  .projects-page__toolbar {
+  .tasks-page__toolbar {
     flex-direction: column;
     align-items: stretch;
   }
 
-  .projects-page__search {
+  .tasks-page__search {
     max-width: none;
   }
 
-  .project-card {
+  .task-card {
     flex-direction: column;
     align-items: flex-start;
   }
 
-  .project-card__actions {
+  .task-card__actions {
     flex-direction: row;
     align-items: center;
     justify-content: flex-start;
     width: 100%;
   }
 
-  .project-card__delete-btn {
+  .task-card__delete-btn {
     order: 3;
     margin-left: auto;
   }
 
-  .project-modal {
+  .task-modal {
     padding: 20px 18px;
   }
 

@@ -37,8 +37,8 @@ export function MainLayout() {
               <NavLink to="/" end className={navLinkClass}>
                 Overview
               </NavLink>
-              <NavLink to="/projects" end className={navLinkClass}>
-                Projects
+              <NavLink to="/tasks" end className={navLinkClass}>
+                Tasks
               </NavLink>
               <NavLink
                 to="/jobs"

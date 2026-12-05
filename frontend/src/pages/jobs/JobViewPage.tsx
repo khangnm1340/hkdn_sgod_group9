@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { resolveEditorMode } from '../../lib/editor-utils';
 import {
   formatAnnotationSummary,
   getJobImagesSnapshot,
@@ -25,12 +26,13 @@ function badgeModifier(status: ImageReviewStatus): string {
 }
 
 export function JobViewPage() {
-  const { projectId = '1', jobId = '1' } = useParams();
+  const { taskId = '1', jobId = '1' } = useParams();
   const [images, setImages] = useState<JobImageItem[]>(() => getJobImagesSnapshot());
   const [pendingDelete, setPendingDelete] = useState<JobImageItem | null>(null);
 
   const job = getJobsSnapshot().find((item) => item.id === jobId);
   const jobTitle = job?.title ?? 'Street Sign OCR';
+  const editorMode = resolveEditorMode(job?.labelType ?? job?.title);
   // Preserve Figma's "Images (20)" total badge while reflecting deletions from the initial 4 preview cards
   const displayedTotal = Math.max(
     images.length,
@@ -113,7 +115,7 @@ export function JobViewPage() {
 
             <div className="image-card__actions">
               <Link
-                to={`/projects/${projectId}/jobs/${jobId}/images/${image.id}/annotate`}
+                to={`/tasks/${taskId}/jobs/${jobId}/images/${image.id}/annotate?mode=${editorMode}`}
                 className="image-card__editor-btn"
               >
                 Open Editor

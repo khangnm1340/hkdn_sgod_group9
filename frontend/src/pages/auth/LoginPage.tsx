@@ -16,7 +16,7 @@ export function LoginPage() {
 
   const loginMutation = useMutation({
     mutationFn: login,
-    onSuccess: () => navigate('/projects', { replace: true }),
+    onSuccess: () => navigate('/tasks', { replace: true }),
   });
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {

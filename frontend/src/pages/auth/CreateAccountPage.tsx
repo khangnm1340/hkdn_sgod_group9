@@ -18,7 +18,7 @@ export function CreateAccountPage() {
 
   const registerMutation = useMutation({
     mutationFn: register,
-    onSuccess: () => navigate('/projects', { replace: true }),
+    onSuccess: () => navigate('/tasks', { replace: true }),
   });
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {

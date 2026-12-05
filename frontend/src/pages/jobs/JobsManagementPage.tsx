@@ -23,7 +23,7 @@ function statusClassName(status: JobStatus, selected: JobStatus): string {
 }
 
 export function JobsManagementPage() {
-  const { projectId = '1' } = useParams();
+  const { taskId = '1' } = useParams();
   const [jobs, setJobs] = useState<JobItem[]>(() => getJobsSnapshot());
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [pendingDeleteJob, setPendingDeleteJob] = useState<JobItem | null>(null);
@@ -65,7 +65,7 @@ export function JobsManagementPage() {
     createdAt: string;
     updatedAt: string;
   }) => {
-    const created = createJobRecord(jobs, { ...input, projectId });
+    const created = createJobRecord(jobs, { ...input, taskId });
     updateJobs([...jobs, created]);
   };
 
@@ -125,12 +125,12 @@ export function JobsManagementPage() {
           <article key={job.id} className="job-card">
             <div className="job-card__info">
               <p className="job-card__code">Job #{job.id}</p>
-              <p className="job-card__breadcrumb">Projects / {job.projectName}</p>
+              <p className="job-card__breadcrumb">Tasks / {job.taskName}</p>
               <h2 className="job-card__title">{job.title}</h2>
 
               <div className="job-card__actions">
                 <Link
-                  to={`/projects/${job.projectId}/jobs/${job.id}`}
+                  to={`/tasks/${job.taskId}/jobs/${job.id}`}
                   className="job-btn job-btn--open"
                 >
                   Open

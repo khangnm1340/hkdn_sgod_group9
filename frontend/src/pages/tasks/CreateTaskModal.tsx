@@ -12,14 +12,14 @@ import {
   parseHexColor,
   rgbToHex,
   rgbToHsv,
-  validateCreateProject,
-  type CreateProjectErrors,
+  validateCreateTask,
+  type CreateTaskErrors,
   type RgbColor,
-} from '../../lib/project-utils';
+} from '../../lib/task-utils';
 
 export type LabelShape = 'any' | 'rectangle';
 
-export interface NewProjectInput {
+export interface NewTaskInput {
   name: string;
   description: string;
   labelName: string;
@@ -28,9 +28,9 @@ export interface NewProjectInput {
   fileCount: number;
 }
 
-interface CreateProjectModalProps {
+interface CreateTaskModalProps {
   onClose: () => void;
-  onCreate: (input: NewProjectInput) => void;
+  onCreate: (input: NewTaskInput) => void;
 }
 
 const DEFAULT_COLOR = '#9CA3AF';
@@ -43,7 +43,7 @@ const PRESET_SWATCHES = [
   '#F431B6', '#F77ABC', '#FF345F', '#F7942B', '#4939EF', '#753689',
 ];
 
-export function CreateProjectModal({ onClose, onCreate }: CreateProjectModalProps) {
+export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [labelName, setLabelName] = useState('');
@@ -51,7 +51,7 @@ export function CreateProjectModal({ onClose, onCreate }: CreateProjectModalProp
   const [labelColor, setLabelColor] = useState(DEFAULT_COLOR);
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
-  const [errors, setErrors] = useState<CreateProjectErrors>({});
+  const [errors, setErrors] = useState<CreateTaskErrors>({});
   const [createdMessage, setCreatedMessage] = useState(false);
 
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -114,7 +114,7 @@ export function CreateProjectModal({ onClose, onCreate }: CreateProjectModalProp
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const nextErrors = validateCreateProject(name, labelName, files.length);
+    const nextErrors = validateCreateTask(name, labelName, files.length);
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
       setCreatedMessage(false);
@@ -136,71 +136,71 @@ export function CreateProjectModal({ onClose, onCreate }: CreateProjectModalProp
 
   return (
     <div
-      className="project-modal-backdrop"
+      className="task-modal-backdrop"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <div
-        className="project-modal"
+        className="task-modal"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="create-project-title"
+        aria-labelledby="create-task-title"
       >
-        <h2 id="create-project-title" className="project-modal__title">
-          Create New Project
+        <h2 id="create-task-title" className="task-modal__title">
+          Create New Task
         </h2>
 
-        <form className="project-modal__form" onSubmit={handleSubmit} noValidate>
-          <div className="project-modal__field">
-            <label htmlFor="project-name" className="project-modal__label">
-              Project Name <span className="project-modal__required">*</span>
+        <form className="task-modal__form" onSubmit={handleSubmit} noValidate>
+          <div className="task-modal__field">
+            <label htmlFor="task-name" className="task-modal__label">
+              Task Name <span className="task-modal__required">*</span>
             </label>
             <input
-              id="project-name"
+              id="task-name"
               type="text"
               placeholder="License Plate OCR v2"
               value={name}
               aria-invalid={Boolean(errors.name)}
-              className={`project-modal__input${errors.name ? ' project-modal__input--error' : ''}`}
+              className={`task-modal__input${errors.name ? ' task-modal__input--error' : ''}`}
               onChange={(event) => {
                 setName(event.target.value);
                 if (errors.name) setErrors((prev) => ({ ...prev, name: undefined }));
               }}
             />
-            {errors.name ? <span className="project-modal__error">{errors.name}</span> : null}
+            {errors.name ? <span className="task-modal__error">{errors.name}</span> : null}
           </div>
 
-          <div className="project-modal__field">
-            <label htmlFor="project-description" className="project-modal__label">
+          <div className="task-modal__field">
+            <label htmlFor="task-description" className="task-modal__label">
               Description
             </label>
             <textarea
-              id="project-description"
+              id="task-description"
               rows={2}
               placeholder="Parking entrance images for OCR and driver face boxes."
               value={description}
-              className="project-modal__textarea"
+              className="task-modal__textarea"
               onChange={(event) => setDescription(event.target.value)}
             />
           </div>
 
-          <div className="project-modal__field">
-            <label htmlFor="project-label-name" className="project-modal__label">
-              Label <span className="project-modal__required">*</span>
+          <div className="task-modal__field">
+            <label htmlFor="task-label-name" className="task-modal__label">
+              Label <span className="task-modal__required">*</span>
             </label>
 
-            <div className="project-modal__label-row">
-              <div className="project-modal__label-col">
+            <div className="task-modal__label-row">
+              <div className="task-modal__label-col">
                 <input
-                  id="project-label-name"
+                  id="task-label-name"
                   type="text"
                   placeholder="Label Name"
                   value={labelName}
                   aria-invalid={Boolean(errors.labelName)}
-                  aria-describedby={errors.labelName ? 'project-label-error' : undefined}
-                  className={`project-modal__label-input${
-                    errors.labelName ? ' project-modal__label-input--error' : ''
+                  aria-describedby={errors.labelName ? 'task-label-error' : undefined}
+                  className={`task-modal__label-input${
+                    errors.labelName ? ' task-modal__label-input--error' : ''
                   }`}
                   onChange={(event) => {
                     setLabelName(event.target.value);
@@ -210,7 +210,7 @@ export function CreateProjectModal({ onClose, onCreate }: CreateProjectModalProp
                   }}
                 />
                 {errors.labelName ? (
-                  <span id="project-label-error" className="project-modal__error">
+                  <span id="task-label-error" className="task-modal__error">
                     {errors.labelName}
                   </span>
                 ) : null}
@@ -218,7 +218,7 @@ export function CreateProjectModal({ onClose, onCreate }: CreateProjectModalProp
 
               <select
                 aria-label="Label shape"
-                className="project-modal__shape-select"
+                className="task-modal__shape-select"
                 value={labelShape}
                 onChange={(event) => setLabelShape(event.target.value as LabelShape)}
               >
@@ -226,12 +226,12 @@ export function CreateProjectModal({ onClose, onCreate }: CreateProjectModalProp
                 <option value="rectangle">Rectangle</option>
               </select>
 
-              <div className="project-modal__color-anchor">
+              <div className="task-modal__color-anchor">
                 <button
                   type="button"
                   aria-label="Select label color"
                   aria-expanded={pickerOpen}
-                  className="project-modal__color-btn"
+                  className="task-modal__color-btn"
                   onClick={() => {
                     const current = parseHexColor(labelColor);
                     if (current) syncFromRgb(current);
@@ -239,7 +239,7 @@ export function CreateProjectModal({ onClose, onCreate }: CreateProjectModalProp
                   }}
                 >
                   <span
-                    className="project-modal__color-dot"
+                    className="task-modal__color-dot"
                     style={{ backgroundColor: labelColor }}
                   />
                   <Pipette size={15} aria-hidden="true" />
@@ -383,17 +383,17 @@ export function CreateProjectModal({ onClose, onCreate }: CreateProjectModalProp
             </div>
           </div>
 
-          <div className="project-modal__field">
-            <span className="project-modal__label">
-              Import File <span className="project-modal__required">*</span>
+          <div className="task-modal__field">
+            <span className="task-modal__label">
+              Import File <span className="task-modal__required">*</span>
             </span>
 
             <div
               role="button"
               tabIndex={0}
-              className={`project-modal__dropzone${
-                isDragging ? ' project-modal__dropzone--active' : ''
-              }${errors.files ? ' project-modal__dropzone--error' : ''}`}
+              className={`task-modal__dropzone${
+                isDragging ? ' task-modal__dropzone--active' : ''
+              }${errors.files ? ' task-modal__dropzone--error' : ''}`}
               onClick={() => fileInputRef.current?.click()}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
@@ -417,35 +417,35 @@ export function CreateProjectModal({ onClose, onCreate }: CreateProjectModalProp
                 onChange={(event) => applyFiles(event.target.files)}
               />
               <Upload size={22} aria-hidden="true" />
-              <span className="project-modal__dropzone-title">
+              <span className="task-modal__dropzone-title">
                 Click or drag files to this area
               </span>
-              <span className="project-modal__dropzone-hint">
+              <span className="task-modal__dropzone-hint">
                 You can upload an archive with images, a file text or multiple images
               </span>
               {files.length > 0 ? (
-                <span className="project-modal__file-summary">
+                <span className="task-modal__file-summary">
                   {files.length === 1 ? files[0].name : `${files.length} files selected`}
                 </span>
               ) : null}
             </div>
-            {errors.files ? <span className="project-modal__error">{errors.files}</span> : null}
+            {errors.files ? <span className="task-modal__error">{errors.files}</span> : null}
           </div>
 
-          <div className="project-modal__footer">
-            <div role="status" aria-live="polite" className="project-modal__success">
-              {createdMessage ? 'Created successfully, turn back projects page' : ''}
+          <div className="task-modal__footer">
+            <div role="status" aria-live="polite" className="task-modal__success">
+              {createdMessage ? 'Created successfully, turn back tasks page' : ''}
             </div>
 
-            <div className="project-modal__footer-actions">
+            <div className="task-modal__footer-actions">
               <button
                 type="button"
-                className="project-modal__cancel-btn"
+                className="task-modal__cancel-btn"
                 onClick={onClose}
               >
                 Cancel
               </button>
-              <button type="submit" className="project-modal__submit-btn">
+              <button type="submit" className="task-modal__submit-btn">
                 Submit &amp; Continue
               </button>
             </div>

@@ -22,12 +22,12 @@ frontend/src/
 ├── layouts/
 │   ├── PublicLayout.tsx            # Trang giới thiệu (/)
 │   ├── AuthLayout.tsx              # Login, Create Account, Forgot Password
-│   ├── MainLayout.tsx              # Thanh link chung (Overview, Projects, Jobs, Profile, Logout)
+│   ├── MainLayout.tsx              # Thanh link chung (Overview, Tasks, Jobs, Profile, Logout)
 │   └── EditorLayout.tsx            # Link quay lại Job View + khung Editor
 └── pages/
     ├── overview/OverviewPage.tsx
     ├── auth/                       # LoginPage, CreateAccountPage, ForgotPasswordPage, ProfileSettingsPage
-    ├── projects/ProjectsPage.tsx
+    ├── tasks/TasksPage.tsx
     ├── jobs/                       # JobsManagementPage, JobViewPage
     ├── editor/AnnotatorEditorPage.tsx
     └── NotFoundPage.tsx            # 404 (*)
@@ -43,16 +43,16 @@ frontend/src/
 | `/login` | `AuthLayout` | `LoginPage` |
 | `/register` | `AuthLayout` | `CreateAccountPage` |
 | `/forgot-password` | `AuthLayout` | `ForgotPasswordPage` |
-| `/projects` | `MainLayout` | `ProjectsPage` |
-| `/jobs` & `/projects/:projectId/jobs` | `MainLayout` | `JobsManagementPage` |
-| `/projects/:projectId/jobs/:jobId` | `MainLayout` | `JobViewPage` |
+| `/tasks` | `MainLayout` | `TasksPage` |
+| `/jobs` & `/tasks/:taskId/jobs` | `MainLayout` | `JobsManagementPage` |
+| `/tasks/:taskId/jobs/:jobId` | `MainLayout` | `JobViewPage` |
 | `/profile` | `MainLayout` | `ProfileSettingsPage` |
-| `/projects/:projectId/jobs/:jobId/images/:imageId/annotate` | `EditorLayout` | `AnnotatorEditorPage` |
+| `/tasks/:taskId/jobs/:jobId/images/:imageId/annotate` | `EditorLayout` | `AnnotatorEditorPage` |
 | `*` | — | `NotFoundPage` |
 
 **Lưu ý:**
 - `Logout` là nút hành động trong `MainLayout` (quay về `/login`), không tạo page riêng.
-- Các popup (`Create Project`, `Create Job`, `Delete Image`) là Modal mở đè trên page tương ứng khi code UI, không tạo route riêng.
+- Các popup (`Create Task`, `Create Job`, `Delete Image`) là Modal mở đè trên page tương ứng khi code UI, không tạo route riêng.
 
 ---
 
@@ -66,7 +66,7 @@ npm --prefix frontend run lint  # Kiểm tra lint (oxlint)
 ```
 
 Mở `http://localhost:5173/` và bấm theo luồng:  
-**`Overview` → `Login` → `Sign In` → `Projects` → `Open Jobs` → `Open Job #1` → `Open Editor` → `Back to Job View` → `Logout`**.
+**`Overview` → `Login` → `Sign In` → `Tasks` → `Open Jobs` → `Open Job #1` → `Open Editor` → `Back to Job View` → `Logout`**.
 
 ---
 

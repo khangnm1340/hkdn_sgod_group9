@@ -1,16 +1,16 @@
-export interface CreateProjectErrors {
+export interface CreateTaskErrors {
   name?: string;
   labelName?: string;
   files?: string;
 }
 
-export function validateCreateProject(
+export function validateCreateTask(
   name: string,
   labelName: string,
   fileCount: number,
-): CreateProjectErrors {
-  const errors: CreateProjectErrors = {};
-  if (!name.trim()) errors.name = 'Please specify a project name.';
+): CreateTaskErrors {
+  const errors: CreateTaskErrors = {};
+  if (!name.trim()) errors.name = 'Please specify a task name.';
   if (!labelName.trim()) errors.labelName = 'Please specify a name';
   if (fileCount <= 0) errors.files = 'Please upload at least one file.';
   return errors;

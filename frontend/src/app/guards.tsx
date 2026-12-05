@@ -14,7 +14,7 @@ export function PublicOnlyRoute() {
   const { isAuthenticated, isLoading } = useAuth();
 
   if (isLoading) return null;
-  if (isAuthenticated) return <Navigate to="/projects" replace />;
+  if (isAuthenticated) return <Navigate to="/tasks" replace />;
 
   return <Outlet />;
 }

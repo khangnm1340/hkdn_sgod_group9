@@ -5,16 +5,16 @@ import {
   parseHexColor,
   rgbToHex,
   rgbToHsv,
-  validateCreateProject,
-} from '../src/lib/project-utils.ts';
+  validateCreateTask,
+} from '../src/lib/task-utils.ts';
 
-test('validateCreateProject requires project name, label name, and at least one file', () => {
-  assert.deepEqual(validateCreateProject('   ', '', 0), {
-    name: 'Please specify a project name.',
+test('validateCreateTask requires task name, label name, and at least one file', () => {
+  assert.deepEqual(validateCreateTask('   ', '', 0), {
+    name: 'Please specify a task name.',
     labelName: 'Please specify a name',
     files: 'Please upload at least one file.',
   });
-  assert.deepEqual(validateCreateProject('License Plate OCR v2', 'Plate', 2), {});
+  assert.deepEqual(validateCreateTask('License Plate OCR v2', 'Plate', 2), {});
 });
 
 test('hex and HSV/RGB conversions parse and round-trip Figma default #22194D', () => {

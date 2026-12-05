@@ -21,6 +21,7 @@ import {
   type EditorMode,
   type ResizeHandle,
 } from '../../lib/editor-utils';
+import { getJobsSnapshot } from '../jobs/jobs-data';
 import './AnnotatorEditorPage.css';
 
 export type AnnotationStatus = 'in-progress' | 'completed';
@@ -78,21 +79,23 @@ function toPercentStyle(box: BoundingBox, imageWidth: number, imageHeight: numbe
 }
 
 export function AnnotatorEditorPage() {
-  const { projectId = '', jobId = '', imageId = '' } = useParams();
+  const { taskId = '', jobId = '', imageId = '' } = useParams();
   const [searchParams] = useSearchParams();
 
-  // Mode will come from project/job API data once wired; query param serves as fallback
+  // Resolve editor domain from the current job first; URL query param serves as fallback
+  const job = getJobsSnapshot().find((item) => item.id === jobId);
   const mode = resolveEditorMode(
-    null,
+    job?.labelType ?? job?.title,
     searchParams.get('mode') ?? searchParams.get('type'),
   );
 
   return (
     <AnnotatorEditorWorkspace
-      key={`${projectId}-${jobId}-${imageId}-${mode}`}
+      key={`${taskId}-${jobId}-${imageId}-${mode}`}
       mode={mode}
-      projectId={projectId}
+      taskId={taskId}
       jobId={jobId}
+      initialJobTitle={job?.title ?? null}
       imageId={imageId}
     />
   );
@@ -100,15 +103,17 @@ export function AnnotatorEditorPage() {
 
 interface AnnotatorEditorWorkspaceProps {
   mode: EditorMode;
-  projectId: string;
+  taskId: string;
   jobId: string;
+  initialJobTitle: string | null;
   imageId: string;
 }
 
 function AnnotatorEditorWorkspace({
   mode,
-  projectId,
+  taskId,
   jobId,
+  initialJobTitle,
   imageId,
 }: AnnotatorEditorWorkspaceProps) {
   const navigate = useNavigate();
@@ -119,7 +124,7 @@ function AnnotatorEditorWorkspace({
   const modeTitle = isFace ? 'Face' : 'OCR';
 
   // Data slots to be hydrated from backend API
-  const [jobTitle] = useState<string | null>(null);
+  const [jobTitle] = useState<string | null>(initialJobTitle);
   const [imageMeta, setImageMeta] = useState<EditorImageMeta | null>(null);
   const [imageIds] = useState<string[]>([]);
   const [annotations, setAnnotations] = useState<AnnotationItem[]>([]);
@@ -447,7 +452,7 @@ function AnnotatorEditorWorkspace({
   const navigateToImage = (targetImageId: string | null) => {
     if (!targetImageId) return;
     const suffix = searchParams.toString() ? `?${searchParams.toString()}` : '';
-    navigate(`/projects/${projectId}/jobs/${jobId}/images/${targetImageId}/annotate${suffix}`);
+    navigate(`/tasks/${taskId}/jobs/${jobId}/images/${targetImageId}/annotate${suffix}`);
   };
 
   const stageStyle = {
@@ -466,7 +471,7 @@ function AnnotatorEditorWorkspace({
       <header className="editor-topbar">
         <div className="editor-topbar__left">
           <Link
-            to={`/projects/${projectId}/jobs/${jobId}`}
+            to={`/tasks/${taskId}/jobs/${jobId}`}
             className="editor-btn editor-btn--back"
           >
             ← {backLabel}
@@ -566,7 +571,7 @@ function AnnotatorEditorWorkspace({
 
       {/* Main Workspace Body */}
       <div className="editor-body">
-        {/* Left Toolbar — restricted strictly to the project/job's label type */}
+        {/* Left Toolbar — restricted strictly to the task/job's label type */}
         <aside className="editor-toolbar" aria-label="Annotation Tools">
           <button
             type="button"

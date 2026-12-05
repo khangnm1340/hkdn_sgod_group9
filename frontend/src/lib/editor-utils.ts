@@ -14,12 +14,18 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+const FACE_TOKEN_RE = /(?:^|[^a-z])face(?:$|[^a-z])/;
+
 export function resolveEditorMode(
   apiLabelType?: string | null,
   queryMode?: string | null,
 ): EditorMode {
-  const raw = (apiLabelType ?? queryMode ?? '').trim().toLowerCase();
-  return raw === 'face' ? 'face' : 'ocr';
+  const primary = apiLabelType?.trim().toLowerCase();
+  if (primary) {
+    return FACE_TOKEN_RE.test(primary) ? 'face' : 'ocr';
+  }
+  const fallback = queryMode?.trim().toLowerCase() ?? '';
+  return FACE_TOKEN_RE.test(fallback) ? 'face' : 'ocr';
 }
 
 export function normalizeDrawnBox(

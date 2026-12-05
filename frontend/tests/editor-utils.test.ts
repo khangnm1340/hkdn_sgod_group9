@@ -13,6 +13,9 @@ test('resolveEditorMode prioritizes API label type then query param and defaults
   assert.equal(resolveEditorMode('FACE', null), 'face');
   assert.equal(resolveEditorMode('ocr', 'face'), 'ocr');
   assert.equal(resolveEditorMode(undefined, 'face'), 'face');
+  assert.equal(resolveEditorMode('   ', 'face'), 'face');
+  assert.equal(resolveEditorMode('Street Sign Face', null), 'face');
+  assert.equal(resolveEditorMode('surface text', null), 'ocr');
 });
 
 test('clampBox and normalizeDrawnBox enforce dynamic image bounds and minimum dimensions', () => {

@@ -12,7 +12,7 @@ import { JobsManagementPage } from '../pages/jobs/JobsManagementPage';
 import { JobViewPage } from '../pages/jobs/JobViewPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { OverviewPage } from '../pages/overview/OverviewPage';
-import { ProjectsPage } from '../pages/projects/ProjectsPage';
+import { TasksPage } from '../pages/tasks/TasksPage';
 import { ProtectedRoute, PublicOnlyRoute } from './guards';
 
 export const router = createBrowserRouter([
@@ -44,10 +44,10 @@ export const router = createBrowserRouter([
       {
         element: <MainLayout />,
         children: [
-          { path: '/projects', element: <ProjectsPage /> },
+          { path: '/tasks', element: <TasksPage /> },
           { path: '/jobs', element: <JobsManagementPage /> },
-          { path: '/projects/:projectId/jobs', element: <JobsManagementPage /> },
-          { path: '/projects/:projectId/jobs/:jobId', element: <JobViewPage /> },
+          { path: '/tasks/:taskId/jobs', element: <JobsManagementPage /> },
+          { path: '/tasks/:taskId/jobs/:jobId', element: <JobViewPage /> },
           { path: '/profile', element: <ProfileSettingsPage /> },
         ],
       },
@@ -55,7 +55,7 @@ export const router = createBrowserRouter([
         element: <EditorLayout />,
         children: [
           {
-            path: '/projects/:projectId/jobs/:jobId/images/:imageId/annotate',
+            path: '/tasks/:taskId/jobs/:jobId/images/:imageId/annotate',
             element: <AnnotatorEditorPage />,
           },
         ],

@@ -1,4 +1,6 @@
-// shortcut: in-memory mock data until backend /api/projects & /api/jobs endpoints exist, replace with TanStack Query API calls
+// shortcut: in-memory mock data until backend /api/tasks & /api/jobs endpoints exist, replace with TanStack Query API calls
+import { resolveEditorMode, type EditorMode } from '../../lib/editor-utils.ts';
+
 export type JobStatus = 'In Progress' | 'Rejected' | 'Completed';
 
 export const JOB_STATUS_OPTIONS: readonly JobStatus[] = [
@@ -7,11 +9,22 @@ export const JOB_STATUS_OPTIONS: readonly JobStatus[] = [
   'Completed',
 ];
 
+export interface TaskItem {
+  id: string;
+  name: string;
+  description: string;
+  labelType: EditorMode;
+  imageCount: number;
+  annotationCount: number;
+  updatedAt: string;
+}
+
 export interface JobItem {
   id: string;
-  projectId: string;
-  projectName: string;
+  taskId: string;
+  taskName: string;
   title: string;
+  labelType: EditorMode;
   assignee: string;
   stage: string;
   status: JobStatus;
@@ -32,12 +45,34 @@ export interface JobImageItem {
   faceCount: number;
 }
 
+export const INITIAL_TASKS: TaskItem[] = [
+  {
+    id: '1',
+    name: 'Street Sign OCR',
+    description: 'Urban street signs and pedestrian face anonymization boxes.',
+    labelType: 'ocr',
+    imageCount: 128,
+    annotationCount: 412,
+    updatedAt: 'Updated 4h ago',
+  },
+  {
+    id: '2',
+    name: 'License Plate OCR v2',
+    description: 'Parking entrance images for OCR and driver face boxes.',
+    labelType: 'ocr',
+    imageCount: 250,
+    annotationCount: 101,
+    updatedAt: 'Updated 2h ago',
+  },
+];
+
 export const INITIAL_JOBS: JobItem[] = [
   {
     id: '1',
-    projectId: '1',
-    projectName: 'Street Sign OCR',
+    taskId: '1',
+    taskName: 'Street Sign OCR',
     title: 'Street Sign OCR',
+    labelType: 'ocr',
     assignee: 'alex',
     stage: 'Worker',
     status: 'In Progress',
@@ -47,9 +82,10 @@ export const INITIAL_JOBS: JobItem[] = [
   },
   {
     id: '2',
-    projectId: '1',
-    projectName: 'Street Sign OCR',
+    taskId: '1',
+    taskName: 'Street Sign OCR',
     title: 'Street Sign Face',
+    labelType: 'face',
     assignee: 'alex',
     stage: 'Worker',
     status: 'Completed',
@@ -98,8 +134,17 @@ export const INITIAL_JOB_IMAGES: JobImageItem[] = [
   },
 ];
 
+let tasksStore: TaskItem[] = [...INITIAL_TASKS];
 let jobsStore: JobItem[] = [...INITIAL_JOBS];
 let imagesStore: JobImageItem[] = [...INITIAL_JOB_IMAGES];
+
+export function getTasksSnapshot(): TaskItem[] {
+  return tasksStore;
+}
+
+export function setTasksSnapshot(next: TaskItem[]): void {
+  tasksStore = next;
+}
 
 export function getJobsSnapshot(): JobItem[] {
   return jobsStore;
@@ -126,7 +171,9 @@ export function formatAnnotationSummary(image: Pick<JobImageItem, 'ocrCount' | '
 export function createJobRecord(
   existing: JobItem[],
   input: {
-    projectId: string;
+    taskId: string;
+    taskName?: string;
+    labelType?: EditorMode;
     assignee: string;
     stage: string;
     status: JobStatus;
@@ -137,11 +184,15 @@ export function createJobRecord(
 ): JobItem {
   const maxId = existing.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0);
   const nextId = String(maxId + 1);
+  const task = tasksStore.find((item) => item.id === input.taskId);
+  const taskName = input.taskName ?? task?.name ?? 'Street Sign OCR';
+  const labelType = input.labelType ?? task?.labelType ?? resolveEditorMode(taskName);
   return {
     id: nextId,
-    projectId: input.projectId,
-    projectName: 'Street Sign OCR',
-    title: `Street Sign Job #${nextId}`,
+    taskId: input.taskId,
+    taskName,
+    title: `${taskName} Job #${nextId}`,
+    labelType,
     assignee: input.assignee.trim() || 'alex',
     stage: input.stage,
     status: input.status,
