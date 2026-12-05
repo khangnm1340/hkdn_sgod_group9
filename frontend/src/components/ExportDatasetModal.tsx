@@ -84,7 +84,7 @@ export default function ExportDatasetModal({ target, onClose }: { target: Export
   }
 
   return (
-    <Modal title={target.kind === 'job' ? `Export “${target.title}” as a dataset` : `Export project “${target.title}” as a dataset`} onClose={onClose}>
+    <Modal title={target.kind === 'job' ? `Export “${target.title}” as a dataset` : `Export task “${target.title}” as a dataset`} onClose={onClose}>
       <label className="f">
         Export format
         <FormatSelect kind="exporters" value={format} disabled={busy} onChange={(v) => { setFormat(v); setPhase('form') }} />
@@ -103,7 +103,7 @@ export default function ExportDatasetModal({ target, onClose }: { target: Export
 
       {phase === 'starting' && <div className="note n" role="status">Đang tạo request export…</div>}
       {(phase === 'processing' || phase === 'finished' || phase === 'failed') && <RequestProgress request={request} />}
-      {reused && <div className="note n" role="status">Project chưa thay đổi từ lần export trước: dùng lại file đã tạo, không cần export lại.</div>}
+      {reused && <div className="note n" role="status">Task chưa thay đổi từ lần export trước: dùng lại file đã tạo, không cần export lại.</div>}
       {saved && <div className="note g" role="status">Đã tải xuống {saved}. Link tải giữ đến {request?.expiry_date ? new Date(request.expiry_date).toLocaleString('vi-VN') : '24 giờ'}.</div>}
       {error && <div className="note r" role="alert">{error}</div>}
 

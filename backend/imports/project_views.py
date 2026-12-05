@@ -1,12 +1,12 @@
 """CVAT-style project dataset API (docs/database-and-api-spec.md section 13).
 
     GET  /server/annotation/formats/                 importers + exporters
-    GET  /projects/            POST /projects/       list / create (name, description, labels)
-    GET  /projects/{id}/
-    POST /projects/{id}/dataset/uploads/              chunked upload (imports/uploads.py)
-    POST /projects/{id}/dataset/import/?format=&filename=&upload_id=  or multipart "file" -> 202 {rq_id}
-    POST /projects/{id}/dataset/export/?format=&save_images=&filename=        -> 202 {rq_id}
-    GET  /projects/{id}/dataset/download/?rq_id=      the finished export ZIP
+    GET  /tasks/            POST /tasks/       list / create (name, description, labels)
+    GET  /tasks/{id}/
+    POST /tasks/{id}/dataset/uploads/              chunked upload (imports/uploads.py)
+    POST /tasks/{id}/dataset/import/?format=&filename=&upload_id=  or multipart "file" -> 202 {rq_id}
+    POST /tasks/{id}/dataset/export/?format=&save_images=&filename=        -> 202 {rq_id}
+    GET  /tasks/{id}/dataset/download/?rq_id=      the finished export ZIP
     GET  /requests/            GET /requests/{rq_id}/ status, progress, result_url
 
 Like CVAT, import and export run in the background: the client polls
@@ -61,7 +61,7 @@ def request_json(doc: dict) -> dict:
     op = doc["operation"]
     result_url = None
     if op["type"] == rq.EXPORT_DATASET and doc["status"] == rq.FINISHED and doc.get("result_key"):
-        result_url = f"/api/v1/projects/{op['project_id']}/dataset/download/?rq_id={doc['_id']}"
+        result_url = f"/api/v1/tasks/{op['project_id']}/dataset/download/?rq_id={doc['_id']}"
     return {
         "id": doc["_id"],
         "status": doc["status"],
@@ -113,7 +113,7 @@ class ProjectListCreateView(DatasetListView):
     def post(self, request):
         name = str(request.data.get("name") or "").strip()
         if not name or len(name) > 150:
-            return _error(400, "validation_error", "Tên project là bắt buộc (tối đa 150 ký tự).", field="name")
+            return _error(400, "validation_error", "Tên task là bắt buộc (tối đa 150 ký tự).", field="name")
         raw = request.data.get("labels")
         # Like CVAT, a project may start without labels; the first imported dataset brings them.
         labels, problem = ([], None) if raw in (None, []) else repo.clean_labels(raw)
@@ -146,7 +146,7 @@ def project_for(request, project_id) -> dict:
 
 def _project_404(project_id):
     return _error(404, "project_not_found",
-                  f"Không tìm thấy project {project_id} (không tồn tại hoặc bạn không phải thành viên)." + MEMORY_HINT)
+                  f"Không tìm thấy task {project_id} (không tồn tại hoặc bạn không phải thành viên)." + MEMORY_HINT)
 
 
 def _filename(raw: str, default: str) -> str:
@@ -298,7 +298,7 @@ class JobDatasetExportView(APIView):
     def post(self, request, job_id):
         found = repo.job_for(request.user.id, job_id)
         if found is None:
-            return _error(404, "job_not_found", f"Không tìm thấy job {job_id} (hoặc bạn không thuộc project của job).")
+            return _error(404, "job_not_found", f"Không tìm thấy job {job_id} (hoặc bạn không thuộc task của job).")
         job, dataset = found
         fmt = request.query_params.get("format") or FMT_LABEL_SPACE
         if fmt not in EXPORT_FORMATS:

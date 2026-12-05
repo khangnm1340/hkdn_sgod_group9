@@ -27,11 +27,11 @@ class ChunkedUploadTests(TestCase):
         self.user = User.objects.create_user("owner@example.com", "pw-12345-x")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
-        r = self.client.post(reverse("project-list"), {"name": "Faces", "labels": FACE}, format="json")
+        r = self.client.post(reverse("task-list"), {"name": "Faces", "labels": FACE}, format="json")
         self.pid = r.json()["id"]
 
     def create(self, length, name="data.zip", pid=None):
-        return self.client.post(reverse("project-dataset-upload", args=[pid or self.pid]),
+        return self.client.post(reverse("task-dataset-upload", args=[pid or self.pid]),
                                 HTTP_TUS_RESUMABLE="1.0.0", HTTP_UPLOAD_LENGTH=str(length),
                                 HTTP_UPLOAD_METADATA=meta(name))
 
@@ -51,7 +51,7 @@ class ChunkedUploadTests(TestCase):
         return uid
 
     def start_import(self, uid, fmt="auto"):
-        return self.client.post(f"{reverse('project-dataset-import', args=[self.pid])}?format={fmt}&upload_id={uid}")
+        return self.client.post(f"{reverse('task-dataset-import', args=[self.pid])}?format={fmt}&upload_id={uid}")
 
     def test_upload_in_chunks_then_import(self):
         data = face_zip()
@@ -125,7 +125,7 @@ class ChunkedUploadTests(TestCase):
         repo.add_member(self.pid, rev.id, Role.REVIEWER, self.user.id)
         c = APIClient()
         c.force_authenticate(rev)
-        r = c.post(reverse("project-dataset-upload", args=[self.pid]), HTTP_UPLOAD_LENGTH="10",
+        r = c.post(reverse("task-dataset-upload", args=[self.pid]), HTTP_UPLOAD_LENGTH="10",
                    HTTP_UPLOAD_METADATA=meta("a.zip"))
         self.assertEqual(r.status_code, 403)
 
@@ -136,7 +136,7 @@ class ChunkedUploadTests(TestCase):
         self.assertEqual(get_store().keys("raw-images/staging/uploads/"), [])
         uid = self.create(10).json()["id"]
         self.patch(uid, 0, b"12345")
-        self.assertEqual(self.client.delete(reverse("project-detail", args=[self.pid])).status_code, 204)
+        self.assertEqual(self.client.delete(reverse("task-detail", args=[self.pid])).status_code, 204)
         self.assertEqual(get_store().keys("raw-images/staging/uploads/"), [])
         self.assertFalse(Upload.objects.exists())
 
@@ -147,7 +147,7 @@ class StaleRequestTests(TestCase):
         user = User.objects.create_user("owner@example.com", "pw-12345-x")
         client = APIClient()
         client.force_authenticate(user)
-        pid = client.post(reverse("project-list"), {"name": "P", "labels": FACE}, format="json").json()["id"]
+        pid = client.post(reverse("task-list"), {"name": "P", "labels": FACE}, format="json").json()["id"]
         from datetime import timedelta
 
         from store.db import now

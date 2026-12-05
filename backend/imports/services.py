@@ -583,8 +583,8 @@ def check_labels(analysis: Analysis, labels: list[dict]) -> list[str]:
     for name in used:
         if name.lower() not in known:
             analysis.error("labels", "unknown_label",
-                           f'Target project does not have label with name "{name}" — project chỉ có: '
-                           f'{", ".join(lbl["name"] for lbl in labels)}. Thêm label này vào project hoặc sửa tệp.')
+                           f'Target task does not have label with name "{name}" — task chỉ có: '
+                           f'{", ".join(lbl["name"] for lbl in labels)}. Thêm label này vào task hoặc sửa tệp.')
     return []
 
 

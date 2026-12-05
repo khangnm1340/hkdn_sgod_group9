@@ -265,7 +265,7 @@ def run_import(rq_id: str) -> None:
     try:
         dataset = repo.get_dataset(r.project_id)
         if dataset is None:
-            raise LookupError("Project không còn tồn tại.")
+            raise LookupError("Task không còn tồn tại.")
         # read the staged file in place (seekable), no copy: it may be several GB
         with get_store().open(staged_key) as fh:
             try:
@@ -292,7 +292,7 @@ def run_import(rq_id: str) -> None:
         # the data is committed: report it as finished even if a cancel arrived just now
         _update(rq_id, status=FINISHED, progress=1.0, finished_date=now(), result_id=dataset["_id"],
                         message=f"Đã import {counts['images']} ảnh, {counts['annotations']} annotations "
-                                f"vào project \"{dataset['name']}\" (format {analysis.format}).")
+                                f"vào task \"{dataset['name']}\" (format {analysis.format}).")
     except RequestCancelled:
         log.info("import request %s cancelled", rq_id)  # status/message already set by cancel_request
     except Exception as exc:  # the request must always end, whatever happened
@@ -369,7 +369,7 @@ def run_export(rq_id: str) -> None:
     try:
         dataset = repo.get_dataset(r.project_id)
         if dataset is None:
-            raise LookupError("Project không còn tồn tại.")
+            raise LookupError("Task không còn tồn tại.")
         job = None
         if r.job_id:
             job = repo.get_job(r.job_id)

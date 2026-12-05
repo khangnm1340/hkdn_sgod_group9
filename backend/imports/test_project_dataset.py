@@ -1,4 +1,4 @@
-"""CVAT-style flow: POST /projects/ -> POST dataset/import -> GET /requests/{id} -> export -> download.
+"""CVAT-style flow: POST /tasks/ -> POST dataset/import -> GET /requests/{id} -> export -> download.
 
 REQUESTS_SYNC=True (conftest) runs the background work inline, so a request
 is already finished or failed when the 202 response returns.
@@ -37,12 +37,12 @@ class ProjectDatasetFlowTests(TestCase):
         self.client.force_authenticate(self.user)
 
     def create_project(self, labels=FACE, name="Faces"):
-        return self.client.post(reverse("project-list"), {"name": name, "labels": labels}, format="json")
+        return self.client.post(reverse("task-list"), {"name": name, "labels": labels}, format="json")
 
     def upload(self, pid, data, fmt="Label Space 1.0"):
         f = io.BytesIO(data)
         f.name = "data.zip"
-        return self.client.post(f"{reverse('project-dataset-import', args=[pid])}?format={quote(fmt)}",
+        return self.client.post(f"{reverse('task-dataset-import', args=[pid])}?format={quote(fmt)}",
                                 {"file": f}, format="multipart")
 
     def status(self, rq_id):
@@ -67,7 +67,7 @@ class ProjectDatasetFlowTests(TestCase):
         self.assertEqual((r.status_code, r.json()["labels"]), (201, []))
         st = self.status(self.upload(r.json()["id"], face_zip()).json()["rq_id"])
         self.assertEqual(st["status"], "finished", st)
-        labels = self.client.get(reverse("project-detail", args=[r.json()["id"]])).json()["labels"]
+        labels = self.client.get(reverse("task-detail", args=[r.json()["id"]])).json()["labels"]
         self.assertEqual([lbl["name"] for lbl in labels], ["face"])
 
     def test_import_then_export_roundtrip(self):
@@ -77,9 +77,9 @@ class ProjectDatasetFlowTests(TestCase):
         st = self.status(r.json()["rq_id"])
         self.assertEqual(st["status"], "finished", st)
         self.assertEqual(st["result_id"], pid)
-        self.assertEqual(self.client.get(reverse("project-detail", args=[pid])).json()["image_count"], 1)
+        self.assertEqual(self.client.get(reverse("task-detail", args=[pid])).json()["image_count"], 1)
 
-        r = self.client.post(f"{reverse('project-dataset-export', args=[pid])}?format=COCO%201.0&save_images=true")
+        r = self.client.post(f"{reverse('task-dataset-export', args=[pid])}?format=COCO%201.0&save_images=true")
         self.assertEqual(r.status_code, 202)
         st = self.status(r.json()["rq_id"])
         self.assertEqual(st["status"], "finished", st)
@@ -94,7 +94,7 @@ class ProjectDatasetFlowTests(TestCase):
         st = self.status(self.upload(pid, face_zip()).json()["rq_id"])
         self.assertEqual(st["status"], "failed")
         self.assertEqual(st["report"]["errors"][0]["code"], "unknown_label")
-        self.assertEqual(self.client.get(reverse("project-detail", args=[pid])).json()["image_count"], 0)
+        self.assertEqual(self.client.get(reverse("task-detail", args=[pid])).json()["image_count"], 0)
 
     def test_bad_format_and_permissions(self):
         pid = self.create_project().json()["id"]
@@ -105,7 +105,7 @@ class ProjectDatasetFlowTests(TestCase):
         self.assertEqual(self.upload(pid, face_zip()).status_code, 403)
         stranger = User.objects.create_user("x@example.com", "pw-12345-x")
         self.client.force_authenticate(stranger)
-        self.assertEqual(self.client.post(reverse("project-dataset-export", args=[pid])).status_code, 404)
+        self.assertEqual(self.client.post(reverse("task-dataset-export", args=[pid])).status_code, 404)
 
     def test_requests_are_private(self):
         pid = self.create_project().json()["id"]
@@ -117,7 +117,7 @@ class ProjectDatasetFlowTests(TestCase):
 
 
 class ProjectDeleteTests(TestCase):
-    """DELETE /projects/{id}/ removes the project, its images, labels and requests."""
+    """DELETE /tasks/{id}/ removes the project, its images, labels and requests."""
 
     setUp = ProjectDatasetFlowTests.setUp
     create_project = ProjectDatasetFlowTests.create_project
@@ -128,9 +128,9 @@ class ProjectDeleteTests(TestCase):
         pid = self.create_project().json()["id"]
         rq = self.upload(pid, face_zip()).json()["rq_id"]
         self.assertEqual(self.status(rq)["status"], "finished")
-        r = self.client.delete(reverse("project-detail", args=[pid]))
+        r = self.client.delete(reverse("task-detail", args=[pid]))
         self.assertEqual(r.status_code, 204)
-        self.assertEqual(self.client.get(reverse("project-detail", args=[pid])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("task-detail", args=[pid])).status_code, 404)
         self.assertEqual(self.client.get(reverse("request-list")).json()["results"], [])
 
     def test_only_owner_can_delete(self):
@@ -139,5 +139,5 @@ class ProjectDeleteTests(TestCase):
         repo.add_member(pid, other.id, Role.ANNOTATOR, self.user.id)
         c = APIClient()
         c.force_authenticate(other)
-        self.assertEqual(c.delete(reverse("project-detail", args=[pid])).status_code, 403)
-        self.assertEqual(self.client.get(reverse("project-detail", args=[pid])).status_code, 200)
+        self.assertEqual(c.delete(reverse("task-detail", args=[pid])).status_code, 403)
+        self.assertEqual(self.client.get(reverse("task-detail", args=[pid])).status_code, 200)

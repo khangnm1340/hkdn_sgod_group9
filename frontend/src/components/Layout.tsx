@@ -23,7 +23,7 @@ export default function Layout() {
         <span className="brand">LABEL SPACE</span>
         <nav aria-label="Main">
           <NavLink to="/overview" className="nav">Overview</NavLink>
-          <NavLink to="/projects" className="nav">Projects</NavLink>
+          <NavLink to="/tasks" className="nav">Tasks</NavLink>
           <NavLink to="/jobs" className="nav">Jobs</NavLink>
           <NavLink to="/profile" className="nav">Profile Setting</NavLink>
         </nav>

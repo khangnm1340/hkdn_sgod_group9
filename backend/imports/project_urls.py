@@ -1,4 +1,4 @@
-"""CVAT-style routes: /projects/, /requests/, /server/annotation/formats/ (see project_views)."""
+"""CVAT-style routes: /tasks/ (the "project" of this app, named Task in the UI), /requests/, /server/annotation/formats/ (see project_views)."""
 
 from django.urls import path
 
@@ -10,13 +10,13 @@ from .project_views import (
 )
 
 project_urlpatterns = [
-    path("", ProjectListCreateView.as_view(), name="project-list"),
-    path("<uuid:dataset_id>/", ProjectDetailView.as_view(), name="project-detail"),
-    path("<uuid:project_id>/dataset/uploads/", UploadCreateView.as_view(), name="project-dataset-upload"),
-    path("<uuid:project_id>/dataset/import/", ProjectDatasetImportView.as_view(), name="project-dataset-import"),
-    path("<uuid:project_id>/dataset/export/", ProjectDatasetExportView.as_view(), name="project-dataset-export"),
+    path("", ProjectListCreateView.as_view(), name="task-list"),
+    path("<uuid:dataset_id>/", ProjectDetailView.as_view(), name="task-detail"),
+    path("<uuid:project_id>/dataset/uploads/", UploadCreateView.as_view(), name="task-dataset-upload"),
+    path("<uuid:project_id>/dataset/import/", ProjectDatasetImportView.as_view(), name="task-dataset-import"),
+    path("<uuid:project_id>/dataset/export/", ProjectDatasetExportView.as_view(), name="task-dataset-export"),
     path("<uuid:project_id>/dataset/download/", ProjectDatasetDownloadView.as_view(),
-         name="project-dataset-download"),
+         name="task-dataset-download"),
 ]
 request_urlpatterns = [
     path("", RequestListView.as_view(), name="request-list"),

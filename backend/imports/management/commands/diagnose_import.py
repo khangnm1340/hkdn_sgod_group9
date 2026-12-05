@@ -4,7 +4,7 @@
 
 It shows which storage is used, whether the project exists and who its members
 are, then validates and imports the file exactly like
-POST /projects/{id}/dataset/import/ (inline, no background thread). Use it when
+POST /tasks/{id}/dataset/import/ (inline, no background thread). Use it when
 the web UI answers 404 / "Not found": the output says which step fails.
 """
 

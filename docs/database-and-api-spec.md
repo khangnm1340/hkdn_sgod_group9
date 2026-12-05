@@ -798,10 +798,10 @@ connection only costs the current chunk (`backend/imports/uploads.py`, table `up
 
 | Step | Request | Response |
 |---|---|---|
-| 1. Create | `POST /projects/{id}/dataset/uploads/` with `Tus-Resumable: 1.0.0`, `Upload-Length: <bytes>`, `Upload-Metadata: filename <base64>` | `201`, `Location: /api/v1/uploads/{upload_id}/`, body `{id, offset: 0, length}`; `413` over the limit; `507` disk too small |
+| 1. Create | `POST /tasks/{id}/dataset/uploads/` with `Tus-Resumable: 1.0.0`, `Upload-Length: <bytes>`, `Upload-Metadata: filename <base64>` | `201`, `Location: /api/v1/uploads/{upload_id}/`, body `{id, offset: 0, length}`; `413` over the limit; `507` disk too small |
 | 2. Send chunks | `PATCH /uploads/{upload_id}/` with `Upload-Offset: <bytes on server>`, `Content-Type: application/offset+octet-stream`, body = chunk | `204` + `Upload-Offset`; `409` + real `Upload-Offset` when the client is out of sync |
 | 3. Resume | `HEAD` or `GET /uploads/{upload_id}/` | current `offset` / `length` |
-| 4. Import | `POST /projects/{id}/dataset/import/?format=…&upload_id=…` | `202 {rq_id}`; `409 upload_incomplete` before the last byte |
+| 4. Import | `POST /tasks/{id}/dataset/import/?format=…&upload_id=…` | `202 {rq_id}`; `409 upload_incomplete` before the last byte |
 | Cancel | `DELETE /uploads/{upload_id}/` | `204` |
 
 The bytes go to `storage/raw-images/staging/uploads/{upload_id}.upload`; the import request takes
@@ -984,11 +984,11 @@ import và export không trả kết quả ngay mà tạo **request** chạy n�
 | Bước | API | Kết quả |
 |---|---|---|
 | Danh sách format | `GET /server/annotation/formats/` | `{importers[], exporters[]}`: `Label Space 1.0`, `COCO 1.0` |
-| Tạo project | `POST /projects/` `{name, description, labels[]}` | 201 project (chưa có ảnh) |
-| Import dataset | `POST /projects/{id}/dataset/import/?format=&filename=` multipart `file` (.zip) hoặc `files[]` (ảnh + 1 .json, chỉ Label Space) | 202 `{rq_id}`; 403 reviewer; 405 format sai |
-| Export dataset | `POST /projects/{id}/dataset/export/?format=&save_images=&filename=` | 202 `{rq_id}` (export giống hệt đang chạy → trả lại rq_id cũ) |
+| Tạo project | `POST /tasks/` `{name, description, labels[]}` | 201 project (chưa có ảnh) |
+| Import dataset | `POST /tasks/{id}/dataset/import/?format=&filename=` multipart `file` (.zip) hoặc `files[]` (ảnh + 1 .json, chỉ Label Space) | 202 `{rq_id}`; 403 reviewer; 405 format sai |
+| Export dataset | `POST /tasks/{id}/dataset/export/?format=&save_images=&filename=` | 202 `{rq_id}` (export giống hệt đang chạy → trả lại rq_id cũ) |
 | Trạng thái | `GET /requests/{rq_id}/`, `GET /requests/` | `{status: queued\|started\|finished\|failed, progress 0..1, message, operation, result_url, result_id, report, expiry_date}` |
-| Tải kết quả | `GET /projects/{id}/dataset/download/?rq_id=` (= `result_url`) | ZIP; 410 khi hết hạn |
+| Tải kết quả | `GET /tasks/{id}/dataset/download/?rq_id=` (= `result_url`) | ZIP; 410 khi hết hạn |
 
 Lưu trữ: collection MongoDB `requests`; file upload tạm `staging/{rq_id}.zip` (xóa khi xong), file export `exports/{rq_id}.zip` (giữ `REQUESTS_EXPIRY_HOURS`, mặc định 24h) trên MinIO.
 Worker: thread pool trong tiến trình Django (`REQUESTS_WORKERS`, mặc định 2); CVAT dùng RQ + Redis. Request đang chạy sẽ mất nếu tắt server.

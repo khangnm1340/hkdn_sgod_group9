@@ -38,7 +38,7 @@ export default function JobViewPage() {
       <>
         <div className="note r" role="alert">
           {q.error instanceof ApiError && q.error.status === 404
-            ? 'Job không tồn tại hoặc bạn không phải thành viên của project.' : q.error.message}
+            ? 'Job không tồn tại hoặc bạn không phải thành viên của task.' : q.error.message}
         </div>
         <Link className="btn" to="/jobs">← Jobs</Link>
       </>

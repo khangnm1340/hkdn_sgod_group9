@@ -111,7 +111,7 @@ _QTY_MSG = f"Quantity phải là số nguyên từ 1 đến {MAX_JOB_QUANTITY}."
 
 class JobCreateSerializer(serializers.Serializer):
     dataset = serializers.UUIDField(error_messages={
-        "required": "Chọn project.", "invalid": "Project không hợp lệ.", "null": "Chọn project."})
+        "required": "Chọn task.", "invalid": "Task không hợp lệ.", "null": "Chọn task."})
     assignee = serializers.PrimaryKeyRelatedField(
         queryset=User.objects.filter(is_active=True),
         error_messages={"required": "Chọn người được giao (Select User).",
@@ -169,11 +169,11 @@ class JobListCreateView(APIView):
         if dataset is None:
             raise Http404
         if repo.role_of(dataset, request.user.id) != Role.OWNER:
-            return _error(403, "permission_denied", "Chỉ owner của project mới tạo được job.")
+            return _error(403, "permission_denied", "Chỉ owner của task mới tạo được job.")
         try:
             job = create_job(dataset, request.user.id, data["assignee"].id, data["stage"], data["status"], data["quantity"])
         except NotEnoughImages as exc:
-            msg = ("Project này không còn ảnh chưa giao job." if exc.free == 0 else
+            msg = ("Task này không còn ảnh chưa giao job." if exc.free == 0 else
                    f"Chỉ còn {exc.free} ảnh chưa giao job; Quantity phải từ 1 đến {min(exc.free, MAX_JOB_QUANTITY)}.")
             return _error(400, "not_enough_images", msg)
         job, dataset = repo.job_for(request.user.id, job["_id"])
@@ -278,7 +278,7 @@ class ImageDetailView(APIView):
     def delete(self, request, image_id):
         media, dataset, job, role = _member_media(request.user, image_id)
         if role != Role.OWNER:
-            return _error(403, "permission_denied", "Chỉ owner của project mới xóa được ảnh.")
+            return _error(403, "permission_denied", "Chỉ owner của task mới xóa được ảnh.")
         with transaction.atomic():
             repo.delete_media(media["_id"])  # its annotations are deleted with it (CASCADE)
             repo.touch(dataset["_id"])

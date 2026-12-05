@@ -15,7 +15,7 @@ urlpatterns = [
     path("api/v1/images/", include(image_urlpatterns)),
     path("api/v1/users/", include(user_urlpatterns)),
     # CVAT-style project dataset import / export with background requests
-    path("api/v1/projects/", include(project_urlpatterns)),
+    path("api/v1/tasks/", include(project_urlpatterns)),
     path("api/v1/requests/", include(request_urlpatterns)),
     # chunked (resumable) uploads of big dataset files, like CVAT's TUS uploads
     path("api/v1/uploads/", include(upload_urlpatterns)),

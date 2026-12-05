@@ -32,13 +32,13 @@ export default function ProjectsPage() {
           <input type="search" className="search" placeholder="Search datasets by name..." aria-label="Search datasets by name"
             value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <button type="button" className="btn primary" onClick={() => setDialog({ kind: 'create' })}>+ Create Project</button>
+        <button type="button" className="btn primary" onClick={() => setDialog({ kind: 'create' })}>+ Create Task</button>
       </div>
 
       {q.isPending && <p className="hint">Đang tải…</p>}
       {q.isError && <div className="note r" role="alert">{q.error.message}</div>}
       {q.data?.length === 0 && (
-        <p className="hint">{deferred ? 'Không có project nào khớp.' : 'Chưa có project nào. Bấm “+ Create Project” để import dữ liệu đầu tiên.'}</p>
+        <p className="hint">{deferred ? 'Không có task nào khớp.' : 'Chưa có task nào. Bấm “+ Create Task” để import dữ liệu đầu tiên.'}</p>
       )}
 
       {q.data?.map((d) => (

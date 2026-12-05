@@ -66,18 +66,18 @@ class Base(TestCase):
         self.client.force_authenticate(self.user)
 
     def project(self, labels, name="P"):
-        return self.client.post(reverse("project-list"), {"name": name, "labels": labels}, format="json").json()["id"]
+        return self.client.post(reverse("task-list"), {"name": name, "labels": labels}, format="json").json()["id"]
 
     def upload(self, pid, data, fmt):
         f = io.BytesIO(data)
         f.name = "data.zip"
-        r = self.client.post(f"{reverse('project-dataset-import', args=[pid])}?format={quote(fmt)}",
+        r = self.client.post(f"{reverse('task-dataset-import', args=[pid])}?format={quote(fmt)}",
                              {"file": f}, format="multipart")
         self.assertEqual(r.status_code, 202, r.content)
         return self.client.get(reverse("request-detail", args=[r.json()["rq_id"]])).json()
 
     def export(self, pid, fmt, save_images=True):
-        r = self.client.post(f"{reverse('project-dataset-export', args=[pid])}"
+        r = self.client.post(f"{reverse('task-dataset-export', args=[pid])}"
                              f"?format={quote(fmt)}&save_images={'true' if save_images else 'false'}")
         self.assertIn(r.status_code, (200, 202), r.content)
         return r
@@ -107,7 +107,7 @@ class IcdarTests(Base):
         pid = self.project([], name="Empty")
         st = self.upload(pid, icdar_zip(), "auto")
         self.assertEqual((st["status"], st["report"]["format"]), ("finished", "ICDAR Localization 1.0"), st)
-        labels = self.client.get(reverse("project-detail", args=[pid])).json()["labels"]
+        labels = self.client.get(reverse("task-detail", args=[pid])).json()["labels"]
         self.assertEqual([lbl["name"] for lbl in labels], ["text"])
 
     def test_bad_line_fails_without_writing(self):

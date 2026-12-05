@@ -23,7 +23,7 @@ export default function OverviewPage() {
   const mine = all.filter((j) => me.data && String(j.assignee.id) === String(me.data.id))
   const sum = (f: (d: (typeof ds)[number]) => number) => ds.reduce((s, d) => s + f(d), 0)
   const tiles = [
-    { label: 'Projects', value: ds.length },
+    { label: 'Tasks', value: ds.length },
     { label: 'Images', value: sum((d) => d.image_count) },
     { label: 'Annotations', value: sum((d) => d.annotation_count) },
     { label: 'Jobs', value: all.length },
@@ -33,7 +33,7 @@ export default function OverviewPage() {
   return (
     <>
       <h1>Overview</h1>
-      <p className="sub">Tổng quan các project bạn tham gia.</p>
+      <p className="sub">Tổng quan các task bạn tham gia.</p>
       <div className="stats overview">
         {tiles.map((t) => (
           <div className="tile" key={t.label}><span>{t.label}</span><b>{t.value}</b></div>

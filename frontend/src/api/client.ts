@@ -284,7 +284,7 @@ export const listJobImages = (jobId: string) =>
 
 /** Owner only. Removes the project with its images, annotations, jobs and export files. */
 export async function deleteProject(id: string): Promise<void> {
-  const res = await authFetch(`/projects/${id}/`, { method: 'DELETE' })
+  const res = await authFetch(`/tasks/${id}/`, { method: 'DELETE' })
   if (!res.ok) throw await toApiError(res)
 }
 
@@ -326,8 +326,8 @@ export const reviewImage = (id: string, decision: Extract<ReviewStatus, 'approve
     `/images/${id}/review/`, sendJson('POST', { decision }))
 
 // ---------------------------------------------------------------- CVAT-style project dataset API
-// POST /projects/ -> POST /projects/{id}/dataset/import/ (202 rq_id) -> poll GET /requests/{rq_id}/
-// POST /projects/{id}/dataset/export/ (202 rq_id) -> poll -> GET result_url
+// POST /tasks/ -> POST /tasks/{id}/dataset/import/ (202 rq_id) -> poll GET /requests/{rq_id}/
+// POST /tasks/{id}/dataset/export/ (202 rq_id) -> poll -> GET result_url
 
 export const getFormats = () => json<Formats>('/server/annotation/formats/')
 
@@ -335,7 +335,7 @@ export const getAbout = () =>
   json<{ name: string; version: string; pid: number; database: string; storage: string }>('/server/about/')
 
 export const createProject = (input: { name: string; description: string; labels: Label[] }) =>
-  json<Dataset>('/projects/', sendJson('POST', input))
+  json<Dataset>('/tasks/', sendJson('POST', input))
 
 /** Size of one PATCH when sending a dataset file in chunks (server limit: UPLOAD_CHUNK_MAX_MB, 100 MB). */
 export const UPLOAD_CHUNK_BYTES = 16 * 1024 * 1024
@@ -355,7 +355,7 @@ export const getUpload = (uploadId: string) =>
 
 /**
  * Send one file to the server in chunks, like CVAT's TUS uploads:
- *   POST /projects/{id}/dataset/uploads/ (Upload-Length) -> upload id
+ *   POST /tasks/{id}/dataset/uploads/ (Upload-Length) -> upload id
  *   PATCH /uploads/{id}/ (Upload-Offset + chunk) ... until the whole file is there.
  * A failed chunk (network drop, server restart) is retried: the client asks the server how
  * much arrived and continues from there, so a 25 GB file never starts over.
@@ -363,7 +363,7 @@ export const getUpload = (uploadId: string) =>
 export async function uploadInChunks(
   projectId: string, file: File, onProgress: (percent: number) => void, signal?: AbortSignal,
 ): Promise<string> {
-  const created = await json<{ id: string; offset: number }>(`/projects/${projectId}/dataset/uploads/`, {
+  const created = await json<{ id: string; offset: number }>(`/tasks/${projectId}/dataset/uploads/`, {
     method: 'POST',
     headers: { 'Tus-Resumable': TUS, 'Upload-Length': String(file.size), 'Upload-Metadata': `filename ${b64(file.name)}` },
     signal,
@@ -421,7 +421,7 @@ export async function importProjectDataset(
   const file = files[0] // exactly one .zip or one JPG/PNG
   const uploadId = await uploadInChunks(projectId, file, onProgress, signal)
   const q = new URLSearchParams({ format, filename: file?.name ?? '', upload_id: uploadId })
-  return json<{ rq_id: string }>(`/projects/${projectId}/dataset/import/?${q}`, { method: 'POST' })
+  return json<{ rq_id: string }>(`/tasks/${projectId}/dataset/import/?${q}`, { method: 'POST' })
 }
 
 /** Start "Export dataset" of a project, or of one job's images (CVAT "Export job dataset"). */
@@ -429,7 +429,7 @@ export function exportDataset(
   target: { kind: 'project' | 'job'; id: string }, format: string, saveImages: boolean, filename: string,
 ) {
   const q = new URLSearchParams({ format, save_images: String(saveImages), filename })
-  const base = target.kind === 'job' ? 'jobs' : 'projects'
+  const base = target.kind === 'job' ? 'jobs' : 'tasks'
   // reused = an export of the unchanged project already finished: its ZIP is used again (CVAT export cache)
   return json<{ rq_id: string; reused?: boolean }>(`/${base}/${target.id}/dataset/export/?${q}`, { method: 'POST' })
 }

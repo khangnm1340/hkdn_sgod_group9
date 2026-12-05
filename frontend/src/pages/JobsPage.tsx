@@ -41,13 +41,13 @@ export default function JobsPage() {
         <div>
           {project && (
             <span className="filter-chip">
-              Project: {(datasets.data ?? []).find((d) => d.id === project)?.name ?? '…'}
-              <button type="button" aria-label="Bỏ lọc theo project" onClick={() => setParams({})}>×</button>
+              Task: {(datasets.data ?? []).find((d) => d.id === project)?.name ?? '…'}
+              <button type="button" aria-label="Bỏ lọc theo task" onClick={() => setParams({})}>×</button>
             </span>
           )}
         </div>
         <button type="button" className="btn primary" disabled={!owned.length}
-          title={owned.length ? undefined : 'Chỉ owner của project mới tạo được job.'}
+          title={owned.length ? undefined : 'Chỉ owner của task mới tạo được job.'}
           onClick={() => setDialog({ kind: 'create' })}>+ Create Job</button>
       </div>
 
@@ -56,7 +56,7 @@ export default function JobsPage() {
       {jobs.isError && <div className="note r" role="alert">{jobs.error.message}</div>}
       {jobs.data?.length === 0 && (
         <p className="hint">
-          Chưa có job nào{project ? ' trong project này' : ''}. {owned.length ? 'Bấm “+ Create Job” để chia ảnh của project cho user.' : ''}
+          Chưa có job nào{project ? ' trong task này' : ''}. {owned.length ? 'Bấm “+ Create Job” để chia ảnh của task cho user.' : ''}
         </p>
       )}
 
@@ -64,7 +64,7 @@ export default function JobsPage() {
         <article className="card job-card" key={j.id} title={`${j.assignee.name} · ${STAGE_LABEL[j.stage]} · ${j.approved_count}/${j.image_count} approved`}>
           <div className="job-main">
             <b className="job-no">Job #{j.seq}</b>
-            <p className="hint">Projects / {j.dataset.name}</p>
+            <p className="hint">Tasks / {j.dataset.name}</p>
             <h2 className="job-title">{j.dataset.name}</h2>
             <p className="updated job-people">
               Worker: <b>{j.worker.name}</b> · Created by: {j.created_by?.name ?? '—'}

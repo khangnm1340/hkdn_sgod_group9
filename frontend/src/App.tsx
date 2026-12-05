@@ -37,14 +37,15 @@ export default function App() {
       <Route element={<RequireAuth />}>
         <Route element={<Layout />}>
           <Route path="/overview" element={<OverviewPage />} />
-          <Route path="/projects" element={<ProjectsPage />} />
+          <Route path="/tasks" element={<ProjectsPage />} />
+          <Route path="/projects" element={<Navigate to="/tasks" replace />} />
           <Route path="/profile" element={<ProfileSettingsPage />} />
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/jobs/:jobId" element={<JobViewPage />} />
         </Route>
       </Route>
       <Route path="/" element={<Navigate to="/overview" replace />} />
-      <Route path="*" element={<Navigate to="/projects" replace />} />
+      <Route path="*" element={<Navigate to="/tasks" replace />} />
     </Routes>
   )
 }

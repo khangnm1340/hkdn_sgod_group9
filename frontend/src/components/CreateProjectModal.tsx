@@ -29,8 +29,8 @@ function PipetteIcon() {
 
 /**
  * "Create New Project" (Figma 05) with the CVAT flow behind it:
- *   1. POST /projects/ {name, description, labels}           -> 201 project
- *   2. POST /projects/{id}/dataset/import/?format=…  (file)  -> 202 {rq_id}
+ *   1. POST /tasks/ {name, description, labels}           -> 201 project
+ *   2. POST /tasks/{id}/dataset/import/?format=…  (file)  -> 202 {rq_id}
  *   3. GET /requests/{rq_id}/ every second                    -> finished | failed
  * If the import fails the project stays (as in CVAT); "Import lại" retries step 2 only.
  */
@@ -62,7 +62,7 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
   function validateForm(): boolean {
     let ok = true
     if (!project) {
-      setNameError(name.trim() ? '' : 'Please specify a project name')
+      setNameError(name.trim() ? '' : 'Please specify a task name')
       if (!name.trim()) ok = false
       const seen = new Set<string>()
       // Like CVAT, labels are optional: leave every row empty and the dataset brings its labels.
@@ -115,7 +115,7 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
       onCreated()
     } catch (err) {
       if (abort.current?.signal.aborted) return
-      setError(err instanceof Error ? err.message : 'Tạo project thất bại.')
+      setError(err instanceof Error ? err.message : 'Tạo task thất bại.')
       if (err instanceof ApiError && err.code === 'project_not_found') {
         // The server no longer has this project (e.g. in-memory backend restarted): allow creating it again.
         setProject(null)
@@ -129,10 +129,10 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
   const pickingRow = labels.find((r) => r.key === picking)
 
   return (
-    <Modal title="Create New Project" onClose={onClose} busy={phase === 'creating'} className="wide project-modal">
+    <Modal title="Create New Task" onClose={onClose} busy={phase === 'creating'} className="wide project-modal">
       <form onSubmit={onSubmit} noValidate>
         <label className="f big">
-          Project Name <span className="req">*</span>
+          Task Name <span className="req">*</span>
           <input type="text" className="filled" value={name} maxLength={150} disabled={locked}
             aria-invalid={!!nameError} onChange={(e) => { setName(e.target.value); setNameError('') }} />
           {nameError && <small className="field-err">{nameError}</small>}
@@ -177,7 +177,7 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
           </button>
         )}
         <p className="hint">
-          Label “face” → khung khuôn mặt; label khác → vùng chữ OCR. Như CVAT: để trống thì project lấy label từ dataset
+          Label “face” → khung khuôn mặt; label khác → vùng chữ OCR. Như CVAT: để trống thì task lấy label từ dataset
           import đầu tiên; đã khai báo thì mọi label trong tệp phải có ở đây.
         </p>
 
@@ -185,11 +185,11 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
         <FormatSelect kind="importers" value={format} disabled={busy || phase === 'done'}
           onChange={(v) => { setFormat(v); setFileError('') }} />
 
-        <div className="f big">Import File <small className="hint">(không bắt buộc — có thể import sau ở trang Projects)</small></div>
+        <div className="f big">Import File <small className="hint">(không bắt buộc — có thể import sau ở trang Tasks)</small></div>
         <DropZone files={files} error={fileError} disabled={busy || phase === 'done'}
           onPick={(p) => { if (p.length) { setFiles(p.slice(0, 1)); setFileError(checkDatasetFiles(p, format)) } }} />
 
-        {phase === 'creating' && <div className="note n" role="status">Đang tạo project…</div>}
+        {phase === 'creating' && <div className="note n" role="status">Đang tạo task…</div>}
         {phase === 'uploading' && <RequestProgress request={null} uploadPercent={upload} />}
         {(phase === 'processing' || phase === 'done' || phase === 'failed') && <RequestProgress request={request} />}
         {phase === 'failed' && request?.report && <ValidationReport report={request.report} />}
@@ -201,12 +201,12 @@ export default function CreateProjectModal({ onClose, onCreated }: { onClose: ()
         <div className="form-foot">
           <div className="form-msg">
             {phase === 'done' && (
-              <span className="ok-text" role="status">Created successfully, turn back projects page</span>
+              <span className="ok-text" role="status">Created successfully, turn back tasks page</span>
             )}
           </div>
           <div className="actions">
             {phase === 'done' ? (
-              <button type="button" className="btn primary" onClick={onClose}>Back to Projects</button>
+              <button type="button" className="btn primary" onClick={onClose}>Back to Tasks</button>
             ) : (
               <>
                 <button type="button" className="btn" onClick={onClose} disabled={phase === 'creating'}>

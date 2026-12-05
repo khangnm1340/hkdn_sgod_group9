@@ -106,16 +106,16 @@ class DatasetDetailView(APIView):
         return Response(dataset_json(d, request.user.id, repo.dataset_stats([d["_id"]])))
 
     def delete(self, request, dataset_id):
-        """DELETE /projects/{id}/ (or /datasets/{id}/): owner only, cannot be undone."""
+        """DELETE /tasks/{id}/ (or /datasets/{id}/): owner only, cannot be undone."""
         d = member_dataset(request.user, dataset_id)
         if repo.role_of(d, request.user.id) != Role.OWNER:
-            return _error(403, "permission_denied", "Chỉ owner của project mới xóa được project.")
+            return _error(403, "permission_denied", "Chỉ owner của task mới xóa được task.")
         from imports.rq import fail_stale
 
         fail_stale()  # work lost on a backend restart must not block the delete forever
         if BackgroundRequest.objects.filter(project_id=d["_id"], status__in=["queued", "started"]).exists():
             return _error(409, "project_busy",
-                          "Project đang có import/export chạy nền. Đợi chạy xong rồi xóa.")
+                          "Task đang có import/export chạy nền. Đợi chạy xong rồi xóa.")
         delete_project(d)
         return Response(status=204)
 

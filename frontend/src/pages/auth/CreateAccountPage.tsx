@@ -43,7 +43,7 @@ export function CreateAccountPage() {
         last_name: lastName.trim(),
       });
       queryClient.clear();
-      navigate('/projects');
+      navigate('/tasks');
     } catch (err) {
       // show the server's message under the field it is about (e.g. email already used, weak password)
       const field = err instanceof ApiError && err.field ? FIELD_OF[err.field] : undefined;

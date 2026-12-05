@@ -55,13 +55,13 @@ export default function CreateJobModal({ datasets, initialDatasetId, onClose, on
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
-    if (!dataset) return setError('Chọn project.')
+    if (!dataset) return setError('Chọn task.')
     if (assignee === '') return setError('Chọn người được giao (Select User).')
     const q = Number(quantity)
     if (!Number.isInteger(q) || q < 1 || q > cap) {
       return setError(cap
         ? `Quantity phải là số nguyên từ 1 đến ${cap} (tối đa 100 và không vượt số ảnh chưa giao).`
-        : 'Project này không còn ảnh chưa giao job.')
+        : 'Task này không còn ảnh chưa giao job.')
     }
     setBusy(true)
     setError('')
@@ -89,7 +89,7 @@ export default function CreateJobModal({ datasets, initialDatasetId, onClose, on
             <span className="hint">{dataset?.name}</span>
           ) : (
             <label className="inline-field">
-              <span>Project</span>
+              <span>Task</span>
               <select value={datasetId} disabled={locked} onChange={(e) => setDatasetId(e.target.value)}>
                 {datasets.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
               </select>
@@ -131,7 +131,7 @@ export default function CreateJobModal({ datasets, initialDatasetId, onClose, on
           {dataset
             ? dataset.unassigned_count
               ? `Còn ${dataset.unassigned_count} ảnh chưa giao job. Mỗi job tối đa ${MAX_QUANTITY} ảnh.`
-              : 'Project này không còn ảnh chưa giao job.'
+              : 'Task này không còn ảnh chưa giao job.'
             : ''}
         </p>
 

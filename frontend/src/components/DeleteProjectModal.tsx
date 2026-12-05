@@ -3,7 +3,7 @@ import { deleteProject } from '../api/client'
 import type { Dataset } from '../api/types'
 import Modal from './Modal'
 
-/** Confirm, then DELETE /projects/{id}/ (owner only). Removes images, labels, jobs and exports. */
+/** Confirm, then DELETE /tasks/{id}/ (owner only). Removes images, labels, jobs and exports. */
 export default function DeleteProjectModal({ project, onClose, onDeleted }: {
   project: Dataset
   onClose: () => void
@@ -27,20 +27,20 @@ export default function DeleteProjectModal({ project, onClose, onDeleted }: {
   }
 
   return (
-    <Modal title="Delete Project?" onClose={onClose} busy={busy} className="small">
+    <Modal title="Delete Task?" onClose={onClose} busy={busy} className="small">
       <p className="delete-text">
         Xóa vĩnh viễn project “{project.name}”: {project.image_count} ảnh, {project.annotation_count} annotations,
-        các job và file export của project (trong PostgreSQL và thư mục storage). Không thể hoàn tác.
+        các job và file export của task (trong PostgreSQL và thư mục storage). Không thể hoàn tác.
       </p>
       <label className="f">
-        Gõ tên project để xác nhận
+        Gõ tên task để xác nhận
         <input type="text" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={project.name} autoFocus />
       </label>
       {error && <div className="note r" role="alert">{error}</div>}
       <div className="actions">
         <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
         <button type="button" className="btn danger" onClick={onDelete} disabled={busy || typed.trim() !== project.name.trim()}>
-          {busy ? 'Đang xóa…' : 'Delete Project'}
+          {busy ? 'Đang xóa…' : 'Delete Task'}
         </button>
       </div>
     </Modal>

@@ -4,7 +4,7 @@ CVAT sends dataset files with the TUS protocol (https://tus.io): the file goes i
 chunks, so a 25 GB ZIP never has to fit in one HTTP request and a dropped
 connection only costs the current chunk. Label Space implements the same core:
 
-    POST  /api/v1/projects/{id}/dataset/uploads/        create
+    POST  /api/v1/tasks/{id}/dataset/uploads/        create
           headers  Tus-Resumable: 1.0.0
                    Upload-Length: <file size in bytes>
                    Upload-Metadata: filename <base64 of the file name>
@@ -21,7 +21,7 @@ connection only costs the current chunk. Label Space implements the same core:
     GET   /api/v1/uploads/{upload_id}/                  same, as JSON {id, offset, length, filename}
     DELETE /api/v1/uploads/{upload_id}/                 cancel
 
-    POST  /api/v1/projects/{id}/dataset/import/?format=…&upload_id=…   start the import (202 {rq_id})
+    POST  /api/v1/tasks/{id}/dataset/import/?format=…&upload_id=…   start the import (202 {rq_id})
 
 The bytes go straight to ``raw-images/staging/uploads/{upload_id}.upload`` in the
 storage folder; the database row (table ``uploads``) keeps owner, project,
@@ -111,7 +111,7 @@ def purge_expired_uploads() -> None:
 
 
 class UploadCreateView(APIView):
-    """POST /projects/{id}/dataset/uploads/ - start a chunked upload."""
+    """POST /tasks/{id}/dataset/uploads/ - start a chunked upload."""
 
     def post(self, request, project_id):
         from .rq import can_import  # rq imports services; keep this module light

@@ -102,14 +102,14 @@ export default function ImportDatasetModal({ project, onClose, onDone }: {
   }
 
   return (
-    <Modal title={`Import dataset to project “${project.name}”`} onClose={onClose} className="wide">
+    <Modal title={`Import dataset to task “${project.name}”`} onClose={onClose} className="wide">
       <label className="f">
         Import format
         <FormatSelect kind="importers" value={format} disabled={busy || phase === 'finished'}
           onChange={(v) => { setFormat(v); setFileError('') }} />
       </label>
       <p className="hint">
-        Label của project: {project.labels.map((l) => l.name).join(', ')} — mọi label trong tệp phải có trong danh sách này.
+        Label của task: {project.labels.map((l) => l.name).join(', ')} — mọi label trong tệp phải có trong danh sách này.
       </p>
       <DropZone files={files} error={fileError} disabled={busy || phase === 'finished'}
         onPick={(p) => { if (p.length) { setFiles(p.slice(0, 1)); setFileError(checkDatasetFiles(p, format)); setPhase('form') } }} />
@@ -134,7 +134,7 @@ export default function ImportDatasetModal({ project, onClose, onDone }: {
           </button>
         )}
       </div>
-      {busy && <p className="hint">Có thể đóng hộp thoại: request vẫn chạy trên server (xem lại hoặc hủy trong trang Requests).</p>}
+      {busy && <p className="hint">Có thể đóng hộp thoại: request vẫn chạy trên server (xem lại trong trang Overview).</p>}
     </Modal>
   )
 }

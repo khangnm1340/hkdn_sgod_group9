@@ -30,7 +30,7 @@ export function LoginPage() {
     try {
       await login(email.trim(), password);
       queryClient.clear();
-      navigate('/projects');
+      navigate('/tasks');
     } catch (err) {
       setFormError(authErrorMessage(err));
     } finally {
