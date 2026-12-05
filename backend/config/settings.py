@@ -62,13 +62,14 @@ INSTALLED_APPS = [
     # Third party
     "rest_framework",
     "corsheaders",
+    "drf_spectacular",
 
     # Your applications
     "accounts",
     "datasets",
     "annotations",
     "imports",
-      "drf_spectacular",
+    "tasks",
 ]
 
 MIDDLEWARE = [
@@ -182,4 +183,5 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "Vẽ rectangle và polygon, resize, đổi label trên ảnh.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
 }   

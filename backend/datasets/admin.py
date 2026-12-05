@@ -12,4 +12,30 @@ class DatasetAdmin(admin.ModelAdmin):
 
 @admin.register(Image)
 class ImageAdmin(admin.ModelAdmin):
-    list_display = ("original_filename", "dataset", "width", "height")
+
+    list_display = (
+        "original_filename",
+        "dataset",
+        "task",
+        "job",
+        "ordinal",
+        "width",
+        "height",
+    )
+
+    list_filter = (
+        "dataset",
+        "task",
+        "job",
+    )
+
+    search_fields = (
+        "original_filename",
+    )
+
+    readonly_fields = (
+        "dataset",
+        "task",
+        "job",
+        "ordinal",
+    )

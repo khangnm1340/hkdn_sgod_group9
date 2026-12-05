@@ -1,6 +1,6 @@
 from django.db import transaction
 from django.shortcuts import get_object_or_404
-
+from django.db.models import Q
 from drf_spectacular.utils import extend_schema
 
 from rest_framework.permissions import IsAuthenticated
@@ -18,21 +18,48 @@ from .serializers import (
 )
 
 
-def _owned_image(user, image_id):
+
+def _accessible_images(user, write=False):
+
+    if write:
+        condition = (
+            Q(job__assignee=user)
+            | (
+                Q(dataset__created_by=user)
+                & Q(job__assignee__isnull=True)
+            )
+        )
+    else:
+        condition = (
+            Q(dataset__created_by=user)
+            | Q(job__assignee=user)
+        )
+
+    return Image.objects.filter(condition)
+
+
+def _owned_image(user, image_id, write=False):
 
     return get_object_or_404(
-        Image.objects.select_related("dataset"),
+        _accessible_images(
+            user,
+            write=write,
+        ),
         pk=image_id,
-        dataset__created_by=user,
     )
 
 
-def _owned_annotations(user):
+def _owned_annotations(user, write=False):
+
+    accessible_images = _accessible_images(
+        user,
+        write=write,
+    )
 
     return Annotation.objects.select_related(
-        "image"
+        "image",
     ).filter(
-        image__dataset__created_by=user
+        image_id__in=accessible_images.values("pk")
     )
 
 
@@ -77,6 +104,7 @@ class ImageAnnotationListCreateView(APIView):
         image = _owned_image(
             request.user,
             image_id,
+            write=True,
         )
 
         serializer = AnnotationCreateSerializer(
@@ -134,7 +162,10 @@ class AnnotationDetailView(APIView):
         with transaction.atomic():
 
             annotation = get_object_or_404(
-                _owned_annotations(request.user)
+                _owned_annotations(
+                    request.user,
+                    write=True, 
+                )
                 .select_for_update(of=("self",)),
                 pk=annotation_id,
             )
@@ -187,7 +218,10 @@ class AnnotationDetailView(APIView):
     def delete(self, request, annotation_id):
 
         annotation = get_object_or_404(
-            _owned_annotations(request.user),
+            _owned_annotations(
+                request.user,
+                write=True,
+            ),
             pk=annotation_id,
         )
 
