@@ -51,7 +51,8 @@ class ProjectDatasetFlowTests(TestCase):
     def test_formats(self):
         body = self.client.get(reverse("annotation-formats")).json()
         self.assertEqual([f["name"] for f in body["importers"]],
-                         ["auto", "Label Space 1.0", "COCO 1.0", "CVAT 1.1", "YOLO 1.1", "Pascal VOC 1.1"])
+                         ["auto", "Label Space 1.0", "COCO 1.0", "CVAT 1.1", "YOLO 1.1", "Pascal VOC 1.1",
+                          "ICDAR Localization 1.0", "WiderFace 1.0"])
 
     def test_create_validates_labels(self):
         self.assertEqual(self.create_project(labels=[{"name": ""}]).status_code, 400)

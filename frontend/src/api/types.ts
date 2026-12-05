@@ -195,8 +195,9 @@ export interface RequestInfo {
   message: string
   operation: {
     type: 'import:dataset' | 'export:dataset'
-    target: 'project'
+    target: 'project' | 'job'
     project_id: string
+    job_id?: string | null
     format: string
     save_images?: boolean
     filename?: string
@@ -210,4 +211,6 @@ export interface RequestInfo {
   /** Import only: the project the data went into. */
   result_id: string | null
   report: DatasetReport | null
+  /** queued / started: POST /requests/{id}/cancel/ stops it (like CVAT). */
+  cancellable?: boolean
 }

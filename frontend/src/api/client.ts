@@ -337,46 +337,91 @@ export const getAbout = () =>
 export const createProject = (input: { name: string; description: string; labels: Label[] }) =>
   json<Dataset>('/projects/', sendJson('POST', input))
 
-/** XMLHttpRequest POST of a FormData with upload progress (fetch cannot report it). */
-function postForm<T>(path: string, form: FormData, onProgress: (percent: number) => void): Promise<T> {
-  const send = (): Promise<{ status: number; body: unknown }> =>
-    new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest()
-      xhr.open('POST', `${API_BASE}${path}`)
-      if (accessToken) xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`)
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100))
-      }
-      xhr.onerror = () => reject(new ApiError(0, 'network_error', 'Không kết nối được tới máy chủ.'))
-      xhr.onload = () => {
-        let body: unknown = null
-        try {
-          body = JSON.parse(xhr.responseText)
-        } catch {
-          /* ignore */
-        }
-        resolve({ status: xhr.status, body })
-      }
-      xhr.send(form)
-    })
-  return (async () => {
-    if (!accessToken) await refreshAccess()
-    let r = await send()
-    if (r.status === 401 && (await refreshAccess())) r = await send()
-    if (r.status >= 200 && r.status < 300) return r.body as T
-    const err = (r.body as { error?: { code?: string; message?: string } } | null)?.error
-    throw new ApiError(r.status, err?.code ?? 'error', err?.message ?? `Yêu cầu thất bại (HTTP ${r.status}).`)
-  })()
+/** Size of one PATCH when sending a dataset file in chunks (server limit: UPLOAD_CHUNK_MAX_MB, 100 MB). */
+export const UPLOAD_CHUNK_BYTES = 16 * 1024 * 1024
+const TUS = '1.0.0'
+
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms))
+
+/** base64 of a UTF-8 string (TUS Upload-Metadata values are base64). */
+function b64(text: string): string {
+  let bin = ''
+  for (const byte of new TextEncoder().encode(text)) bin += String.fromCharCode(byte)
+  return btoa(bin)
 }
 
-/** Start "Import dataset": one .zip (any format, or format=auto) or one JPG/PNG image in "file". */
-export function importProjectDataset(
-  projectId: string, files: File[], format: string, onProgress: (percent: number) => void,
+export const getUpload = (uploadId: string) =>
+  json<{ id: string; filename: string; offset: number; length: number }>(`/uploads/${uploadId}/`)
+
+/**
+ * Send one file to the server in chunks, like CVAT's TUS uploads:
+ *   POST /projects/{id}/dataset/uploads/ (Upload-Length) -> upload id
+ *   PATCH /uploads/{id}/ (Upload-Offset + chunk) ... until the whole file is there.
+ * A failed chunk (network drop, server restart) is retried: the client asks the server how
+ * much arrived and continues from there, so a 25 GB file never starts over.
+ */
+export async function uploadInChunks(
+  projectId: string, file: File, onProgress: (percent: number) => void, signal?: AbortSignal,
+): Promise<string> {
+  const created = await json<{ id: string; offset: number }>(`/projects/${projectId}/dataset/uploads/`, {
+    method: 'POST',
+    headers: { 'Tus-Resumable': TUS, 'Upload-Length': String(file.size), 'Upload-Metadata': `filename ${b64(file.name)}` },
+    signal,
+  })
+  let offset = created.offset
+  let failures = 0
+  onProgress(0)
+  while (offset < file.size) {
+    if (signal?.aborted) throw new ApiError(0, 'aborted', 'Đã hủy tải lên.')
+    const chunk = file.slice(offset, offset + UPLOAD_CHUNK_BYTES)
+    try {
+      const res = await authFetch(`/uploads/${created.id}/`, {
+        method: 'PATCH',
+        headers: { 'Tus-Resumable': TUS, 'Upload-Offset': String(offset), 'Content-Type': 'application/offset+octet-stream' },
+        body: chunk,
+        signal,
+      })
+      if (res.status === 409) {
+        // the server has a different offset (an earlier chunk partly arrived): continue from it
+        offset = (await getUpload(created.id)).offset
+        continue
+      }
+      if (!res.ok) throw await toApiError(res)
+      const next = Number(res.headers.get('Upload-Offset'))
+      offset = Number.isFinite(next) && next > offset ? next : offset + chunk.size
+      failures = 0
+    } catch (err) {
+      if (signal?.aborted) throw new ApiError(0, 'aborted', 'Đã hủy tải lên.')
+      // 4xx other than a lost connection: a real error (too large, no permission…)
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) throw err
+      failures += 1
+      if (failures > 5) {
+        throw new ApiError(0, 'network_error', 'Mất kết nối khi tải lên (đã thử lại 5 lần). Kiểm tra mạng / backend rồi thử lại.')
+      }
+      await sleep(1000 * failures)
+      try {
+        offset = (await getUpload(created.id)).offset // resume from what the server kept
+      } catch {
+        /* server still unreachable: retry the same chunk */
+      }
+    }
+    onProgress(Math.min(100, Math.floor((offset / file.size) * 100)))
+  }
+  return created.id
+}
+
+/**
+ * Start "Import dataset": one .zip (any format, or format=auto) or one JPG/PNG image.
+ * The file is sent in chunks first (any size up to the server limit, 25 GB by default),
+ * then the import request starts with ?upload_id= (202 {rq_id}).
+ */
+export async function importProjectDataset(
+  projectId: string, files: File[], format: string, onProgress: (percent: number) => void, signal?: AbortSignal,
 ): Promise<{ rq_id: string }> {
-  const form = new FormData()
-  form.append('file', files[0]) // exactly one .zip or one JPG/PNG
-  const q = `?format=${encodeURIComponent(format)}&filename=${encodeURIComponent(files[0]?.name ?? '')}`
-  return postForm(`/projects/${projectId}/dataset/import/${q}`, form, onProgress)
+  const file = files[0] // exactly one .zip or one JPG/PNG
+  const uploadId = await uploadInChunks(projectId, file, onProgress, signal)
+  const q = new URLSearchParams({ format, filename: file?.name ?? '', upload_id: uploadId })
+  return json<{ rq_id: string }>(`/projects/${projectId}/dataset/import/?${q}`, { method: 'POST' })
 }
 
 /** Start "Export dataset" of a project, or of one job's images (CVAT "Export job dataset"). */
@@ -385,7 +430,8 @@ export function exportDataset(
 ) {
   const q = new URLSearchParams({ format, save_images: String(saveImages), filename })
   const base = target.kind === 'job' ? 'jobs' : 'projects'
-  return json<{ rq_id: string }>(`/${base}/${target.id}/dataset/export/?${q}`, { method: 'POST' })
+  // reused = an export of the unchanged project already finished: its ZIP is used again (CVAT export cache)
+  return json<{ rq_id: string; reused?: boolean }>(`/${base}/${target.id}/dataset/export/?${q}`, { method: 'POST' })
 }
 
 export const exportProjectDataset = (projectId: string, format: string, saveImages: boolean, filename: string) =>
@@ -394,6 +440,9 @@ export const exportProjectDataset = (projectId: string, format: string, saveImag
 export const getRequest = (rqId: string) => json<RequestInfo>(`/requests/${rqId}/`)
 
 export const listRequests = () => json<{ results: RequestInfo[] }>('/requests/')
+
+/** Cancel a queued or running import/export (409 when it already ended). */
+export const cancelRequest = (rqId: string) => json<RequestInfo>(`/requests/${rqId}/cancel/`, { method: 'POST' })
 
 /** Poll GET /requests/{rq_id}/ every second until finished or failed (like CVAT's UI). */
 export async function waitForRequest(

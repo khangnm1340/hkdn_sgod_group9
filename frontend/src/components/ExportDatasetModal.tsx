@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { downloadResult, exportDataset, waitForRequest } from '../api/client'
+import { cancelRequest, downloadResult, exportDataset, waitForRequest } from '../api/client'
 import type { Dataset, RequestInfo } from '../api/types'
 import { slug } from './ExportModal'
 import FormatSelect, { DEFAULT_FORMAT } from './FormatSelect'
@@ -14,6 +14,8 @@ const TREE: Record<string, (images: boolean) => string> = {
   'CVAT 1.1': (images) => `${images ? '├── images/\n│   └── <image-id>_<tên>.jpg …\n' : ''}└── annotations.xml   (<box label xtl ytl xbr ybr>, transcription)`,
   'YOLO 1.1': (images) => `├── obj.names, obj.data, train.txt\n└── obj_train_data/\n    ${images ? '├── <image-id>_<tên>.jpg …\n    ' : ''}└── <image-id>_<tên>.txt   (class xc yc w h, 0..1; không có chữ OCR)`,
   'Pascal VOC 1.1': (images) => `├── labelmap.txt, ImageSets/Main/default.txt\n${images ? '├── JPEGImages/<image-id>_<tên>.jpg …\n' : ''}└── Annotations/<image-id>_<tên>.xml`,
+  'ICDAR Localization 1.0': (images) => `${images ? '├── images/default/<image-id>_<tên>.jpg …\n' : ''}└── text_localization/default/\n    └── gt_<image-id>_<tên>.txt   (x1,y1,x2,y2,"chữ"; chỉ khung OCR)`,
+  'WiderFace 1.0': (images) => `${images ? '├── WIDER_train/images/<image-id>_<tên>.jpg …\n' : ''}└── wider_face_split/\n    └── wider_face_train_bbx_gt.txt   (ảnh, số mặt, "x y w h …"; chỉ khung face)`,
 }
 
 /**
@@ -42,6 +44,7 @@ export default function ExportDatasetModal({ target, onClose }: { target: Export
   const [request, setRequest] = useState<RequestInfo | null>(null)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
+  const [reused, setReused] = useState(false)
   const abort = useRef<AbortController | null>(null)
 
   useEffect(() => () => abort.current?.abort(), [])
@@ -62,10 +65,12 @@ export default function ExportDatasetModal({ target, onClose }: { target: Export
   async function onOk() {
     setError('')
     setSaved('')
+    setReused(false)
     setRequest(null)
     setPhase('starting')
     try {
-      const { rq_id } = await exportDataset(target, format, saveImages, fileName)
+      const { rq_id, reused: again } = await exportDataset(target, format, saveImages, fileName)
+      setReused(Boolean(again))
       setPhase('processing')
       abort.current = new AbortController()
       const done = await waitForRequest(rq_id, setRequest, abort.current.signal)
@@ -98,10 +103,16 @@ export default function ExportDatasetModal({ target, onClose }: { target: Export
 
       {phase === 'starting' && <div className="note n" role="status">Đang tạo request export…</div>}
       {(phase === 'processing' || phase === 'finished' || phase === 'failed') && <RequestProgress request={request} />}
+      {reused && <div className="note n" role="status">Project chưa thay đổi từ lần export trước: dùng lại file đã tạo, không cần export lại.</div>}
       {saved && <div className="note g" role="status">Đã tải xuống {saved}. Link tải giữ đến {request?.expiry_date ? new Date(request.expiry_date).toLocaleString('vi-VN') : '24 giờ'}.</div>}
       {error && <div className="note r" role="alert">{error}</div>}
 
       <div className="actions end">
+        {phase === 'processing' && request?.cancellable && (
+          <button type="button" className="btn" onClick={() => cancelRequest(request.id).catch((e) => setError(e.message))}>
+            Hủy export
+          </button>
+        )}
         <button type="button" className="btn" onClick={onClose}>{busy ? 'Chạy nền' : 'Close'}</button>
         {phase === 'finished' && request?.result_url ? (
           <button type="button" className="btn primary" onClick={() => download(request)}>Download lại</button>

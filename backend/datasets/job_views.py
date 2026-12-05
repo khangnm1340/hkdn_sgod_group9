@@ -347,6 +347,7 @@ class ImageReviewView(APIView):
         with transaction.atomic():
             repo.set_review_status([media["_id"]], decision)
             repo.review_annotations(media["_id"], decision, uid, t)
+            repo.touch(dataset["_id"])  # an export made before this review is out of date
         refresh_job_status(media.get("job_id"))
         job_status = repo.get_job(media["job_id"])["status"] if media.get("job_id") else None
         return Response({"id": media["_id"], "review_status": decision, "job_status": job_status})

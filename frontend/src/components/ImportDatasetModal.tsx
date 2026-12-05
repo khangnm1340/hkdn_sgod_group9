@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
-import { importProjectDataset, waitForRequest } from '../api/client'
+import { cancelRequest, importProjectDataset, waitForRequest } from '../api/client'
 import type { Dataset, RequestInfo } from '../api/types'
 import FormatSelect, { AUTO_FORMAT, DEFAULT_FORMAT } from './FormatSelect'
 import Modal from './Modal'
@@ -51,7 +51,7 @@ export function DropZone({ files, error, disabled, onPick }: {
         ) : (
           <>
             <b>Click or drag files to this area</b>
-            <span className="mono">You can upload one archive (.zip) or one image (JPG/PNG)</span>
+            <span className="mono">You can upload one archive (.zip, up to 25 GB) or one image (JPG/PNG)</span>
           </>
         )}
       </label>
@@ -120,6 +120,11 @@ export default function ImportDatasetModal({ project, onClose, onDone }: {
       {error && <div className="note r" role="alert">{error}</div>}
 
       <div className="actions end">
+        {phase === 'processing' && request?.cancellable && (
+          <button type="button" className="btn" onClick={() => cancelRequest(request.id).catch((e) => setError(e.message))}>
+            Hủy import
+          </button>
+        )}
         <button type="button" className="btn" onClick={onClose}>
           {busy ? 'Chạy nền' : 'Close'}
         </button>
@@ -129,7 +134,7 @@ export default function ImportDatasetModal({ project, onClose, onDone }: {
           </button>
         )}
       </div>
-      {busy && <p className="hint">Có thể đóng hộp thoại: request vẫn chạy trên server (xem lại trong Overview → Requests).</p>}
+      {busy && <p className="hint">Có thể đóng hộp thoại: request vẫn chạy trên server (xem lại hoặc hủy trong trang Requests).</p>}
     </Modal>
   )
 }

@@ -54,14 +54,15 @@ MAX_REPORTED_ERRORS = 200
 # Dataset formats (CVAT names: GET /server/annotation/formats).
 FMT_LABEL_SPACE = "Label Space 1.0"
 FMT_COCO = "COCO 1.0"
-IMPORT_FORMATS = (FMT_LABEL_SPACE, FMT_COCO, "CVAT 1.1", "YOLO 1.1", "Pascal VOC 1.1")
+IMPORT_FORMATS = (FMT_LABEL_SPACE, FMT_COCO, "CVAT 1.1", "YOLO 1.1", "Pascal VOC 1.1",
+                  "ICDAR Localization 1.0", "WiderFace 1.0")
 EXPORT_FORMATS = IMPORT_FORMATS
 COCO_JSON = re.compile(r"^annotations/[^/]+\.json$", re.IGNORECASE)
 COCO_EXPORT_FILE = "annotations/instances_default.json"
 
 
 class ExportTooLarge(Exception):
-    """Raised when the dataset would exceed ``EXPORT_MAX_BYTES``."""
+    """Raised when the dataset would exceed ``EXPORT_MAX_BYTES`` (0 = no limit, like CVAT)."""
 
 
 # --------------------------------------------------------------------------
@@ -548,6 +549,26 @@ def labels_in_file(analysis: Analysis) -> list[str]:
     return out
 
 
+def remap_generic_labels(analysis: Analysis, labels: list[dict]) -> None:
+    """ICDAR files have no label names, so their boxes arrive as "text".
+
+    In a project that has no "text" label they take the project's first OCR label
+    (any label other than "face"), so an ICDAR dataset imports into an OCR project
+    as it is. A project without labels keeps "text" (it becomes the project's label).
+    """
+    from .formats import ICDAR_LABEL
+
+    names = {lbl["name"].lower() for lbl in labels}
+    if not labels or ICDAR_LABEL in names:
+        return
+    ocr = [lbl["name"] for lbl in labels if kind_for_label(lbl["name"]) == Kind.OCR]
+    if not ocr:
+        return
+    for a in analysis.annotations:
+        if a.kind == Kind.OCR and (a.label or "").lower() == ICDAR_LABEL:
+            a.label = ocr[0]
+
+
 def check_labels(analysis: Analysis, labels: list[dict]) -> list[str]:
     """CVAT load_dataset_data(): every label used in the file must exist in the project.
 
@@ -780,7 +801,7 @@ def export_dataset(dataset: dict, job: dict | None = None):
     Raises :class:`ExportTooLarge` if the images exceed ``EXPORT_MAX_BYTES``.
     """
     media = _scoped_media(dataset, job)
-    if sum(m["size_bytes"] for m in media) > settings.EXPORT_MAX_BYTES:
+    if settings.EXPORT_MAX_BYTES and sum(m["size_bytes"] for m in media) > settings.EXPORT_MAX_BYTES:
         raise ExportTooLarge()
     store = get_store()
     tmp = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)
@@ -832,12 +853,13 @@ def export_archive(dataset: dict, fmt: str, save_images: bool, progress=None, jo
 
     Label Space 1.0 -> images/… + annotations.json
     COCO 1.0        -> images/… + annotations/instances_default.json
+    CVAT 1.1, YOLO 1.1, Pascal VOC 1.1, ICDAR Localization 1.0, WiderFace 1.0 -> imports/formats.py
     ``job`` limits the export to that job's images (CVAT "Export job dataset").
     Returns an open temp file at position 0. Raises :class:`ExportTooLarge`.
     """
     media = _scoped_media(dataset, job)
     labels = repo.project_labels(dataset)
-    if save_images and sum(m["size_bytes"] for m in media) > settings.EXPORT_MAX_BYTES:
+    if save_images and settings.EXPORT_MAX_BYTES and sum(m["size_bytes"] for m in media) > settings.EXPORT_MAX_BYTES:
         raise ExportTooLarge()
     store = get_store()
     tmp = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)

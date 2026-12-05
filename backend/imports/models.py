@@ -66,3 +66,28 @@ class BackgroundRequest(models.Model):
             models.Index(fields=["owner", "created_date"], name="request_owner_created_idx"),
             models.Index(fields=["status", "expiry_date"], name="request_status_expiry_idx"),
         ]
+
+
+class Upload(models.Model):
+    """A file being uploaded in chunks (TUS-style, like CVAT's resumable uploads).
+
+    POST creates the row with the final ``length``; each PATCH appends bytes to
+    ``storage_key`` (the received size is the file size on disk). When the file is
+    complete, "Import dataset" takes it over with ``upload_id`` and the row is deleted.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+",
+                              db_comment="Người tải file lên (accounts_user.id)")
+    project = models.ForeignKey("datasets.Dataset", on_delete=models.CASCADE, related_name="+",
+                                db_comment="Project sẽ import file này")
+    filename = models.CharField(max_length=255)
+    length = models.BigIntegerField(db_comment="Dung lượng đầy đủ của file (byte)")
+    storage_key = models.CharField(max_length=500, db_comment="File tạm trong STORAGE_DIR")
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField(db_comment="Chưa tải xong trước thời điểm này thì bị xóa")
+
+    class Meta:
+        db_table = "uploads"
+        indexes = [models.Index(fields=["expires_at"], name="upload_expires_idx")]

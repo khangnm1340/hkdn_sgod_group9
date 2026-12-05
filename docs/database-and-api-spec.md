@@ -778,15 +778,45 @@ Do not build OCR/face model inference, microservices, Kubernetes, or background 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `IMPORT_MAX_ZIP_MB` | 200 | Max uploaded ZIP size |
-| `IMPORT_MAX_TOTAL_MB` | 1024 | Max total decoded image bytes per ZIP |
-| `IMPORT_MAX_IMAGE_MB` | 25 | Max single image size |
-| `IMPORT_MAX_JSON_MB` | 50 | Max `annotations.json` size |
-| `IMPORT_MAX_FILES` | 5000 | Max entries in a ZIP |
+| `IMPORT_MAX_ZIP_MB` | 25600 (25 GB) | Max uploaded file (ZIP or image), like CVAT `TUS_MAX_FILE_SIZE` |
+| `IMPORT_MAX_TOTAL_MB` | 51200 (50 GB) | Max total decoded bytes per ZIP (zip bomb guard) |
+| `IMPORT_MAX_IMAGE_MB` | 100 | Max single image size |
+| `IMPORT_MAX_JSON_MB` | 512 | Max `annotations.json` / XML size |
+| `IMPORT_MAX_FILES` | 100000 | Max entries in a ZIP |
 | `IMPORT_MAX_RATIO` | 200 | Max per-entry compression ratio |
 | `IMPORT_MAX_IMAGE_SIDE` | 20000 | Max image width/height in pixels |
 | `IMPORT_EXPIRY_HOURS` | 24 | Lifetime of a validated, unconfirmed batch |
-| `EXPORT_MAX_MB` | 1024 | Max original-image bytes in one export |
+| `EXPORT_MAX_MB` | 0 | Max original-image bytes in one export; 0 = no limit (CVAT has none) |
+| `UPLOAD_CHUNK_MAX_MB` | 100 | Max body of one chunk (`PATCH /uploads/{id}/`); the web UI sends 16 MB |
+| `UPLOAD_EXPIRY_HOURS` | 72 | Unfinished chunked uploads are deleted after this (CVAT keeps temp files 3 days) |
+| `REQUESTS_TIMEOUT_HOURS` | 4 | A queued/started import or export older than this is marked failed (CVAT: 4h) |
+
+### Chunked uploads (CVAT-style TUS)
+
+Big dataset files are sent in chunks, so any size up to `IMPORT_MAX_ZIP_MB` works and a dropped
+connection only costs the current chunk (`backend/imports/uploads.py`, table `uploads`):
+
+| Step | Request | Response |
+|---|---|---|
+| 1. Create | `POST /projects/{id}/dataset/uploads/` with `Tus-Resumable: 1.0.0`, `Upload-Length: <bytes>`, `Upload-Metadata: filename <base64>` | `201`, `Location: /api/v1/uploads/{upload_id}/`, body `{id, offset: 0, length}`; `413` over the limit; `507` disk too small |
+| 2. Send chunks | `PATCH /uploads/{upload_id}/` with `Upload-Offset: <bytes on server>`, `Content-Type: application/offset+octet-stream`, body = chunk | `204` + `Upload-Offset`; `409` + real `Upload-Offset` when the client is out of sync |
+| 3. Resume | `HEAD` or `GET /uploads/{upload_id}/` | current `offset` / `length` |
+| 4. Import | `POST /projects/{id}/dataset/import/?format=…&upload_id=…` | `202 {rq_id}`; `409 upload_incomplete` before the last byte |
+| Cancel | `DELETE /uploads/{upload_id}/` | `204` |
+
+The bytes go to `storage/raw-images/staging/uploads/{upload_id}.upload`; the import request takes
+the file over (no copy) and deletes it when it ends. Multipart `file` on the import endpoint still
+works for small files and scripts.
+
+### Request control and formats added after CVAT (imports/rq.py, imports/formats.py)
+
+| Feature | API / setting | Behaviour |
+|---|---|---|
+| Cancel | `POST /requests/{rq_id}/cancel/` | `queued` → never runs (staged file deleted); `started` → stops at its next progress step and rolls back. Response = the request (`status: failed`, message "Đã hủy theo yêu cầu."); `409 not_cancellable` once finished/failed; `404` for another user's request. Every request JSON carries `cancellable`. |
+| Restart | `REQUESTS_FAIL_ON_RESTART` (True) | First `/requests/` call of a new backend process marks queued/started requests created before it as failed. Assumes one backend process. |
+| Export reuse | `EXPORT_REUSE` (True) | Same owner, target, format and `save_images`, finished after the project's `updated_at`, no import running, ZIP still stored with > 1 h left → `200 {rq_id, reused: true}` instead of `202`. Reviews and label changes also bump `updated_at`. |
+| ICDAR Localization 1.0 | import + export | `text_localization/<subset>/gt_<image stem>.txt`; lines `x1,y1,x2,y2,"text"` (ICDAR 2013) or 8 corner values + text (ICDAR 2015, read as the bounding box). Label "text", remapped to the project's first OCR label. Export writes OCR boxes only. |
+| WiderFace 1.0 | import + export | `WIDER_<subset>/images/…` + `wider_face_split/wider_face_<subset>_bbx_gt.txt` (path, count, `x y w h …` per face; zero-size boxes skipped with a warning). Export writes face boxes only. |
 
 ### Added endpoints (read-only part of 5.1/5.2 needed by the UI)
 
@@ -973,11 +1003,13 @@ Format:
 
 | Format | Cấu trúc ZIP | Ghi chú |
 |---|---|---|
-| `auto` (chỉ import, mặc định) | nhận diện theo tên tệp: `annotations.xml` → CVAT, `Annotations/*.xml` → VOC, `obj.names` → YOLO, `annotations/instances_*.json` → COCO, còn lại → Label Space | báo cáo trả `report.format` = format đã nhận diện |
+| `auto` (chỉ import, mặc định) | nhận diện theo tên tệp: `annotations.xml` → CVAT, `Annotations/*.xml` → VOC, `obj.names` → YOLO, `wider_face_*_bbx_gt.txt` → WiderFace, `gt_*.txt` → ICDAR, `annotations/instances_*.json` → COCO, còn lại → Label Space | báo cáo trả `report.format` = format đã nhận diện |
 | Label Space 1.0 | `images/…` + `annotations.json` | |
 | COCO 1.0 | `images/…` + `annotations/instances_default.json` | chữ OCR ở `attributes.transcription` |
 | CVAT 1.1 | `images/…` + `annotations.xml` | chỉ đọc `<box>`; polygon/points bị bỏ qua (cảnh báo); XML có DOCTYPE/ENTITY bị từ chối |
 | YOLO 1.1 | `obj.names`, `obj.data`, `train.txt`, `obj_train_data/<ảnh>` + `<ảnh>.txt` | toạ độ chuẩn hoá 0..1; không có thuộc tính nên mất chữ OCR |
 | Pascal VOC 1.1 | `JPEGImages/…`, `Annotations/<ảnh>.xml`, `ImageSets/Main/default.txt`, `labelmap.txt` | chữ OCR ở `<attributes><attribute><name>transcription</name>` |
+| ICDAR Localization 1.0 | `images/default/…`, `text_localization/default/gt_<ảnh>.txt` (mỗi dòng `x1,y1,x2,y2,"chữ"`; đọc được cả 8 tọa độ ICDAR 2015) | chỉ khung OCR; nhãn `text` được đổi sang nhãn OCR đầu tiên của project; khung face không được export |
+| WiderFace 1.0 | `WIDER_<subset>/images/…`, `wider_face_split/wider_face_<subset>_bbx_gt.txt` (đường dẫn ảnh, số mặt, rồi mỗi mặt `x y w h …`) | mọi khung là `face`; khung rộng/cao bằng 0 bị bỏ qua (cảnh báo); export chỉ ghi khung face |
 
 Import nhận **đúng 1 tệp**: một `.zip` (theo format ở trên) hoặc một ảnh JPG/PNG (được import như ảnh chưa có nhãn, format Label Space).

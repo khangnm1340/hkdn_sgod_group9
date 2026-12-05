@@ -16,7 +16,7 @@ export default function RequestProgress({ request: r, uploadPercent }: { request
         <div className="bar" role="progressbar" aria-valuenow={uploadPercent} aria-valuemin={0} aria-valuemax={100}>
           <i style={{ width: `${uploadPercent}%` }} />
         </div>
-        <p className="hint">{uploadPercent < 100 ? `Đang tải lên… ${uploadPercent}%` : 'Đã tải lên, đang tạo request…'}</p>
+        <p className="hint">{uploadPercent < 100 ? `Đang tải lên theo từng phần… ${uploadPercent}% (mất mạng sẽ tự gửi tiếp)` : 'Đã tải lên, đang tạo request…'}</p>
       </>
     )
   }

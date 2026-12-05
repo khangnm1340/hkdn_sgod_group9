@@ -255,7 +255,8 @@ def set_labels_if_empty(dataset_id: str, labels: list[dict]) -> None:
         d = Dataset.objects.select_for_update().filter(pk=dataset_id).first()
         if d is not None and not d.labels:
             d.labels = labels
-            d.save(update_fields=["labels"])
+            d.updated_at = now()
+            d.save(update_fields=["labels", "updated_at"])
 
 
 def next_job_seq(dataset_id: str) -> int:

@@ -27,6 +27,15 @@ npm run dev                               # http://localhost:5173
 
 Without Docker: install PostgreSQL, create the database and user from `.env` (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`), and keep `DATABASE_URL` pointing at it. For a quick try without PostgreSQL set `DATABASE_URL=sqlite:///db.sqlite3`. Files go to `STORAGE_DIR` (default `backend/storage/`). Tests: `uv run pytest` (files are kept in memory during tests).
 
+### Import / export dataset (like CVAT)
+
+- **Formats** (import + export): Label Space 1.0, COCO 1.0, CVAT 1.1, YOLO 1.1, Pascal VOC 1.1, ICDAR Localization 1.0 (OCR boxes + text), WiderFace 1.0 (face boxes). `auto` picks the format from the file names.
+- **Big files**: the web UI uploads the ZIP in 16 MB chunks (`/api/v1/uploads/`, TUS-style, resumable) and then starts the import with `upload_id`. Limits like CVAT: 25 GB per file, export without a size limit, a request running over 4 hours fails, unfinished uploads are deleted after 72 hours. All can be changed in `.env` (see `.env.example`).
+- **Cancel**: a queued or running import / export can be cancelled from the Import / Export dialog (`POST /api/v1/requests/{id}/cancel`); the Overview page lists the user's requests.
+- **Backend restart**: work that was queued or running when the backend stopped is marked failed at once instead of staying "running".
+- **Export reuse**: exporting an unchanged project with the same options returns the finished ZIP (`reused: true`); the download streams the file from disk.
+- Run `uv run python manage.py migrate` after updating (new table `uploads`).
+
 The sections below describe the original plan and are partly out of date.
 
 ## Contents

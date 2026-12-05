@@ -22,6 +22,22 @@ Layouts (what CVAT writes for a project with images):
                               <attributes><attribute><name/><value/></attribute></attributes></object>
       JPEGImages/<img>, ImageSets/Main/default.txt, labelmap.txt
 
+* **ICDAR Localization 1.0** (text detection + transcription, for OCR)::
+
+      images/default/<img>
+      text_localization/default/gt_<img stem>.txt
+                              one box per line: "x1,y1,x2,y2,"text"" (ICDAR 2013)
+                              or "x1,y1,x2,y2,x3,y3,x4,y4,text" (ICDAR 2015, read as its bounding box)
+                              ICDAR has no label names: boxes get label "text", or the project's
+                              first OCR label (see services.remap_generic_labels).
+
+* **WiderFace 1.0** (face detection)::
+
+      WIDER_<subset>/images/<img>
+      wider_face_split/wider_face_<subset>_bbx_gt.txt
+                              <image path>\n<count>\n"x y w h blur expression illumination invalid occlusion pose" × count
+                              (count 0 is followed by one line of zeros); every box is a "face".
+
 Every parser turns its files into the internal document
 ``{"images": [...], "annotations": [{image_file_name, kind, label, bbox, transcription?}]}``
 and hands it to the same validator as Label Space, so the rules (box inside the
@@ -47,7 +63,11 @@ FMT_AUTO = "auto"
 FMT_CVAT = "CVAT 1.1"
 FMT_YOLO = "YOLO 1.1"
 FMT_VOC = "Pascal VOC 1.1"
-ALL_FORMATS = (S.FMT_LABEL_SPACE, S.FMT_COCO, FMT_CVAT, FMT_YOLO, FMT_VOC)
+FMT_ICDAR = "ICDAR Localization 1.0"
+FMT_WIDER = "WiderFace 1.0"
+ALL_FORMATS = (S.FMT_LABEL_SPACE, S.FMT_COCO, FMT_CVAT, FMT_YOLO, FMT_VOC, FMT_ICDAR, FMT_WIDER)
+ICDAR_LABEL = "text"  # ICDAR files carry no label names
+WIDER_LABEL = Kind.FACE
 
 EXPECTED = {
     S.FMT_LABEL_SPACE: "annotations.json",
@@ -55,11 +75,16 @@ EXPECTED = {
     FMT_CVAT: "annotations.xml",
     FMT_YOLO: "obj.names + obj_train_data/*.txt",
     FMT_VOC: "Annotations/*.xml",
+    FMT_ICDAR: "text_localization/<subset>/gt_<ảnh>.txt",
+    FMT_WIDER: "wider_face_split/wider_face_<subset>_bbx_gt.txt",
 }
 
 _VOC_XML = re.compile(r"^annotations/[^/]+\.xml$", re.IGNORECASE)
 _VOC_AUX = re.compile(r"^(imagesets/.+\.txt|labelmap\.txt)$", re.IGNORECASE)
 _YOLO_AUX = {"obj.data", "train.txt", "valid.txt", "test.txt"}
+_ICDAR_GT = re.compile(r"(^|/)gt_[^/]+\.txt$", re.IGNORECASE)
+_WIDER_GT = re.compile(r"(^|/)wider_face_[^/]+_bbx_gt\.txt$", re.IGNORECASE)
+_WIDER_AUX = re.compile(r"(^|/)wider_face_split/[^/]+\.(txt|mat)$", re.IGNORECASE)
 
 
 def role(fmt: str, name: str) -> str | None:
@@ -79,6 +104,12 @@ def role(fmt: str, name: str) -> str | None:
         if low == "obj.names" or (low.endswith(".txt") and "/" in low):
             return "ann"
         return "aux" if low in _YOLO_AUX else None
+    if fmt == FMT_ICDAR:
+        return "ann" if _ICDAR_GT.search(name) else None
+    if fmt == FMT_WIDER:
+        if _WIDER_GT.search(name):
+            return "ann"
+        return "aux" if _WIDER_AUX.search(name) else None
     return None
 
 
@@ -91,6 +122,10 @@ def detect(names: list[str]) -> str:
         return FMT_VOC
     if "obj.names" in low:
         return FMT_YOLO
+    if any(_WIDER_GT.search(n) for n in names):
+        return FMT_WIDER
+    if any(_ICDAR_GT.search(n) for n in names):
+        return FMT_ICDAR
     if any(S.COCO_JSON.match(n) for n in names):
         return S.FMT_COCO
     return S.FMT_LABEL_SPACE  # annotations.json, or images only
@@ -229,8 +264,111 @@ def _parse_yolo(zf, ann_infos, result) -> None:
     _validate(zf, {"annotations": anns}, "obj_train_data", result)
 
 
+def _icdar_line(line: str) -> tuple[list[float], str] | None:
+    """``x1,y1,x2,y2,"text"`` or ``x1,y1,…,x4,y4,text`` (commas or spaces) -> (bbox, text)."""
+    line = line.strip().lstrip("\ufeff")
+    sep = "," if "," in line else None
+    for n in (8, 4):
+        parts = line.split(sep, n)
+        if len(parts) < n:
+            continue
+        nums = [_num(p) for p in parts[:n]]
+        if None in nums:
+            continue
+        text = parts[n].strip() if len(parts) > n else ""
+        if len(text) >= 2 and text[0] == text[-1] == '"':
+            text = text[1:-1].replace('\\"', '"')
+        xs, ys = nums[0::2], nums[1::2]
+        return [min(xs), min(ys), max(xs), max(ys)], text
+    return None
+
+
+def _parse_icdar(zf, ann_infos, result) -> None:
+    if not ann_infos:
+        result.error("archive", "missing_annotations",
+                     "Format ICDAR Localization 1.0 cần tệp text_localization/<subset>/gt_<ảnh>.txt trong ZIP.")
+        return
+    by_stem: dict[str, list] = {}
+    for img in result.images:
+        by_stem.setdefault(posixpath.splitext(img.filename)[0].lower(), []).append(img)
+    anns = []
+    for name, info in ann_infos:
+        stem = posixpath.splitext(posixpath.basename(name))[0][3:].lower()  # gt_<stem>.txt
+        imgs = by_stem.get(stem) or []
+        if len(imgs) != 1:
+            result.error(name, "missing_image" if not imgs else "ambiguous_image",
+                         f'Không xác định được ảnh cho "{name}" (cần đúng 1 ảnh tên "{stem}.jpg/.png").')
+            continue
+        img = imgs[0]
+        text = (S._read_bounded(zf, info, settings.IMPORT_MAX_JSON_BYTES) or b"").decode("utf-8", "replace")
+        for i, line in enumerate(text.splitlines(), start=1):
+            if not line.strip():
+                continue
+            parsed = _icdar_line(line)
+            if parsed is None:
+                result.error(f"{name}:{i}", "invalid_line",
+                             f'Dòng ICDAR không hợp lệ: "{line.strip()[:60]}" (cần "x1,y1,x2,y2,\"chữ\"" '
+                             'hoặc 8 tọa độ + chữ).')
+                continue
+            (x1, y1, x2, y2), words = parsed
+            anns.append(_entry(img.path, ICDAR_LABEL, x1, y1, x2, y2, words))
+    _validate(zf, {"annotations": anns}, "text_localization", result)
+
+
+def _parse_wider(zf, ann_infos, result) -> None:
+    gts = [(n, i) for n, i in ann_infos if _WIDER_GT.search(n)]
+    if not gts:
+        result.error("archive", "missing_annotations",
+                     "Format WiderFace 1.0 cần tệp wider_face_split/wider_face_<subset>_bbx_gt.txt trong ZIP.")
+        return
+    by_path = {img.path.lower(): img for img in result.images}
+
+    def find_image(rel: str):
+        rel = rel.strip().replace("\\", "/").lstrip("/").lower()
+        hits = [img for p, img in by_path.items() if p == rel or p.endswith("/" + rel)]
+        return hits[0] if len(hits) == 1 else None
+
+    anns, skipped = [], 0
+    for name, info in gts:
+        lines = (S._read_bounded(zf, info, settings.IMPORT_MAX_JSON_BYTES) or b"").decode("utf-8", "replace").splitlines()
+        k = 0
+        while k < len(lines):
+            path = lines[k].strip()
+            k += 1
+            if not path:
+                continue
+            count = _num(lines[k]) if k < len(lines) else None
+            if count is None or not float(count).is_integer() or count < 0:
+                result.error(f"{name}:{k + 1}", "invalid_line", f'Sau dòng ảnh "{path[:60]}" phải là số khuôn mặt.')
+                break
+            k += 1
+            count = int(count)
+            rows = lines[k:k + max(count, 1)] if count else []
+            if count == 0 and k < len(lines) and len(lines[k].split()) >= 4 and _num(lines[k].split()[0]) is not None:
+                k += 1  # "0" is followed by one line of zeros
+            k += count
+            img = find_image(path)
+            if img is None:
+                result.error(name, "missing_image", f'Không tìm thấy ảnh "{path}" trong gói ZIP.')
+                continue
+            for j, row in enumerate(rows, start=1):
+                vals = [_num(v) for v in row.split()[:4]]
+                if len(vals) < 4 or None in vals:
+                    result.error(f"{name}:{path}#{j}", "invalid_line", f'Dòng khuôn mặt không hợp lệ: "{row.strip()[:60]}".')
+                    continue
+                x, y, w, h = vals
+                if w <= 0 or h <= 0:
+                    skipped += 1  # WIDER FACE has a few zero-size boxes: CVAT skips them as well
+                    continue
+                anns.append(_entry(img.path, WIDER_LABEL, x, y, x + w, y + h, None))
+    if skipped:
+        result.warn("wider_face_split", "skipped_boxes", f"Bỏ qua {skipped} khung có chiều rộng/cao bằng 0.")
+    _validate(zf, {"annotations": anns}, "wider_face_split", result)
+
+
 def parse(fmt: str, zf, ann_infos, result) -> None:
-    {FMT_CVAT: _parse_cvat, FMT_VOC: _parse_voc, FMT_YOLO: _parse_yolo}[fmt](zf, ann_infos, result)
+    {FMT_CVAT: _parse_cvat, FMT_VOC: _parse_voc, FMT_YOLO: _parse_yolo,
+     FMT_ICDAR: _parse_icdar, FMT_WIDER: _parse_wider}[fmt](zf, ann_infos, result)
 
 
 # ------------------------------------------------------------------ export
@@ -347,3 +485,27 @@ def write(fmt: str, zf, dataset: dict, media: list[dict], labels: list[dict], sa
                         f"  <size><width>{m['width']}</width><height>{m['height']}</height><depth>3</depth></size>\n"
                         "  <segmented>0</segmented>\n" + "\n".join(objs) + ("\n" if objs else "") + "</annotation>\n")
         zf.writestr("ImageSets/Main/default.txt", "\n".join(stems) + "\n")
+    elif fmt == FMT_ICDAR:
+        # OCR boxes only (ICDAR is a text format); face boxes are not written
+        for i, m in enumerate(media, start=1):
+            fname = file_of[m["_id"]]
+            put_image(i, m, f"images/default/{fname}")
+            lines = []
+            for a in by_media.get(m["_id"], []):
+                if a["kind"] != Kind.OCR:
+                    continue
+                words = (a.get("transcription") or "").replace('"', '\\"')
+                lines.append(f'{_f(a["x1"])},{_f(a["y1"])},{_f(a["x2"])},{_f(a["y2"])},"{words}"')
+            stem = posixpath.splitext(posixpath.basename(fname))[0]
+            zf.writestr(f"text_localization/default/gt_{stem}.txt", "\n".join(lines) + ("\n" if lines else ""))
+    elif fmt == FMT_WIDER:
+        # face boxes only; "x y w h blur expression illumination invalid occlusion pose"
+        out = []
+        for i, m in enumerate(media, start=1):
+            fname = file_of[m["_id"]]
+            put_image(i, m, f"WIDER_train/images/{fname}")
+            faces = [a for a in by_media.get(m["_id"], []) if a["kind"] == Kind.FACE]
+            out += [fname, str(len(faces))]
+            out += [f'{_f(a["x1"])} {_f(a["y1"])} {_f(a["x2"] - a["x1"])} {_f(a["y2"] - a["y1"])} 0 0 0 0 0 0'
+                    for a in faces] or ["0 0 0 0 0 0 0 0 0 0"]
+        zf.writestr("wider_face_split/wider_face_train_bbx_gt.txt", "\n".join(out) + "\n")

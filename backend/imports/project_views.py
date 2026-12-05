@@ -3,7 +3,8 @@
     GET  /server/annotation/formats/                 importers + exporters
     GET  /projects/            POST /projects/       list / create (name, description, labels)
     GET  /projects/{id}/
-    POST /projects/{id}/dataset/import/?format=&filename=   multipart "file"  -> 202 {rq_id}
+    POST /projects/{id}/dataset/uploads/              chunked upload (imports/uploads.py)
+    POST /projects/{id}/dataset/import/?format=&filename=&upload_id=  or multipart "file" -> 202 {rq_id}
     POST /projects/{id}/dataset/export/?format=&save_images=&filename=        -> 202 {rq_id}
     GET  /projects/{id}/dataset/download/?rq_id=      the finished export ZIP
     GET  /requests/            GET /requests/{rq_id}/ status, progress, result_url
@@ -25,9 +26,9 @@ from rest_framework.views import APIView
 
 from datasets import repo
 from datasets.views import DatasetDetailView, DatasetListView, dataset_json, member_dataset
-from store.objects import ObjectNotFound, get_store
+from store.objects import ObjectNotFound, delete_quietly, get_store
 
-from . import rq
+from . import rq, uploads
 from .views import _zip_from_loose_files as zip_from_loose_files
 from .services import EXPORT_FORMATS, FMT_COCO, FMT_LABEL_SPACE, IMPORT_FORMATS
 
@@ -37,6 +38,10 @@ FORMAT_INFO = {
     "CVAT 1.1": {"ext": "ZIP", "description": "images/… + annotations.xml (CVAT for images 1.1)"},
     "YOLO 1.1": {"ext": "ZIP", "description": "obj.names + obj_train_data/<ảnh> + <ảnh>.txt (OCR mất chữ)"},
     "Pascal VOC 1.1": {"ext": "ZIP", "description": "JPEGImages/… + Annotations/*.xml + labelmap.txt"},
+    "ICDAR Localization 1.0": {"ext": "ZIP", "description": "images/default/… + text_localization/default/gt_<ảnh>.txt "
+                               "(khung chữ OCR + nội dung; khung face không được ghi)"},
+    "WiderFace 1.0": {"ext": "ZIP", "description": "WIDER_train/images/… + wider_face_split/wider_face_train_bbx_gt.txt "
+                      "(khung face; khung OCR không được ghi)"},
 }
 AUTO = {"name": "auto", "ext": "ZIP, JPG, PNG",
         "description": "Tự nhận diện format theo tên tệp trong ZIP; 1 ảnh lẻ → import ảnh chưa có nhãn"}
@@ -70,6 +75,7 @@ def request_json(doc: dict) -> dict:
         "result_url": result_url,
         "result_id": doc.get("result_id"),
         "report": doc.get("report"),
+        "cancellable": doc["status"] in (rq.QUEUED, rq.STARTED),
     }
 
 
@@ -85,7 +91,9 @@ class AboutView(APIView):
         name = {"postgresql": "PostgreSQL", "sqlite3": "SQLite"}.get(connection.vendor, connection.vendor)
         where = f"{db.get('HOST') or 'localhost'}:{db.get('PORT') or '5432'}/{db.get('NAME')}" \
             if connection.vendor == "postgresql" else str(db.get("NAME"))
-        storage = ("memory (tests)" if settings.STORAGE_BACKEND == "memory" else f"local: {settings.STORAGE_DIR}")
+        store = get_store()
+        storage = ("memory (tests)" if settings.STORAGE_BACKEND == "memory"
+                   else store.describe() if hasattr(store, "describe") else f"local: {settings.STORAGE_DIR}")
         return Response({
             "name": "Label Space", "version": "postgres-local-1", "pid": os.getpid(),
             "database": f"{name} ({where})",
@@ -150,6 +158,14 @@ def _filename(raw: str, default: str) -> str:
 
 
 class ProjectDatasetImportView(APIView):
+    """Start "Import dataset" (202 {rq_id}).
+
+    Two ways to send the file, like CVAT:
+      * ``?upload_id=`` - a file already sent in chunks (imports/uploads.py); any size up to
+        IMPORT_MAX_ZIP_MB (25 GB by default). This is what the web UI uses.
+      * multipart ``file`` - one request, fine for small files and scripts.
+    """
+
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request, project_id):
@@ -162,6 +178,8 @@ class ProjectDatasetImportView(APIView):
         fmt = request.query_params.get("format") or "auto"
         if fmt != "auto" and fmt not in IMPORT_FORMATS:
             return _error(405, "format_not_available", f'Format "{fmt}" không được hỗ trợ để import.')
+        if request.query_params.get("upload_id"):
+            return self._from_upload(request, dataset, fmt)
         upload = request.FILES.get("file")
         loose = request.FILES.getlist("files")
         if upload is None and len(loose) == 1:
@@ -180,7 +198,31 @@ class ProjectDatasetImportView(APIView):
         rq.purge_expired()
         upload.seek(0)
         doc = rq.enqueue_import(dataset, request.user.id, fmt,
-                                request.query_params.get("filename") or upload.name, upload.read())
+                                request.query_params.get("filename") or upload.name, fileobj=upload)
+        return Response({"rq_id": doc["_id"]}, status=202)
+
+    def _from_upload(self, request, dataset, fmt):
+        up = uploads.get_upload(request.user.id, request.query_params["upload_id"])
+        if up is None or str(up.project_id) != dataset["_id"]:
+            return _error(404, "upload_not_found", "Không tìm thấy file đã tải lên (đã hết hạn hoặc đã import).")
+        received = uploads.offset_of(up)
+        if received != up.length:
+            return _error(409, "upload_incomplete",
+                          f"File mới nhận {received}/{up.length} byte, hãy gửi tiếp rồi mới import.")
+        filename = request.query_params.get("filename") or up.filename
+        rq.purge_expired()
+        if up.filename.lower().endswith(IMAGE_EXT):
+            store = get_store()
+            with store.open(up.storage_key) as fh:
+                image = io.BytesIO(fh.read())
+            image.name = up.filename
+            image.size = up.length
+            packed, _name = zip_from_loose_files([image])
+            delete_quietly([uploads.take_over(up)])
+            packed.seek(0)
+            doc = rq.enqueue_import(dataset, request.user.id, FMT_LABEL_SPACE, filename, fileobj=packed)
+        else:
+            doc = rq.enqueue_import(dataset, request.user.id, fmt, filename, staged_key=uploads.take_over(up))
         return Response({"rq_id": doc["_id"]}, status=202)
 
 
@@ -200,7 +242,8 @@ class ProjectDatasetExportView(APIView):
             filename += ".zip"
         rq.purge_expired()
         doc = rq.enqueue_export(dataset, request.user.id, fmt, save_images, filename)
-        return Response({"rq_id": doc["_id"]}, status=202)
+        # a finished export of the unchanged project is reused: 200 instead of 202 (nothing to wait for)
+        return Response({"rq_id": doc["_id"], "reused": bool(doc.get("reused"))}, status=200 if doc.get("reused") else 202)
 
 
 class ProjectDatasetDownloadView(APIView):
@@ -213,10 +256,10 @@ class ProjectDatasetDownloadView(APIView):
         if doc["status"] != rq.FINISHED or not doc.get("result_key"):
             return _error(400, "not_ready", "Export chưa hoàn tất.")
         try:
-            data = get_store().get(doc["result_key"])
+            fh = get_store().open(doc["result_key"])  # streamed, a big ZIP never sits in memory
         except ObjectNotFound:
             return _error(410, "expired", "File export đã hết hạn, hãy export lại.")
-        return FileResponse(io.BytesIO(data), as_attachment=True, filename=doc["operation"]["filename"],
+        return FileResponse(fh, as_attachment=True, filename=doc["operation"]["filename"],
                             content_type="application/zip")
 
 
@@ -230,6 +273,22 @@ class RequestDetailView(APIView):
         doc = rq.get_request(request.user.id, rq_id)
         if doc is None:
             return _error(404, "request_not_found", f"Không tìm thấy request {rq_id}." + MEMORY_HINT)
+        return Response(request_json(doc))
+
+
+class RequestCancelView(APIView):
+    """POST /requests/{rq_id}/cancel/ - like CVAT's request cancel.
+
+    Queued: it never runs. Started: it stops at its next progress step and is rolled back.
+    Finished / failed: 409.
+    """
+
+    def post(self, request, rq_id):
+        cancelled, doc = rq.cancel_request(request.user.id, rq_id)
+        if doc is None:
+            return _error(404, "request_not_found", f"Không tìm thấy request {rq_id}.")
+        if not cancelled:
+            return _error(409, "not_cancellable", "Request đã kết thúc (finished/failed), không hủy được.")
         return Response(request_json(doc))
 
 
@@ -251,4 +310,5 @@ class JobDatasetExportView(APIView):
             filename += ".zip"
         rq.purge_expired()
         doc = rq.enqueue_export(dataset, request.user.id, fmt, save_images, filename, job=job)
-        return Response({"rq_id": doc["_id"]}, status=202)
+        # a finished export of the unchanged project is reused: 200 instead of 202 (nothing to wait for)
+        return Response({"rq_id": doc["_id"], "reused": bool(doc.get("reused"))}, status=200 if doc.get("reused") else 202)

@@ -190,30 +190,47 @@ REST_FRAMEWORK = {
 }
 
 # ---------------------------------------------------------------------------
-# Import / export limits (all overridable from the environment)
+# Import / export limits (all overridable from .env), modelled on CVAT
+# (cvat/settings/base.py: TUS_MAX_FILE_SIZE = 25 GB, import/export job timeout 4h,
+#  TMP_FILE_OR_DIR_RETENTION_DAYS = 3, no export size limit).
+# Big files are uploaded in chunks (TUS-style, resumable), see imports/uploads.py.
 # ---------------------------------------------------------------------------
 _MB = 1024 * 1024
-IMPORT_MAX_ZIP_BYTES = env.int("IMPORT_MAX_ZIP_MB", default=200) * _MB
-IMPORT_MAX_TOTAL_BYTES = env.int("IMPORT_MAX_TOTAL_MB", default=1024) * _MB
-IMPORT_MAX_IMAGE_BYTES = env.int("IMPORT_MAX_IMAGE_MB", default=25) * _MB
-IMPORT_MAX_JSON_BYTES = env.int("IMPORT_MAX_JSON_MB", default=50) * _MB
-IMPORT_MAX_FILES = env.int("IMPORT_MAX_FILES", default=5000)
+IMPORT_MAX_ZIP_BYTES = env.int("IMPORT_MAX_ZIP_MB", default=25 * 1024) * _MB       # 25 GB (CVAT TUS_MAX_FILE_SIZE)
+IMPORT_MAX_TOTAL_BYTES = env.int("IMPORT_MAX_TOTAL_MB", default=50 * 1024) * _MB   # unzipped total (zip bomb guard)
+IMPORT_MAX_IMAGE_BYTES = env.int("IMPORT_MAX_IMAGE_MB", default=100) * _MB         # one image
+IMPORT_MAX_JSON_BYTES = env.int("IMPORT_MAX_JSON_MB", default=512) * _MB           # annotations.json / xml
+IMPORT_MAX_FILES = env.int("IMPORT_MAX_FILES", default=100_000)                    # entries in one ZIP
 IMPORT_MAX_RATIO = env.int("IMPORT_MAX_RATIO", default=200)
 IMPORT_MAX_IMAGE_SIDE = env.int("IMPORT_MAX_IMAGE_SIDE", default=20000)
 IMPORT_EXPIRY_HOURS = env.int("IMPORT_EXPIRY_HOURS", default=24)
-EXPORT_MAX_BYTES = env.int("EXPORT_MAX_MB", default=1024) * _MB
+EXPORT_MAX_BYTES = env.int("EXPORT_MAX_MB", default=0) * _MB                       # 0 = no limit (like CVAT)
+# Chunked uploads (TUS-style): POST create -> PATCH chunks -> import with upload_id
+UPLOAD_CHUNK_MAX_BYTES = env.int("UPLOAD_CHUNK_MAX_MB", default=100) * _MB         # one PATCH body
+UPLOAD_EXPIRY_HOURS = env.int("UPLOAD_EXPIRY_HOURS", default=72)                   # unfinished uploads (CVAT: 3 days)
 # Background import/export requests (CVAT-style /api/v1/requests/)
 REQUESTS_WORKERS = env.int("REQUESTS_WORKERS", default=2)
 REQUESTS_EXPIRY_HOURS = env.int("REQUESTS_EXPIRY_HOURS", default=24)
+REQUESTS_TIMEOUT_HOURS = env.int("REQUESTS_TIMEOUT_HOURS", default=4)              # CVAT import/export queue: 4h
 REQUESTS_SYNC = env.bool("REQUESTS_SYNC", default=False)
+# Work queued/started before the backend (re)started can never finish (the thread pool died
+# with the old process): mark it failed at once. Turn off if several processes share the DB.
+REQUESTS_FAIL_ON_RESTART = env.bool("REQUESTS_FAIL_ON_RESTART", default=True)
+# Export of an unchanged project reuses the finished ZIP (CVAT export cache)
+EXPORT_REUSE = env.bool("EXPORT_REUSE", default=True)
 
 # Allow the frontend to read the download filename.
-CORS_EXPOSE_HEADERS = ["Content-Disposition"]
+CORS_EXPOSE_HEADERS = ["Content-Disposition", "Location", "Upload-Offset", "Upload-Length", "Tus-Resumable"]
+# Headers of the chunked upload protocol (as in CVAT's settings)
+from corsheaders.defaults import default_headers  # noqa: E402
+
+CORS_ALLOW_HEADERS = [*default_headers, "tus-resumable", "upload-length", "upload-offset", "upload-metadata"]
 
 # ---------------------------------------------------------------------------
 # File storage: a local folder (no MinIO / S3). The database only keeps paths.
 #   storage/raw-images/<project_id>/<image_id>.jpg   ảnh gốc
 #   storage/raw-images/staging/<id>.zip              ZIP import tạm
+#   storage/raw-images/staging/uploads/<id>.upload   file đang tải lên từng phần
 #   storage/annotations/<project_id>/<image_id>.json bản JSON nhãn từng ảnh
 #   storage/exports/<rq_id>.zip                      ZIP export (24 giờ)
 # ---------------------------------------------------------------------------

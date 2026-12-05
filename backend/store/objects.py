@@ -7,6 +7,7 @@ The first segment of a key is the **folder** for that kind of data:
 
     raw-images/{project_id}/{media_id}.{jpg|png}     ảnh gốc
     raw-images/staging/{rq_id}.zip                   ZIP import tạm (xóa khi import xong)
+    raw-images/staging/uploads/{upload_id}.upload    file đang tải lên theo từng phần (chunked upload)
     annotations/{project_id}/{media_id}.json         bản JSON nhãn của từng ảnh
     exports/{rq_id}.zip                              kết quả export (giữ 24 giờ)
 
@@ -15,6 +16,8 @@ The database (PostgreSQL) only keeps these paths (``media.file_path`` …), neve
 
 from __future__ import annotations
 
+import io
+import shutil
 import threading
 from pathlib import Path
 
@@ -78,6 +81,31 @@ class MemoryStore:
         with self._lock:
             return sorted(k for k in self._data if k.startswith(prefix))
 
+    def put_file(self, key: str, fileobj, content_type: str = "application/octet-stream") -> None:
+        self.put(key, fileobj.read(), content_type)
+
+    def open(self, key: str):
+        return io.BytesIO(self.get(key))
+
+    def size(self, key: str) -> int:
+        with self._lock:
+            return len(self._data.get(key, b""))
+
+    def append(self, key: str, reader, limit: int) -> int:
+        """Append at most ``limit`` bytes read from ``reader``; returns how many were written."""
+        written = 0
+        while written < limit:
+            chunk = reader.read(min(1024 * 1024, limit - written))
+            if not chunk:
+                break
+            with self._lock:
+                self._data[key] = self._data.get(key, b"") + chunk
+            written += len(chunk)
+        return written
+
+    def free_bytes(self) -> int | None:
+        return None
+
 
 class LocalStore:
     """Plain files under ``root``. Writes go to a ``.part`` file first, then are renamed."""
@@ -132,6 +160,47 @@ class LocalStore:
         return sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*")
                       if p.is_file() and p.relative_to(self.root).as_posix().startswith(prefix))
 
+    def put_file(self, key: str, fileobj, content_type: str = "application/octet-stream") -> None:
+        """Like put() but streams from a file object (big ZIPs never sit in memory)."""
+        path = self._path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".part")
+        with tmp.open("wb") as out:
+            shutil.copyfileobj(fileobj, out, 1024 * 1024)
+        tmp.replace(path)
+
+    def open(self, key: str):
+        """The file opened for reading (seekable, so zipfile can use it directly)."""
+        try:
+            return self._path(key).open("rb")
+        except FileNotFoundError:
+            raise ObjectNotFound(key) from None
+
+    def size(self, key: str) -> int:
+        path = self._path(key)
+        return path.stat().st_size if path.exists() else 0
+
+    def append(self, key: str, reader, limit: int) -> int:
+        """Append at most ``limit`` bytes read from ``reader`` (chunked upload); returns bytes written.
+
+        Bytes are written as they arrive, so a dropped connection keeps what was received and
+        the client resumes from the new size (TUS semantics).
+        """
+        path = self._path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        written = 0
+        with path.open("ab") as out:
+            while written < limit:
+                chunk = reader.read(min(1024 * 1024, limit - written))
+                if not chunk:
+                    break
+                out.write(chunk)
+                written += len(chunk)
+        return written
+
+    def free_bytes(self) -> int | None:
+        return shutil.disk_usage(self.root).free
+
 
 _lock = threading.Lock()
 _store = None
@@ -142,7 +211,8 @@ def get_store():
     if _store is None:
         with _lock:
             if _store is None:
-                if getattr(settings, "STORAGE_BACKEND", "local") == "memory":
+                backend = getattr(settings, "STORAGE_BACKEND", "local")
+                if backend == "memory":
                     _store = MemoryStore()
                 else:
                     _store = LocalStore(settings.STORAGE_DIR)
@@ -157,6 +227,8 @@ def check() -> str:
             probe = store.root / ".write-test"
             probe.write_bytes(b"ok")
             probe.unlink()
+        if hasattr(store, "check"):
+            store.check()
         return "ok"
     except Exception as exc:  # report, never raise
         return f"KHÔNG ghi được ({type(exc).__name__}: {exc})"

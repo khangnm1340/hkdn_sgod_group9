@@ -18,7 +18,7 @@ from imports.services import (
     export_dataset, import_annotations,
 )
 from accounts.models import User
-from imports.models import BackgroundRequest, ImportBatch
+from imports.models import BackgroundRequest, ImportBatch, Upload
 from store.objects import delete_quietly, key_of
 
 from . import repo
@@ -94,6 +94,7 @@ def delete_project(dataset: dict) -> dict:
     for r in BackgroundRequest.objects.filter(project_id=pid).values("result_key", "staged_key"):
         keys += [v for v in r.values() if v]
     keys += [k for k in ImportBatch.objects.filter(dataset_id=pid).values_list("staged_key", flat=True) if k]
+    keys += list(Upload.objects.filter(project_id=pid).values_list("storage_key", flat=True))
     repo.delete_dataset(pid)
     delete_quietly(keys)  # after the delete: a failed file delete only leaves an orphan file
     return {"images": len(media), "files": len(keys)}
@@ -109,6 +110,9 @@ class DatasetDetailView(APIView):
         d = member_dataset(request.user, dataset_id)
         if repo.role_of(d, request.user.id) != Role.OWNER:
             return _error(403, "permission_denied", "Chỉ owner của project mới xóa được project.")
+        from imports.rq import fail_stale
+
+        fail_stale()  # work lost on a backend restart must not block the delete forever
         if BackgroundRequest.objects.filter(project_id=d["_id"], status__in=["queued", "started"]).exists():
             return _error(409, "project_busy",
                           "Project đang có import/export chạy nền. Đợi chạy xong rồi xóa.")
