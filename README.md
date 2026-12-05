@@ -6,6 +6,46 @@ The project is being developed as a modular monolith: one React frontend, one Dj
 
 > **Project status:** Initial development / MVP. Features listed below describe the intended scope; they should not be considered implemented until their issues are completed and merged.
 
+## Storage and quick start (current)
+
+All data lives in **PostgreSQL** (users, projects, members, image metadata, annotations, jobs, import batches, background import/export requests) and every file in a **local folder** `backend/storage/` (original images, staged import ZIPs, a JSON copy of each image's annotations, export ZIPs). No MongoDB or MinIO is needed. The image editor uses **Three.js**. Details: `docs/database-and-api-spec.md` section 11.
+
+```bash
+cp .env.example .env                      # PowerShell: copy .env.example .env
+docker compose up -d db                   # PostgreSQL 17 (or use a PostgreSQL you installed yourself)
+
+cd backend
+uv sync
+uv run python manage.py migrate           # creates every table in PostgreSQL
+uv run python manage.py createsuperuser
+uv run python manage.py runserver
+
+cd ../frontend
+npm install
+npm run dev                               # http://localhost:5173
+```
+
+Without Docker: install PostgreSQL, create the database and user from `.env` (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`), and keep `DATABASE_URL` pointing at it. For a quick try without PostgreSQL set `DATABASE_URL=sqlite:///db.sqlite3`. Files go to `STORAGE_DIR` (default `backend/storage/`). Tests: `uv run pytest` (files are kept in memory during tests).
+
+### Task and local images (merged from branch `thu_create-task-local-image`)
+
+There is one **Task** for the whole app (table `datasets`, shown as "Task" in the UI).
+- `POST /api/v1/tasks/` creates a task (`{name}`; `labels`, `description` optional). Its `status` is `uploading` until the first image, then `ready`.
+- `GET/POST /api/v1/tasks/{id}/images/` lists / uploads local JPG/PNG images (multipart `files`, several at once). They become ordinary task images (table `media`, files in `backend/storage/`), so jobs, the editor and every export see them. Web UI: **Upload images** on the Tasks page.
+- Swagger UI: `http://127.0.0.1:8000/api/docs/` (schema: `/api/schema/`).
+- In code, "project" is called "task" everywhere (`imports/task_urls.py`, `imports/task_views.py`, `TasksPage.tsx`…). Run `uv run python manage.py migrate` after updating: `imports/0005_rename_project_to_task` renames the columns `requests.project_id` and `uploads.project_id` to `task_id` (data is kept).
+
+### Import / export dataset (like CVAT)
+
+- **Formats** (import + export): Label Space 1.0, COCO 1.0, CVAT 1.1, YOLO 1.1, Pascal VOC 1.1, ICDAR Localization 1.0 (OCR boxes + text), WiderFace 1.0 (face boxes). `auto` picks the format from the file names.
+- **Big files**: the web UI uploads the ZIP in 16 MB chunks (`/api/v1/uploads/`, TUS-style, resumable) and then starts the import with `upload_id`. Limits like CVAT: 25 GB per file, export without a size limit, a request running over 4 hours fails, unfinished uploads are deleted after 72 hours. All can be changed in `.env` (see `.env.example`).
+- **Cancel**: a queued or running import / export can be cancelled from the Import / Export dialog (`POST /api/v1/requests/{id}/cancel`); the Overview page lists the user's requests.
+- **Backend restart**: work that was queued or running when the backend stopped is marked failed at once instead of staying "running".
+- **Export reuse**: exporting an unchanged project with the same options returns the finished ZIP (`reused: true`); the download streams the file from disk.
+- Run `uv run python manage.py migrate` after updating (new table `uploads`).
+
+The sections below describe the original plan and are partly out of date.
+
 ## Contents
 
 - [Project goals](#project-goals)
