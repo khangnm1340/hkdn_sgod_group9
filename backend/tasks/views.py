@@ -1,0 +1,117 @@
+"""GET/POST /api/v1/tasks/{task_id}/images/ - list / upload local images of a task.
+
+From branch ``thu_create-task-local-image``, now on the shared tables: a task is a
+``datasets.Dataset`` row and every image a ``media`` row, the file being stored in
+STORAGE_DIR like the images of an imported dataset. So images uploaded here show up
+in the task's jobs, the editor and every export.
+
+* GET  - any member of the task; images in upload order.
+* POST - multipart ``files`` (one or more JPG / PNG); owner or annotator (not reviewer).
+  All files are checked first; nothing is stored unless every file is a valid image.
+"""
+
+import hashlib
+
+from django.conf import settings
+from django.db import transaction
+from drf_spectacular.utils import extend_schema
+from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from datasets import repo
+from datasets.constants import Review, Role
+from imports import services
+from store import objects
+from store.db import new_id, now
+from store.objects import delete_quietly, get_store
+
+from .serializers import (
+    ImageReadSerializer,
+    ImageUploadResponseSerializer,
+    ImageUploadSerializer,
+)
+from .shapes import image_read, ordinals
+
+TASK_404 = "Không tìm thấy task (không tồn tại hoặc bạn không phải thành viên)."
+
+
+def _error(status, code, message, **extra):
+    return Response({"error": {"code": code, "message": message, **extra}}, status=status)
+
+
+def task_status(image_count: int) -> str:
+    """"uploading" until the task has its first image, then "ready"."""
+    return "ready" if image_count > 0 else "uploading"
+
+
+def _task(request, task_id):
+    return repo.dataset_for(request.user.id, str(task_id))
+
+
+class TaskImageUploadView(APIView):
+    parser_classes = [MultiPartParser, FormParser]
+
+    @extend_schema(responses={200: ImageReadSerializer(many=True)})
+    def get(self, request, task_id):
+        task = _task(request, task_id)
+        if task is None:
+            return _error(404, "task_not_found", TASK_404)
+        media = repo.media_list(task["_id"])
+        return Response([image_read(m, n, request) for n, m in enumerate(media)])
+
+    @extend_schema(request=ImageUploadSerializer, responses={201: ImageUploadResponseSerializer})
+    def post(self, request, task_id):
+        task = _task(request, task_id)
+        if task is None:
+            return _error(404, "task_not_found", TASK_404)
+        if repo.role_of(task, request.user.id) not in (Role.OWNER, Role.ANNOTATOR):
+            return _error(403, "permission_denied", "Reviewer không được thêm ảnh vào task.")
+
+        form = ImageUploadSerializer(data={"files": request.FILES.getlist("files")})
+        form.is_valid(raise_exception=True)
+
+        # 1. check every file before storing anything
+        prepared = []
+        for f in form.validated_data["files"]:
+            if f.size > settings.IMPORT_MAX_IMAGE_BYTES:
+                return _error(400, "image_too_large", f'"{f.name}" vượt giới hạn '
+                              f"{settings.IMPORT_MAX_IMAGE_BYTES // (1024 * 1024)} MB mỗi ảnh.", file=f.name)
+            f.seek(0)
+            data = f.read()
+            try:
+                mime, width, height = services._decode_image(data)
+            except ValueError as exc:
+                return _error(400, "invalid_image", f'"{f.name}": {exc}', file=f.name)
+            prepared.append((f.name, data, mime, width, height))
+
+        # 2. store the files, then insert the rows in one transaction
+        dataset_id, t, store = task["_id"], now(), get_store()
+        first = repo.reserve_media_orders(dataset_id, len(prepared))
+        uploaded, media = [], []
+        try:
+            for i, (name, data, mime, width, height) in enumerate(prepared):
+                media_id = new_id()
+                key = services.media_key(dataset_id, media_id, mime)
+                store.put(key, data, mime)
+                uploaded.append(key)
+                media.append({
+                    "_id": media_id, "dataset_id": dataset_id, "order": first + i,
+                    "original_filename": name.replace("\\", "/").rsplit("/", 1)[-1][:255] or "image",
+                    "width": width, "height": height, "mime_type": mime, "size_bytes": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(), "storage": objects.storage_ref(key),
+                    "job_id": None, "review_status": Review.UNLABELED, "uploaded_by": request.user.id,
+                    "import_batch_id": None, "created_at": t,
+                })
+            with transaction.atomic():
+                repo.insert_media(media)
+                repo.touch(dataset_id)
+        except Exception:
+            delete_quietly(uploaded)
+            raise
+
+        pos = ordinals(dataset_id)
+        return Response({
+            "images": [image_read(m, pos.get(m["_id"]), request) for m in media],
+            "task_status": task_status(len(pos)),
+        }, status=201)
