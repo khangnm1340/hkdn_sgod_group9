@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 from rest_framework.views import APIView
 
 from .serializers import (
+    EmailResendSerializer,
+    EmailVerifySerializer,
     LoginSerializer,
     PasswordChangeSerializer,
     PasswordResetConfirmSerializer,
@@ -99,14 +101,49 @@ class LogoutView(APIView):
         400: OpenApiResponse(description="Dữ liệu không hợp lệ hoặc email đã tồn tại"),
     },
 )
+def _send_verification_email(user) -> None:
+    """Gửi email chứa liên kết xác thực cho người dùng mới đăng ký hoặc yêu cầu gửi lại.
+
+    Args:
+        user: Đối tượng ``User`` cần xác thực email.
+
+    Returns:
+        None
+    """
+    uid = urlsafe_base64_encode(force_bytes(user.pk))
+    token = default_token_generator.make_token(user)
+    frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
+    verify_url = f"{frontend_url}/auth/email/verify?uid={uid}&token={token}"
+    send_mail(
+        subject="Xác thực địa chỉ email",
+        message=f"Vui lòng nhấp vào liên kết sau để xác thực email của bạn:\n{verify_url}",
+        from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@example.com"),
+        recipient_list=[user.email],
+        fail_silently=True,
+    )
+
+
 class RegisterView(generics.CreateAPIView):
+    """Đăng ký tài khoản mới và gửi email xác thực."""
+
     permission_classes = [permissions.AllowAny]
     serializer_class = RegisterSerializer
 
     def create(self, request, *args, **kwargs):
+        """Tạo tài khoản mới và gửi liên kết xác thực email.
+
+        Args:
+            request: DRF ``Request`` chứa ``email``, ``password``, và thông tin tùy chọn.
+            *args: Positional arguments.
+            **kwargs: Keyword arguments.
+
+        Returns:
+            Response: HTTP 201 với dữ liệu user vừa tạo và thông báo thành công.
+        """
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
+        _send_verification_email(user)
         response_data = UserSerializer(user).data
         response_data["message"] = "Đăng ký tài khoản thành công"
         return Response(response_data, status=status.HTTP_201_CREATED)
@@ -406,5 +443,76 @@ class AdminUserDeleteView(APIView):
         user.delete()
         return Response(
             {"detail": f"Đã xóa tài khoản {email}."},
+            status=status.HTTP_200_OK,
+        )
+
+
+@extend_schema(
+    tags=["Authentication"],
+    summary="Xác thực email",
+    description="Xác thực địa chỉ email của người dùng bằng uid và token.",
+    request=EmailVerifySerializer,
+    responses={
+        200: OpenApiResponse(description="Xác thực email thành công"),
+        400: OpenApiResponse(description="Liên kết không hợp lệ hoặc đã hết hạn"),
+    },
+)
+class EmailVerifyView(APIView):
+    """Xác thực địa chỉ email thông qua uid và token."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        """Xác thực email và đánh dấu tài khoản đã xác thực.
+
+        Args:
+            request: DRF ``Request`` chứa ``uid`` và ``token``.
+
+        Returns:
+            Response: HTTP 200 nếu xác thực thành công, hoặc HTTP 400 nếu token/uid không hợp lệ.
+        """
+        serializer = EmailVerifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(
+            {"detail": "Xác thực email thành công."},
+            status=status.HTTP_200_OK,
+        )
+
+
+@extend_schema(
+    tags=["Authentication"],
+    summary="Gửi lại email xác thực",
+    description="Gửi lại liên kết xác thực email nếu tài khoản chưa được xác thực.",
+    request=EmailResendSerializer,
+    responses={
+        200: OpenApiResponse(description="Đã gửi lại email xác thực nếu tài khoản tồn tại"),
+    },
+)
+class EmailResendView(APIView):
+    """Gửi lại liên kết xác thực email (chống user enumeration)."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        """Gửi lại email xác thực nếu email tồn tại và chưa xác thực.
+
+        Args:
+            request: DRF ``Request`` chứa ``email``.
+
+        Returns:
+            Response: HTTP 200 (luôn trả về 200 để tránh user enumeration).
+        """
+        serializer = EmailResendSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"].lower().strip()
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        user = User.objects.filter(email__iexact=email, is_active=True, email_verified=False).first()
+        if user:
+            _send_verification_email(user)
+        return Response(
+            {"detail": "Nếu email tồn tại và chưa xác thực, hệ thống đã gửi lại liên kết xác thực."},
             status=status.HTTP_200_OK,
         )
