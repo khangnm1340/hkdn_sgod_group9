@@ -49,6 +49,8 @@ class LoginSerializer(serializers.Serializer):
 
 
 class RegisterSerializer(serializers.ModelSerializer):
+    """Serializer for registering a new user account."""
+
     password = serializers.CharField(
         write_only=True,
         required=True,
@@ -76,15 +78,27 @@ class RegisterSerializer(serializers.ModelSerializer):
         }
 
     def create(self, validated_data: dict[str, Any]) -> Any:
+        """Tạo người dùng mới với email và username đã chuẩn hóa.
+
+        Args:
+            validated_data: Dữ liệu đăng ký đã hợp lệ gồm ``email``, ``password``,
+                và các trường tùy chọn ``first_name``, ``last_name``, ``confirmations``.
+
+        Returns:
+            User: Đối tượng người dùng vừa được tạo.
+        """
         validated_data.pop("confirmations", None)
-        validated_data["email"] = validated_data["email"].lower().strip()
+        email = validated_data["email"].lower().strip()
+        validated_data["email"] = email
+        validated_data["username"] = email
         return User.objects.create_user(**validated_data)
 
 
 
 class UserSelfSerializer(serializers.ModelSerializer):
+    """Serializer for the authenticated user's own profile."""
+
     groups = serializers.SerializerMethodField()
-    email_verified = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -112,10 +126,15 @@ class UserSelfSerializer(serializers.ModelSerializer):
         )
 
     def get_groups(self, obj: Any) -> list[str]:
-        return list(obj.groups.values_list("name", flat=True))
+        """Trả về danh sách tên các nhóm quyền (Django Group) của người dùng.
 
-    def get_email_verified(self, obj: Any) -> bool:
-        return True
+        Args:
+            obj: Đối tượng ``User`` đang được serialize.
+
+        Returns:
+            list[str]: Danh sách tên các nhóm mà người dùng thuộc về.
+        """
+        return list(obj.groups.values_list("name", flat=True))
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -217,3 +236,59 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
         user.set_password(self.validated_data["new_password"])
         user.save()
         return user
+
+
+class EmailVerifySerializer(serializers.Serializer):
+    """Serializer for verifying a user's email address with uid and token."""
+
+    uid = serializers.CharField(required=True)
+    token = serializers.CharField(required=True)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        """Giải mã uid và kiểm tra tính hợp lệ của token xác thực email.
+
+        Args:
+            attrs: Dữ liệu đầu vào gồm ``uid`` và ``token``.
+
+        Returns:
+            dict[str, Any]: Dữ liệu đã hợp lệ kèm đối tượng ``user``.
+
+        Raises:
+            serializers.ValidationError: Nếu ``uid`` hoặc ``token`` không hợp lệ.
+        """
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_str
+        from django.utils.http import urlsafe_base64_decode
+
+        try:
+            user_id = force_str(urlsafe_base64_decode(attrs["uid"]))
+            user = User.objects.get(pk=user_id)
+        except (TypeError, ValueError, OverflowError, User.DoesNotExist):
+            raise serializers.ValidationError({"token": "Liên kết xác thực không hợp lệ hoặc đã hết hạn."})
+
+        if not default_token_generator.check_token(user, attrs["token"]):
+            raise serializers.ValidationError({"token": "Liên kết xác thực không hợp lệ hoặc đã hết hạn."})
+
+        attrs["user"] = user
+        return attrs
+
+    def save(self, **kwargs: Any) -> Any:
+        """Đánh dấu email của người dùng là đã xác thực.
+
+        Args:
+            **kwargs: Tham số tùy chọn không sử dụng.
+
+        Returns:
+            User: Đối tượng ``User`` sau khi cập nhật ``email_verified=True``.
+        """
+        user = self.validated_data["user"]
+        if not user.email_verified:
+            user.email_verified = True
+            user.save(update_fields=["email_verified"])
+        return user
+
+
+class EmailResendSerializer(serializers.Serializer):
+    """Serializer for requesting a new email verification link."""
+
+    email = serializers.EmailField(required=True)
