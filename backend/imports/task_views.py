@@ -20,17 +20,25 @@ import unicodedata
 
 from django.conf import settings
 from django.http import FileResponse, Http404
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import serializers
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from datasets import repo
-from datasets.views import DatasetDetailView, DatasetListView, dataset_json, member_dataset
+from datasets.views import (
+    DatasetDetailView,
+    DatasetListView,
+    dataset_json,
+    member_dataset,
+)
 from store.objects import ObjectNotFound, delete_quietly, get_store
 
 from . import rq, uploads
-from .views import _zip_from_loose_files as zip_from_loose_files
 from .services import EXPORT_FORMATS, FMT_COCO, FMT_LABEL_SPACE, IMPORT_FORMATS
+from .views import _zip_from_loose_files as zip_from_loose_files
 
 FORMAT_INFO = {
     FMT_LABEL_SPACE: {"ext": "ZIP", "description": "images/… + annotations.json (annotation-platform v1)"},
@@ -43,6 +51,25 @@ FORMAT_INFO = {
     "WiderFace 1.0": {"ext": "ZIP", "description": "WIDER_train/images/… + wider_face_split/wider_face_train_bbx_gt.txt "
                       "(khung face; khung OCR không được ghi)"},
 }
+
+
+class TaskCreateRequestSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=150)
+    description = serializers.CharField(required=False, allow_blank=True)
+    labels = serializers.ListField(child=serializers.DictField(), required=False)
+
+
+class TaskDatasetImportRequestSerializer(serializers.Serializer):
+    file = serializers.FileField(required=False)
+
+
+class TaskDatasetExportRequestSerializer(serializers.Serializer):
+    pass
+
+
+class AnnotationImportRequestSerializer(serializers.Serializer):
+    file = serializers.FileField()
+    mode = serializers.ChoiceField(choices=("merge", "replace"), required=False)
 AUTO = {"name": "auto", "ext": "ZIP, JPG, PNG",
         "description": "Tự nhận diện format theo tên tệp trong ZIP; 1 ảnh lẻ → import ảnh chưa có nhãn"}
 IMAGE_EXT = (".jpg", ".jpeg", ".png")
@@ -82,6 +109,7 @@ def request_json(doc: dict) -> dict:
 class AboutView(APIView):
     """Like CVAT's /api/server/about: which backend, database and file storage answer."""
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         from django.db import connection
 
@@ -102,6 +130,7 @@ class AboutView(APIView):
 
 
 class FormatsView(APIView):
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         return Response({
             "importers": [AUTO] + [{"name": n, **FORMAT_INFO[n]} for n in IMPORT_FORMATS],
@@ -110,6 +139,14 @@ class FormatsView(APIView):
 
 
 class TaskListCreateView(DatasetListView):
+    @extend_schema(operation_id="list_tasks", responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        return super().get(request)
+
+    @extend_schema(
+        request=TaskCreateRequestSerializer,
+        responses={201: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT},
+    )
     def post(self, request):
         name = str(request.data.get("name") or "").strip()
         if not name or len(name) > 150:
@@ -127,9 +164,11 @@ class TaskListCreateView(DatasetListView):
 class TaskDetailView(DatasetDetailView):
     """GET / DELETE /tasks/{task_id}/ (a task is a ``datasets.Dataset`` row)."""
 
+    @extend_schema(operation_id="retrieve_task", responses=OpenApiTypes.OBJECT)
     def get(self, request, task_id):
         return super().get(request, dataset_id=task_id)
 
+    @extend_schema(request=None, responses={204: None, 403: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT})
     def delete(self, request, task_id):
         return super().delete(request, dataset_id=task_id)
 
@@ -172,8 +211,17 @@ class TaskDatasetImportView(APIView):
       * multipart ``file`` - one request, fine for small files and scripts.
     """
 
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = (MultiPartParser, FormParser)
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("format", str, required=False, description="Tên format hoặc auto."),
+            OpenApiParameter("filename", str, required=False),
+            OpenApiParameter("upload_id", str, required=False, description="ID của file đã upload theo chunk."),
+        ],
+        request=TaskDatasetImportRequestSerializer,
+        responses={202: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT},
+    )
     def post(self, request, task_id):
         try:
             dataset = task_for(request, task_id)
@@ -233,6 +281,15 @@ class TaskDatasetImportView(APIView):
 
 
 class TaskDatasetExportView(APIView):
+    @extend_schema(
+        request=None,
+        parameters=[
+            OpenApiParameter("format", str, required=False),
+            OpenApiParameter("save_images", bool, required=False),
+            OpenApiParameter("filename", str, required=False),
+        ],
+        responses={200: OpenApiTypes.OBJECT, 202: OpenApiTypes.OBJECT, 405: OpenApiTypes.OBJECT},
+    )
     def post(self, request, task_id):
         try:
             dataset = task_for(request, task_id)
@@ -253,6 +310,11 @@ class TaskDatasetExportView(APIView):
 
 
 class TaskDatasetDownloadView(APIView):
+    @extend_schema(
+        parameters=[OpenApiParameter("rq_id", str, required=True)],
+        responses={(200, "application/zip"): OpenApiTypes.BINARY,
+                   400: OpenApiTypes.OBJECT, 410: OpenApiTypes.OBJECT},
+    )
     def get(self, request, task_id):
         member_dataset(request.user, task_id)
         doc = rq.get_request(request.user.id, request.query_params.get("rq_id", ""))
@@ -270,11 +332,13 @@ class TaskDatasetDownloadView(APIView):
 
 
 class RequestListView(APIView):
+    @extend_schema(operation_id="list_requests", responses=OpenApiTypes.OBJECT)
     def get(self, request):
         return Response({"results": [request_json(d) for d in rq.list_requests(request.user.id)]})
 
 
 class RequestDetailView(APIView):
+    @extend_schema(operation_id="retrieve_request", responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT})
     def get(self, request, rq_id):
         doc = rq.get_request(request.user.id, rq_id)
         if doc is None:
@@ -289,6 +353,8 @@ class RequestCancelView(APIView):
     Finished / failed: 409.
     """
 
+    @extend_schema(request=None,
+                   responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT})
     def post(self, request, rq_id):
         cancelled, doc = rq.cancel_request(request.user.id, rq_id)
         if doc is None:
@@ -301,6 +367,15 @@ class RequestCancelView(APIView):
 class JobDatasetExportView(APIView):
     """POST /jobs/{id}/dataset/export/?format=&save_images=&filename= -> 202 {rq_id} (only the job's images)."""
 
+    @extend_schema(
+        request=None,
+        parameters=[
+            OpenApiParameter("format", str, required=False),
+            OpenApiParameter("save_images", bool, required=False),
+            OpenApiParameter("filename", str, required=False),
+        ],
+        responses={200: OpenApiTypes.OBJECT, 202: OpenApiTypes.OBJECT, 405: OpenApiTypes.OBJECT},
+    )
     def post(self, request, job_id):
         found = repo.job_for(request.user.id, job_id)
         if found is None:

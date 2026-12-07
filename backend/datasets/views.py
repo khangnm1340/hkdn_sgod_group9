@@ -8,17 +8,24 @@ import re
 
 from django.conf import settings
 from django.http import FileResponse, Http404, HttpResponse
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from imports.services import (
-    MODE_MERGE, MODE_REPLACE, ExportTooLarge, annotation_snapshot_key, export_annotations_json,
-    export_dataset, import_annotations,
-)
 from accounts.models import User
 from imports.models import BackgroundRequest, ImportBatch, Upload
+from imports.services import (
+    MODE_MERGE,
+    MODE_REPLACE,
+    ExportTooLarge,
+    annotation_snapshot_key,
+    export_annotations_json,
+    export_dataset,
+    import_annotations,
+)
 from store.objects import delete_quietly, key_of
 
 from . import repo
@@ -64,6 +71,8 @@ def dataset_json(d: dict, user_id: int, stats: dict, users: dict | None = None) 
 class DatasetListView(APIView):
     """GET /datasets/?search= - the user's datasets, newest first, paginated."""
 
+    @extend_schema(operation_id="list_datasets", responses=OpenApiTypes.OBJECT,
+                   parameters=[OpenApiParameter("search", str, required=False)])
     def get(self, request):
         docs = repo.datasets_for(request.user.id, request.query_params.get("search"))
         paginator = PageNumberPagination()
@@ -103,10 +112,12 @@ def delete_task(dataset: dict) -> dict:
 
 
 class DatasetDetailView(APIView):
+    @extend_schema(operation_id="retrieve_dataset", responses=OpenApiTypes.OBJECT)
     def get(self, request, dataset_id):
         d = member_dataset(request.user, dataset_id)
         return Response(dataset_json(d, request.user.id, repo.dataset_stats([d["_id"]])))
 
+    @extend_schema(responses={204: None, 403: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT})
     def delete(self, request, dataset_id):
         """DELETE /tasks/{id}/ (or /datasets/{id}/): owner only, cannot be undone."""
         d = member_dataset(request.user, dataset_id)
@@ -123,7 +134,7 @@ class DatasetDetailView(APIView):
 
 
 def _safe_filename(name: str, suffix: str = ".zip") -> str:
-    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.") or "dataset"
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name.lower()).strip("-.") or "dataset"
     return f"{slug[:100]}{suffix}"
 
 
@@ -177,6 +188,10 @@ def import_response(request, dataset: dict, job: dict | None = None):
 class DatasetExportView(APIView):
     """GET /datasets/{id}/export/?include_images=true|false - any member may export."""
 
+    @extend_schema(responses={(200, "application/zip"): OpenApiTypes.BINARY,
+                              (200, "application/json"): OpenApiTypes.OBJECT,
+                              413: OpenApiTypes.OBJECT},
+                   parameters=[OpenApiParameter("include_images", bool, required=False)])
     def get(self, request, dataset_id):
         return export_response(request, member_dataset(request.user, dataset_id))
 
@@ -184,8 +199,9 @@ class DatasetExportView(APIView):
 class AnnotationsImportView(APIView):
     """POST /datasets/{id}/annotations/import/ (multipart: file, mode) - owner or annotator."""
 
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = (MultiPartParser, FormParser)
 
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT})
     def post(self, request, dataset_id):
         dataset = member_dataset(request.user, dataset_id)
         if repo.role_of(dataset, request.user.id) == Role.REVIEWER:

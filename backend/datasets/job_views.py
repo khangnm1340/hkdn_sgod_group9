@@ -17,15 +17,15 @@ import uuid
 
 from django.db import transaction
 from django.http import Http404, HttpResponse
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import User
-from imports.services import (
-    annotation_json, annotation_snapshot_key, validate_image_annotations, write_annotation_snapshots,
-)
+from imports.services import annotation_snapshot_key
 from store.db import now
 from store.objects import ObjectNotFound, delete_quietly, get_store, key_of
 
@@ -138,6 +138,8 @@ def _first_error(errors) -> str:
 class UserListView(APIView):
     """GET /users/?search= - active users for the "Select User" box (max 200)."""
 
+    @extend_schema(operation_id="list_users", responses=OpenApiTypes.OBJECT,
+                   parameters=[OpenApiParameter("search", str, required=False)])
     def get(self, request):
         from django.db.models import Q
 
@@ -151,6 +153,8 @@ class UserListView(APIView):
 class JobListCreateView(APIView):
     """GET /jobs/?dataset=<id>   POST /jobs/ {dataset, assignee, stage, status, quantity}."""
 
+    @extend_schema(operation_id="list_jobs", responses=OpenApiTypes.OBJECT,
+                   parameters=[OpenApiParameter("dataset", str, required=False)])
     def get(self, request):
         ds = request.query_params.get("dataset")
         if ds:
@@ -160,6 +164,10 @@ class JobListCreateView(APIView):
                 return _error(400, "validation_error", "dataset không hợp lệ.")
         return Response(_jobs_json(repo.jobs_for(request.user.id, ds or None), request.user.id))
 
+    @extend_schema(
+        request=JobCreateSerializer,
+        responses={201: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT},
+    )
     def post(self, request):
         ser = JobCreateSerializer(data=request.data)
         if not ser.is_valid():
@@ -183,9 +191,11 @@ class JobListCreateView(APIView):
 class JobDetailView(APIView):
     """GET /jobs/{id}/   PATCH /jobs/{id}/ {status} (owner or assignee), {stage, assignee} (owner)."""
 
+    @extend_schema(operation_id="retrieve_job", responses=OpenApiTypes.OBJECT)
     def get(self, request, job_id):
         return Response(_jobs_json([_member_job(request.user, job_id)], request.user.id)[0])
 
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT})
     def patch(self, request, job_id):
         job, dataset = _member_job(request.user, job_id)
         uid = request.user.id
@@ -220,6 +230,8 @@ class JobDetailView(APIView):
 class JobImagesView(APIView):
     """GET /jobs/{id}/images/?status= - images of a job with per-kind annotation counts."""
 
+    @extend_schema(responses=OpenApiTypes.OBJECT,
+                   parameters=[OpenApiParameter("status", str, required=False)])
     def get(self, request, job_id):
         job, dataset = _member_job(request.user, job_id)
         media = repo.media_list(dataset["_id"], job_id=job["_id"])
@@ -240,6 +252,10 @@ class JobImagesView(APIView):
 class JobExportView(APIView):
     """GET /jobs/{id}/export/?include_images= - like the dataset export, limited to the job's images."""
 
+    @extend_schema(responses={(200, "application/zip"): OpenApiTypes.BINARY,
+                              (200, "application/json"): OpenApiTypes.OBJECT,
+                              413: OpenApiTypes.OBJECT},
+                   parameters=[OpenApiParameter("include_images", bool, required=False)])
     def get(self, request, job_id):
         job, dataset = _member_job(request.user, job_id)
         return export_response(request, dataset, job)
@@ -248,8 +264,9 @@ class JobExportView(APIView):
 class JobAnnotationsImportView(APIView):
     """POST /jobs/{id}/annotations/import/ (file, mode) - only images of this job are matched."""
 
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = (MultiPartParser, FormParser)
 
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT})
     def post(self, request, job_id):
         job, dataset = _member_job(request.user, job_id)
         uid = request.user.id
@@ -261,6 +278,8 @@ class JobAnnotationsImportView(APIView):
 class ImageFileView(APIView):
     """GET /images/{id}/file/ - the original image from the storage folder, for members only."""
 
+    @extend_schema(responses={(200, "image/jpeg"): OpenApiTypes.BINARY,
+                              (200, "image/png"): OpenApiTypes.BINARY})
     def get(self, request, image_id):
         media, *_ = _member_media(request.user, image_id)
         try:
@@ -275,8 +294,9 @@ class ImageFileView(APIView):
 class ImageDetailView(APIView):
     """DELETE /images/{id}/ - owner only; removes its annotations, the document and the file."""
 
+    @extend_schema(responses={204: None, 403: OpenApiTypes.OBJECT})
     def delete(self, request, image_id):
-        media, dataset, job, role = _member_media(request.user, image_id)
+        media, dataset, _job, role = _member_media(request.user, image_id)
         if role != Role.OWNER:
             return _error(403, "permission_denied", "Chỉ owner của task mới xóa được ảnh.")
         with transaction.atomic():
@@ -287,54 +307,10 @@ class ImageDetailView(APIView):
         return Response(status=204)
 
 
-class ImageAnnotationsView(APIView):
-    """GET /images/{id}/annotations/   PUT {annotations: [{kind, bbox:[x,y,w,h], transcription?}]}.
-
-    PUT replaces every annotation of the image (editor "Save"). Any edit puts
-    the image back to "pending" (or "unlabeled" if it has no box left).
-    """
-
-    def get(self, request, image_id):
-        media, _dataset, job, role = _member_media(request.user, image_id)
-        uid = request.user.id
-        anns = repo.annotations_for([media["_id"]])
-        counts = repo.annotation_counts([media["_id"]])
-        out = [annotation_json(a) for a in anns]
-        for item, a in zip(out, anns, strict=True):
-            item["status"] = a["status"]
-        return Response({"image": _image_json(media, job, role, uid, counts), "annotations": out})
-
-    def put(self, request, image_id):
-        media, dataset, job, role = _member_media(request.user, image_id)
-        uid = request.user.id
-        if not _can_edit(job, role, uid):
-            return _error(403, "permission_denied", "Chỉ owner hoặc người được giao job mới sửa được nhãn của ảnh này.")
-        result = validate_image_annotations(media, request.data.get("annotations"))
-        if not result.ok:
-            return Response({"error": {
-                "code": "validation_error",
-                "message": f"Có {result.errors_count} nhãn không hợp lệ, chưa lưu gì.",
-                "details": result.errors,
-            }}, status=400)
-        t = now()
-        docs = [repo.new_annotation_doc(dataset["_id"], media["_id"], n, a.kind, a.x1, a.y1, a.x2, a.y2,
-                                        a.transcription, uid, "manual", None, t)
-                for n, a in enumerate(result.annotations, start=1)]
-        status = Review.PENDING if docs else Review.UNLABELED
-        with transaction.atomic():
-            repo.delete_annotations([media["_id"]])
-            if docs:
-                repo.insert_annotations(docs)
-            repo.set_review_status([media["_id"]], status)
-            repo.touch(dataset["_id"])
-        refresh_job_status(media.get("job_id"))
-        write_annotation_snapshots([media])  # JSON copy in storage/annotations/
-        return self.get(request, image_id)
-
-
 class ImageReviewView(APIView):
     """POST /images/{id}/review/ {decision: approved | rejected}."""
 
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT})
     def post(self, request, image_id):
         media, dataset, job, role = _member_media(request.user, image_id)
         uid = request.user.id

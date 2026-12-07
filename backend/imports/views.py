@@ -14,6 +14,9 @@ from datetime import timedelta
 from django.conf import settings
 from django.core.files import File
 from django.http import Http404
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -39,6 +42,17 @@ FATAL_CODES = {
 IMAGE_EXTS = (".jpg", ".jpeg", ".png")
 
 
+class ImportValidateRequestSerializer(serializers.Serializer):
+    dataset_name = serializers.CharField(max_length=150)
+    file = serializers.FileField(required=False)
+    files = serializers.ListField(child=serializers.FileField(), required=False)
+
+
+class ImportConfirmRequestSerializer(serializers.Serializer):
+    description = serializers.CharField(required=False, allow_blank=True)
+    labels = serializers.ListField(child=serializers.DictField(), required=False)
+
+
 def _zip_from_loose_files(files):
     """Pack multiple uploaded images (+ optional one .json) into a ZIP.
 
@@ -46,7 +60,9 @@ def _zip_from_loose_files(files):
     and feed them through exactly the same validation as a real ZIP.
     Returns (file, display_name) or raises ValueError with a user message.
     """
-    tmp = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)
+    # The caller reads this file before the request ends; it is deliberately
+    # returned open so large loose uploads can spill to disk instead of RAM.
+    tmp = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)  # noqa: SIM115
     json_seen = False
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as zf:
         for f in files:
@@ -62,7 +78,9 @@ def _zip_from_loose_files(files):
             else:
                 raise ValueError(f'Tệp "{base}" không được hỗ trợ: chỉ nhận ảnh JPG/PNG và một tệp JSON.')
     tmp.seek(0)
-    name = files[0].name if len(files) == 1 else f"{files[0].name} (+{len(files) - 1} tệp)"
+    annotation_file = next((f.name for f in files if os.path.splitext(f.name)[1].lower() == ".json"), None)
+    display_base = annotation_file or files[0].name
+    name = display_base if len(files) == 1 else f"{display_base} (+{len(files) - 1} tệp)"
     return File(tmp, name=name), name
 
 
@@ -111,8 +129,10 @@ def _own_batch(request, import_id) -> dict:
 
 
 class ImportValidateView(APIView):
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = (MultiPartParser, FormParser)
 
+    @extend_schema(request=ImportValidateRequestSerializer,
+                   responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT})
     def post(self, request):
         name = (request.data.get("dataset_name") or "").strip()
         if not name or len(name) > 150:
@@ -166,11 +186,14 @@ class ImportValidateView(APIView):
 
 
 class ImportDetailView(APIView):
+    @extend_schema(responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT})
     def get(self, request, import_id):
         return Response(_payload(_own_batch(request, import_id)))
 
 
 class ImportConfirmView(APIView):
+    @extend_schema(request=ImportConfirmRequestSerializer,
+                   responses={201: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT})
     def post(self, request, import_id):
         batch = _own_batch(request, import_id)
         if batch["status"] == BatchStatus.IMPORTED:

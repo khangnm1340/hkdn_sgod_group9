@@ -1,146 +1,145 @@
-import mimetypes
+"""GET/POST /api/v1/tasks/{task_id}/images/ - list / upload local images of a task.
 
-from django.core.files.storage import default_storage
-from django.db.models import Q
-from django.http import FileResponse, Http404
-from django.shortcuts import get_object_or_404
+From branch ``thu_create-task-local-image``, now on the shared tables: a task is a
+``datasets.Dataset`` row and every image a ``media`` row, the file being stored in
+STORAGE_DIR like the images of an imported dataset. So images uploaded here show up
+in the task's jobs, the editor and every export.
+
+* GET  - any member of the task; images in upload order.
+* POST - multipart ``files`` (one or more JPG / PNG); owner or annotator (not reviewer).
+  All files are checked first; nothing is stored unless every file is a valid image.
+"""
+
+import hashlib
+
+from django.conf import settings
+from django.db import transaction
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.renderers import BaseRenderer, JSONRenderer
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from annotations.serializers import AnnotationSerializer
-from datasets.models import Image
+from datasets import repo
+from datasets.constants import Review, Role
+from imports import services
+from store import objects
+from store.db import new_id, now
+from store.objects import delete_quietly, get_store
 
-from .models import Task
-from .serializers import ImageReadSerializer, TaskImageFrameResponseSerializer
+from .serializers import (
+    ImageReadSerializer,
+    ImageUploadResponseSerializer,
+    ImageUploadSerializer,
+)
+from .shapes import image_read, ordinals
+
+TASK_404 = "Không tìm thấy task (không tồn tại hoặc bạn không phải thành viên)."
 
 
-class ImageFileRenderer(BaseRenderer):
-    media_type = "image/*"
-    format = "image"
-    charset = None
-
-    def render(self, data, accepted_media_type=None, renderer_context=None):
-        return data
+def _error(status, code, message, **extra):
+    return Response({"error": {"code": code, "message": message, **extra}}, status=status)
 
 
-def build_image_frame(request, task, images, ordinal):
-    image = get_object_or_404(images, ordinal=ordinal)
+def task_status(image_count: int) -> str:
+    """"uploading" until the task has its first image, then "ready"."""
+    return "ready" if image_count > 0 else "uploading"
 
-    previous_ordinal = (
-        images.filter(ordinal__lt=image.ordinal)
-        .order_by("-ordinal")
-        .values_list("ordinal", flat=True)
-        .first()
-    )
-    next_ordinal = (
-        images.filter(ordinal__gt=image.ordinal)
-        .order_by("ordinal")
-        .values_list("ordinal", flat=True)
-        .first()
-    )
-    annotations = image.annotations.order_by("created_at")
 
-    return Response({
-        "task_id": task.pk,
-        "ordinal": image.ordinal,
-        "total_images": images.count(),
-        "previous_ordinal": previous_ordinal,
-        "next_ordinal": next_ordinal,
-        "image": ImageReadSerializer(
-            image,
-            context={"request": request},
-        ).data,
-        "annotations": AnnotationSerializer(annotations, many=True).data,
-    })
+def _task(request, task_id):
+    return repo.dataset_for(request.user.id, str(task_id))
+
+
+class TaskImageUploadView(APIView):
+    parser_classes = (MultiPartParser, FormParser)
+
+    @extend_schema(responses={200: ImageReadSerializer(many=True)})
+    def get(self, request, task_id):
+        task = _task(request, task_id)
+        if task is None:
+            return _error(404, "task_not_found", TASK_404)
+        media = repo.media_list(task["_id"])
+        return Response([image_read(m, n, request) for n, m in enumerate(media)])
+
+    @extend_schema(request=ImageUploadSerializer, responses={201: ImageUploadResponseSerializer})
+    def post(self, request, task_id):
+        task = _task(request, task_id)
+        if task is None:
+            return _error(404, "task_not_found", TASK_404)
+        if repo.role_of(task, request.user.id) not in (Role.OWNER, Role.ANNOTATOR):
+            return _error(403, "permission_denied", "Reviewer không được thêm ảnh vào task.")
+
+        form = ImageUploadSerializer(data={"files": request.FILES.getlist("files")})
+        form.is_valid(raise_exception=True)
+
+        # 1. check every file before storing anything
+        prepared = []
+        for f in form.validated_data["files"]:
+            if f.size > settings.IMPORT_MAX_IMAGE_BYTES:
+                return _error(400, "image_too_large", f'"{f.name}" vượt giới hạn '
+                              f"{settings.IMPORT_MAX_IMAGE_BYTES // (1024 * 1024)} MB mỗi ảnh.", file=f.name)
+            f.seek(0)
+            data = f.read()
+            try:
+                mime, width, height = services._decode_image(data)
+            except ValueError as exc:
+                return _error(400, "invalid_image", f'"{f.name}": {exc}', file=f.name)
+            prepared.append((f.name, data, mime, width, height))
+
+        # 2. store the files, then insert the rows in one transaction
+        dataset_id, t, store = task["_id"], now(), get_store()
+        first = repo.reserve_media_orders(dataset_id, len(prepared))
+        uploaded, media = [], []
+        try:
+            for i, (name, data, mime, width, height) in enumerate(prepared):
+                media_id = new_id()
+                key = services.media_key(dataset_id, media_id, mime)
+                store.put(key, data, mime)
+                uploaded.append(key)
+                media.append({
+                    "_id": media_id, "dataset_id": dataset_id, "order": first + i,
+                    "original_filename": name.replace("\\", "/").rsplit("/", 1)[-1][:255] or "image",
+                    "width": width, "height": height, "mime_type": mime, "size_bytes": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(), "storage": objects.storage_ref(key),
+                    "job_id": None, "review_status": Review.UNLABELED, "uploaded_by": request.user.id,
+                    "import_batch_id": None, "created_at": t,
+                })
+            with transaction.atomic():
+                repo.insert_media(media)
+                repo.touch(dataset_id)
+        except Exception:
+            delete_quietly(uploaded)
+            raise
+
+        pos = ordinals(dataset_id)
+        return Response({
+            "images": [image_read(m, pos.get(m["_id"]), request) for m in media],
+            "task_status": task_status(len(pos)),
+        }, status=201)
 
 
 class TaskImageByOrdinalView(APIView):
-    """Navigate task images by ordinal for next, previous, or direct jump."""
+    """Return an image and its saved annotations by its zero-based task position."""
 
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(responses={200: TaskImageFrameResponseSerializer})
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, task_id, ordinal):
-        task = get_object_or_404(Task, pk=task_id, owner=request.user)
-        return build_image_frame(
-            request=request,
-            task=task,
-            images=task.images.all(),
-            ordinal=ordinal,
-        )
+        task = repo.dataset_for(request.user.id, str(task_id))
+        if task is None:
+            return _error(404, "task_not_found", TASK_404)
+        media = repo.media_list(task["_id"])
+        if ordinal < 0 or ordinal >= len(media):
+            return _error(404, "image_not_found", "Không tìm thấy ảnh trong task.")
+        image = media[ordinal]
+        from annotations.models import Annotation
+        from annotations.views import _annotation_data
 
-
-class ImageFileView(APIView):
-    """Stream a stored image to an authorized user."""
-
-    permission_classes = [IsAuthenticated]
-    renderer_classes = [ImageFileRenderer]
-
-    def finalize_response(self, request, response, *args, **kwargs):
-
-        response = super().finalize_response(
-            request,
-            response,
-            *args,
-            **kwargs,
-        )
-
-        if isinstance(response, Response) and response.status_code >= 400:
-
-            json_renderer = JSONRenderer()
-
-            response.accepted_renderer = json_renderer
-            response.accepted_media_type = json_renderer.media_type
-            response.renderer_context["response"] = response
-
-        return response
-
-    @extend_schema(responses={(200, "image/*"): bytes})
-    def get(self, request, image_id):
-
-        # Check image access permission
-        image = get_object_or_404(
-            Image.objects.filter(
-                Q(dataset__created_by=request.user)
-                | Q(job__assignee=request.user)
-            ).select_related(
-                "dataset",
-                "task",
-                "job",
-            ),
-            pk=image_id,
-        )
-
-        # Check if the image has a stored file path
-        if not image.relative_path:
-            raise Http404("Image file was not found.")
-
-        # Open the image file
-        try:
-            image_file = default_storage.open(
-                image.relative_path,
-                "rb",
-            )
-
-        except (FileNotFoundError, OSError) as error:
-            raise Http404(
-                "Image file was not found."
-            ) from error
-
-        # Detect image content type
-        content_type = (
-            mimetypes.guess_type(image.relative_path)[0]
-            or mimetypes.guess_type(image.original_filename)[0]
-            or "application/octet-stream"
-        )
-
-        # Return the image to frontend
-        return FileResponse(
-            image_file,
-            content_type=content_type,
-            filename=image.original_filename,
-            as_attachment=False,
-        )
+        annotations = Annotation.objects.filter(media_id=image["_id"]).order_by("n", "created_at")
+        return Response({
+            "task_id": task["_id"],
+            "ordinal": ordinal,
+            "total_images": len(media),
+            "previous_ordinal": ordinal - 1 if ordinal else None,
+            "next_ordinal": ordinal + 1 if ordinal + 1 < len(media) else None,
+            "image": image_read(image, ordinal, request),
+            "annotations": [_annotation_data(item) for item in annotations],
+        })

@@ -1,221 +1,86 @@
 from rest_framework import serializers
 
-from .geometry import (
-    POLYGON,
-    RECTANGLE,
-    GeometryError,
-    validate_shape,
-)
+from datasets.constants import Kind
 
-from .models import Annotation
+from .geometry import RECTANGLE, SHAPES, GeometryError, validate_shape
 
 
-def _points_field(**kwargs):
-    """A list of [x, y] pairs."""
-
-    return serializers.ListField(
-        child=serializers.ListField(
-            child=serializers.FloatField(),
-            min_length=2,
-            max_length=2,
-        ),
-        min_length=2,
-        allow_empty=False,
-        **kwargs,
-    )
-
-
-class AnnotationSerializer(serializers.ModelSerializer):
-
-    image_id = serializers.UUIDField(
-        read_only=True,
-    )
-
-    created_by = serializers.IntegerField(
-        source="created_by_id",
-        read_only=True,
-    )
-
-    class Meta:
-        model = Annotation
-
-        fields = (
-            "id",
-            "image_id",
-            "kind",
-            "shape",
-            "points",
-            "transcription",
-            "created_by",
-            "created_at",
-            "updated_at",
-        )
-
-        read_only_fields = fields
+class AnnotationReadSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    media_id = serializers.UUIDField()
+    kind = serializers.CharField()
+    label = serializers.CharField()
+    shape_type = serializers.CharField()
+    points = serializers.ListField(child=serializers.ListField(child=serializers.FloatField()))
+    bbox = serializers.ListField(child=serializers.FloatField(), min_length=4, max_length=4)
+    text_value = serializers.CharField(allow_null=True, allow_blank=True)
+    transcription = serializers.CharField(allow_null=True, allow_blank=True)
+    status = serializers.CharField()
+    created_by = serializers.IntegerField(allow_null=True)
+    created_at = serializers.DateTimeField()
+    updated_at = serializers.DateTimeField()
 
 
-class AnnotationCreateSerializer(serializers.Serializer):
+class ImageSummarySerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    original_filename = serializers.CharField()
+    width = serializers.IntegerField()
+    height = serializers.IntegerField()
+    size_bytes = serializers.IntegerField()
+    review_status = serializers.CharField()
+    ocr_count = serializers.IntegerField()
+    face_count = serializers.IntegerField()
+    job_id = serializers.UUIDField(allow_null=True)
+    can_edit = serializers.BooleanField()
+    can_review = serializers.BooleanField()
+    can_delete = serializers.BooleanField()
 
-    kind = serializers.ChoiceField(
-        choices=Annotation.Kind.choices,
-    )
 
-    shape = serializers.ChoiceField(
-        choices=(RECTANGLE, POLYGON),
-    )
+class ImageAnnotationsResponseSerializer(serializers.Serializer):
+    image = ImageSummarySerializer()
+    annotations = AnnotationReadSerializer(many=True)
 
-    points = _points_field()
 
-    transcription = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        trim_whitespace=False,
-    )
+class ReplaceAnnotationsSerializer(serializers.Serializer):
+    annotations = serializers.ListField(child=serializers.DictField())
+
+
+class AnnotationWriteSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=Kind.values)
+    label = serializers.CharField(max_length=60, required=False, allow_blank=True)
+    shape_type = serializers.ChoiceField(choices=SHAPES, required=False)
+    shape = serializers.ChoiceField(choices=SHAPES, required=False)
+    points = serializers.ListField(child=serializers.ListField(), required=False)
+    bbox = serializers.ListField(child=serializers.FloatField(), min_length=4, max_length=4, required=False)
+    text_value = serializers.CharField(required=False, allow_blank=True, allow_null=True, trim_whitespace=False)
+    transcription = serializers.CharField(required=False, allow_blank=True, allow_null=True, trim_whitespace=False)
 
     def validate(self, attrs):
-
-        image = self.context["image"]
-
-        # Validate geometry
+        media = self.context["media"]
+        shape = attrs.get("shape_type") or attrs.get("shape") or RECTANGLE
+        points = attrs.get("points")
+        if points is None and "bbox" in attrs:
+            x, y, width, height = attrs["bbox"]
+            points = [[x, y], [x + width, y + height]]
+        if points is None:
+            raise serializers.ValidationError({"points": "Provide points or a bbox."})
         try:
-            attrs["points"] = validate_shape(
-                attrs["shape"],
-                attrs["points"],
-                image.width,
-                image.height,
-            )
-
+            points = validate_shape(shape, points, media["width"], media["height"])
         except GeometryError as exc:
-            raise serializers.ValidationError({
-                "points": [str(exc)]
-            })
+            raise serializers.ValidationError({"points": str(exc)}) from exc
 
-        # Validate transcription by kind
-        if attrs["kind"] == Annotation.Kind.OCR:
-
-            if "transcription" not in attrs:
-                attrs["transcription"] = ""
-
-            elif attrs["transcription"] is None:
-                raise serializers.ValidationError({
-                    "transcription": [
-                        "OCR transcription cannot be null."
-                    ]
-                })
-
+        text = attrs.get("text_value", attrs.get("transcription"))
+        if attrs["kind"] == Kind.OCR:
+            if "text_value" not in attrs and "transcription" not in attrs:
+                raise serializers.ValidationError({"text_value": "OCR annotations require transcription text."})
+            text = "" if text is None else text
+        elif text not in (None, ""):
+            raise serializers.ValidationError({"text_value": "Face annotations cannot contain OCR text."})
         else:
+            text = None
 
-            if attrs.get("transcription") is not None:
-                raise serializers.ValidationError({
-                    "transcription": [
-                        "Face annotations do not support transcription."
-                    ]
-                })
-
-            attrs["transcription"] = None
-
-        return attrs
-
-    def create(self, validated_data):
-
-        user = self.context["request"].user
-
-        return Annotation.objects.create(
-            image=self.context["image"],
-            kind=validated_data["kind"],
-            shape=validated_data["shape"],
-            points=validated_data["points"],
-            transcription=validated_data["transcription"],
-            created_by=user,
-        )
-
-
-class AnnotationUpdateSerializer(serializers.Serializer):
-
-    kind = serializers.ChoiceField(
-        choices=Annotation.Kind.choices,
-        required=False,
-    )
-
-    points = _points_field(
-        required=False,
-    )
-
-    transcription = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        trim_whitespace=False,
-    )
-
-    def validate(self, attrs):
-
-        # Reject empty update requests
-        if not any(
-            field in attrs
-            for field in (
-                "kind",
-                "points",
-                "transcription",
-            )
-        ):
-            raise serializers.ValidationError(
-                "Provide kind, points, or transcription."
-            )
-
-        annotation = self.context["annotation"]
-
-        image = annotation.image
-
-        target_kind = attrs.get(
-            "kind",
-            annotation.kind,
-        )
-
-        # Validate geometry
-        if "points" in attrs:
-
-            try:
-                attrs["points"] = validate_shape(
-                    annotation.shape,
-                    attrs["points"],
-                    image.width,
-                    image.height,
-                )
-
-            except GeometryError as exc:
-                raise serializers.ValidationError({
-                    "points": [str(exc)]
-                })
-
-        # Validate transcription based on target kind
-        if target_kind == Annotation.Kind.OCR:
-
-            if "transcription" in attrs:
-
-                if attrs["transcription"] is None:
-                    raise serializers.ValidationError({
-                        "transcription": [
-                            "OCR transcription cannot be null."
-                        ]
-                    })
-
-            elif (
-                annotation.kind != Annotation.Kind.OCR
-                or annotation.transcription is None
-            ):
-                attrs["transcription"] = ""
-
-        else:
-
-            if attrs.get("transcription") is not None:
-                raise serializers.ValidationError({
-                    "transcription": [
-                        "Face annotations do not support transcription."
-                    ]
-                })
-
-            attrs["transcription"] = None
-
+        attrs["shape_type"] = shape
+        attrs["points"] = points
+        attrs["text_value"] = text
+        attrs["label"] = (attrs.get("label") or attrs["kind"]).strip()
         return attrs

@@ -135,6 +135,9 @@ def annotation_doc(a: Annotation) -> dict:
     return {
         "_id": str(a.id), "dataset_id": str(a.dataset_id), "media_id": str(a.media_id), "n": a.n,
         "kind": a.kind, "label": a.label, "x1": a.x1, "y1": a.y1, "x2": a.x2, "y2": a.y2,
+        "shape_type": a.shape_type,
+        "points": a.points or [[a.x1, a.y1], [a.x2, a.y2]],
+        "text_value": a.transcription,
         "transcription": a.transcription, "status": a.status,
         "review": {"by": a.reviewed_by_id, "at": a.reviewed_at} if a.reviewed_at else None,
         "version": a.version, "source": a.source, "import_batch_id": a.import_batch_id,
@@ -163,9 +166,11 @@ def _media_row(doc: dict) -> Media:
 
 def _annotation_row(doc: dict) -> Annotation:
     review = doc.get("review") or {}
+    points = doc.get("points") or [[doc["x1"], doc["y1"]], [doc["x2"], doc["y2"]]]
     return Annotation(
         id=doc["_id"], dataset_id=doc["dataset_id"], media_id=doc["media_id"], n=doc["n"], kind=doc["kind"],
         label=doc["label"], x1=doc["x1"], y1=doc["y1"], x2=doc["x2"], y2=doc["y2"],
+        shape_type=doc.get("shape_type", "rectangle"), points=points,
         transcription=doc.get("transcription"), status=doc["status"],
         reviewed_by_id=review.get("by"), reviewed_at=review.get("at"), version=doc.get("version", 1),
         source=doc.get("source", "manual"), import_batch_id=doc.get("import_batch_id"),
@@ -349,11 +354,15 @@ def sync_review_status(media_ids) -> None:
 
 def new_annotation_doc(dataset_id: str, media_id: str, n: int, kind: str, x1, y1, x2, y2,
                        transcription, user_id: int, source: str, batch_id: str | None = None,
-                       t=None, label: str | None = None) -> dict:
+                       t=None, label: str | None = None, shape_type: str = "rectangle",
+                       points: list[list[float]] | None = None) -> dict:
     t = t or now()
     return {
         "_id": new_id(), "dataset_id": dataset_id, "media_id": media_id, "n": n, "kind": kind,
         "label": label or kind,
+        "shape_type": shape_type,
+        "points": points or [[r3(x1), r3(y1)], [r3(x2), r3(y2)]],
+        "text_value": transcription if kind == Kind.OCR else None,
         "x1": r3(x1), "y1": r3(y1), "x2": r3(x2), "y2": r3(y2),
         "transcription": transcription if kind == Kind.OCR else None,
         "status": Review.PENDING, "review": None, "version": 1, "source": source,

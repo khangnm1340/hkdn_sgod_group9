@@ -172,6 +172,8 @@ class EditorAndReviewTests(JobTestBase):
                          {"kind": "face", "bbox": [60, 10, 30, 40]}])
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(len(res.json()["annotations"]), 2)
+        self.assertEqual(res.json()["image"]["id"], str(self.img))
+        self.assertEqual(res.json()["image"]["review_status"], "pending")
         self.assertEqual(self.media(self.img)["review_status"], "pending")
         # saving again replaces, it does not duplicate
         self.save([{"kind": "face", "bbox": [1, 1, 5, 5]}])

@@ -38,6 +38,9 @@ from django.conf import settings
 from django.db import transaction
 from django.http import HttpResponse
 from django.http.request import UnreadablePostError
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -50,6 +53,14 @@ from .models import Upload
 
 TUS_VERSION = "1.0.0"
 ALLOWED_EXT = (".zip", ".jpg", ".jpeg", ".png")
+
+
+class UploadCreateSerializer(serializers.Serializer):
+    """The Tus protocol sends upload metadata in headers instead of a request body."""
+
+
+class UploadPatchSerializer(serializers.Serializer):
+    """The Tus protocol sends the file chunk as an octet-stream request body."""
 
 
 def _error(status, code, message, **extra):
@@ -113,6 +124,15 @@ def purge_expired_uploads() -> None:
 class UploadCreateView(APIView):
     """POST /tasks/{id}/dataset/uploads/ - start a chunked upload."""
 
+    @extend_schema(
+        request=None,
+        parameters=[
+            OpenApiParameter("Upload-Length", int, OpenApiParameter.HEADER, required=True),
+            OpenApiParameter("Upload-Metadata", str, OpenApiParameter.HEADER, required=True),
+            OpenApiParameter("Tus-Resumable", str, OpenApiParameter.HEADER, required=True),
+        ],
+        responses={201: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT},
+    )
     def post(self, request, task_id):
         from .rq import can_import  # rq imports services; keep this module light
 
@@ -150,6 +170,7 @@ class UploadCreateView(APIView):
 class UploadDetailView(APIView):
     """HEAD/GET (offset), PATCH (append a chunk), DELETE (cancel) one upload."""
 
+    @extend_schema(responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT})
     def head(self, request, upload_id):
         up = get_upload(request.user.id, upload_id)
         if up is None:
@@ -161,12 +182,21 @@ class UploadDetailView(APIView):
         resp["Cache-Control"] = "no-store"
         return resp
 
+    @extend_schema(responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT})
     def get(self, request, upload_id):
         up = get_upload(request.user.id, upload_id)
         if up is None:
             return _error(404, "upload_not_found", "Không tìm thấy upload (đã hết hạn hoặc đã import).")
         return Response(upload_json(up))
 
+    @extend_schema(
+        request=OpenApiTypes.BINARY,
+        parameters=[
+            OpenApiParameter("Upload-Offset", int, OpenApiParameter.HEADER, required=True),
+            OpenApiParameter("Tus-Resumable", str, OpenApiParameter.HEADER, required=True),
+        ],
+        responses={204: None, 400: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT},
+    )
     def patch(self, request, upload_id):
         if not (request.content_type or "").startswith("application/offset+octet-stream"):
             return _error(415, "unsupported_media_type", "Content-Type phải là application/offset+octet-stream.")
@@ -209,6 +239,7 @@ class UploadDetailView(APIView):
         resp["Tus-Resumable"] = TUS_VERSION
         return resp
 
+    @extend_schema(responses={204: None})
     def delete(self, request, upload_id):
         up = get_upload(request.user.id, upload_id)
         if up is not None:

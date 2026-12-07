@@ -1,56 +1,29 @@
-from django.urls import reverse
-from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema_field
+"""Request / response shapes of /api/v1/tasks/{id}/images/ (same fields as branch thu_create-task-local-image).
+
+The data itself comes from tasks/shapes.py; these classes validate input and describe
+the responses in Swagger (/api/docs/).
+"""
+
 from rest_framework import serializers
 
-from annotations.serializers import AnnotationSerializer
-from datasets.models import Image
+TASK_STATUSES = [("uploading", "Uploading"), ("ready", "Ready")]
 
 
-class ImageReadSerializer(serializers.ModelSerializer):
+class ImageUploadSerializer(serializers.Serializer):
+    files = serializers.ListField(child=serializers.ImageField(), allow_empty=False)
 
-    filename = serializers.CharField(
-        source="original_filename",
-        read_only=True,
-    )
 
-    file_url = serializers.SerializerMethodField()
+class ImageReadSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    filename = serializers.CharField()
+    width = serializers.IntegerField()
+    height = serializers.IntegerField()
+    ordinal = serializers.IntegerField(help_text="0-based position of the image inside its task")
+    size = serializers.IntegerField()
+    checksum = serializers.CharField()
+    file_url = serializers.URLField()
 
-    class Meta:
-        model = Image
 
-        fields = [
-            "id",
-            "filename",
-            "width",
-            "height",
-            "ordinal",
-            "size",
-            "checksum",
-            "file_url",
-        ]
-
-    @extend_schema_field(OpenApiTypes.URI)
-    def get_file_url(self, image) -> str:
-
-        url = reverse(
-            "task-image-file",
-            kwargs={"image_id": image.pk},
-        )
-
-        request = self.context.get("request")
-
-        return (
-            request.build_absolute_uri(url)
-            if request
-            else url
-        )
-
-class TaskImageFrameResponseSerializer(serializers.Serializer):
-    task_id = serializers.UUIDField()
-    ordinal = serializers.IntegerField()
-    total_images = serializers.IntegerField()
-    previous_ordinal = serializers.IntegerField(allow_null=True)
-    next_ordinal = serializers.IntegerField(allow_null=True)
-    image = ImageReadSerializer()
-    annotations = AnnotationSerializer(many=True)
+class ImageUploadResponseSerializer(serializers.Serializer):
+    images = ImageReadSerializer(many=True)
+    task_status = serializers.ChoiceField(choices=TASK_STATUSES)

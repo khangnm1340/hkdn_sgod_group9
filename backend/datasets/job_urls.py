@@ -3,9 +3,15 @@ from django.urls import path
 from imports.task_views import JobDatasetExportView
 
 from .job_views import (
-    ImageAnnotationsView, ImageDetailView, ImageFileView, ImageReviewView,
-    JobAnnotationsImportView, JobDetailView, JobExportView, JobImagesView,
-    JobListCreateView, UserListView,
+    ImageDetailView,
+    ImageFileView,
+    ImageReviewView,
+    JobAnnotationsImportView,
+    JobDetailView,
+    JobExportView,
+    JobImagesView,
+    JobListCreateView,
+    UserListView,
 )
 
 job_urlpatterns = [
@@ -22,7 +28,6 @@ job_urlpatterns = [
 image_urlpatterns = [
     path("<uuid:image_id>/", ImageDetailView.as_view(), name="image-detail"),
     path("<uuid:image_id>/file/", ImageFileView.as_view(), name="image-file"),
-    path("<uuid:image_id>/annotations/", ImageAnnotationsView.as_view(), name="image-annotations"),
     path("<uuid:image_id>/review/", ImageReviewView.as_view(), name="image-review"),
 ]
 

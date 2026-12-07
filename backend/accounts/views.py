@@ -18,6 +18,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -57,17 +59,18 @@ class AuthThrottle(AnonRateThrottle):
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ["id", "email", "first_name", "last_name"]
-        read_only_fields = ["id", "email"]
+        fields = ("id", "email", "first_name", "last_name")
+        read_only_fields = ("id", "email")
 
 
 class RegisterView(APIView):
     """Create Account page: email + password + first/last name, then signed in."""
 
-    permission_classes = [AllowAny]
-    authentication_classes: list = []
-    throttle_classes = [AuthThrottle]
+    permission_classes = (AllowAny,)
+    authentication_classes: tuple = ()
+    throttle_classes = (AuthThrottle,)
 
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={201: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT})
     def post(self, request):
         email = User.objects.normalize_email(str(request.data.get("email") or "").strip())
         password = str(request.data.get("password") or "")
@@ -89,9 +92,11 @@ class RegisterView(APIView):
 class MeView(APIView):
     """GET/PATCH /auth/me/ (spec section 5.1). PATCH may also carry a new ``password``."""
 
+    @extend_schema(responses=UserSerializer)
     def get(self, request):
         return Response(UserSerializer(request.user).data)
 
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: UserSerializer, 400: OpenApiTypes.OBJECT})
     def patch(self, request):
         data = {k: v for k, v in request.data.items() if k in ("first_name", "last_name")}
         if "first_name" in data and not str(data["first_name"]).strip():
@@ -117,10 +122,11 @@ class PasswordResetRequestView(APIView):
     backend, so the reset link is printed in the terminal running ``runserver``.
     """
 
-    permission_classes = [AllowAny]
-    authentication_classes: list = []
-    throttle_classes = [AuthThrottle]
+    permission_classes = (AllowAny,)
+    authentication_classes: tuple = ()
+    throttle_classes = (AuthThrottle,)
 
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT})
     def post(self, request):
         email = str(request.data.get("email") or "").strip()
         if not email or "@" not in email:
@@ -145,10 +151,11 @@ class PasswordResetRequestView(APIView):
 
 
 class PasswordResetConfirmView(APIView):
-    permission_classes = [AllowAny]
-    authentication_classes: list = []
-    throttle_classes = [AuthThrottle]
+    permission_classes = (AllowAny,)
+    authentication_classes: tuple = ()
+    throttle_classes = (AuthThrottle,)
 
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT})
     def post(self, request):
         invalid = _error(400, "invalid_token", "This reset link is invalid or has expired.")
         try:
