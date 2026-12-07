@@ -138,7 +138,7 @@ class UploadCreateView(APIView):
 
         dataset = member_dataset(request.user, task_id)
         if not can_import(dataset, request.user.id):
-            return _error(403, "permission_denied", "Reviewer không được import dataset.")
+            return _error(403, "permission_denied", "Chỉ người tạo task mới được import dataset.")
         try:
             length = int(request.headers.get("Upload-Length", ""))
         except ValueError:

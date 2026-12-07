@@ -14,8 +14,6 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from accounts.models import User
-from datasets import repo
-from datasets.constants import Role
 
 from .tests import make_zip, png_bytes
 
@@ -99,12 +97,9 @@ class TaskDatasetFlowTests(TestCase):
     def test_bad_format_and_permissions(self):
         pid = self.create_task().json()["id"]
         self.assertEqual(self.upload(pid, face_zip(), fmt="Datumaro 1.0").status_code, 405)
-        reviewer = User.objects.create_user("rev@example.com", "pw-12345-x")
-        repo.add_member(pid, reviewer.id, Role.REVIEWER, self.user.id)
-        self.client.force_authenticate(reviewer)
-        self.assertEqual(self.upload(pid, face_zip()).status_code, 403)
         stranger = User.objects.create_user("x@example.com", "pw-12345-x")
         self.client.force_authenticate(stranger)
+        self.assertEqual(self.upload(pid, face_zip()).status_code, 404)
         self.assertEqual(self.client.post(reverse("task-dataset-export", args=[pid])).status_code, 404)
 
     def test_requests_are_private(self):
@@ -133,11 +128,10 @@ class TaskDeleteTests(TestCase):
         self.assertEqual(self.client.get(reverse("task-detail", args=[pid])).status_code, 404)
         self.assertEqual(self.client.get(reverse("request-list")).json()["results"], [])
 
-    def test_only_owner_can_delete(self):
+    def test_only_task_creator_can_delete(self):
         pid = self.create_task().json()["id"]
         other = User.objects.create_user("x@example.com", "pw-12345-x")
-        repo.add_member(pid, other.id, Role.ANNOTATOR, self.user.id)
         c = APIClient()
         c.force_authenticate(other)
-        self.assertEqual(c.delete(reverse("task-detail", args=[pid])).status_code, 403)
+        self.assertEqual(c.delete(reverse("task-detail", args=[pid])).status_code, 404)
         self.assertEqual(self.client.get(reverse("task-detail", args=[pid])).status_code, 200)

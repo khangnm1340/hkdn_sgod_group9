@@ -7,32 +7,10 @@ class Kind:
     values = (OCR, FACE)
 
 
-class Role:
-    OWNER = "owner"
-    ANNOTATOR = "annotator"
-    REVIEWER = "reviewer"
-    values = (OWNER, ANNOTATOR, REVIEWER)
-
-
-class Review:
-    UNLABELED = "unlabeled"
-    PENDING = "pending"
-    APPROVED = "approved"
-    REJECTED = "rejected"
-    values = (UNLABELED, PENDING, APPROVED, REJECTED)
-
-
-class Stage:
-    WORKER = "worker"
-    REVIEWER = "reviewer"
-    values = (WORKER, REVIEWER)
-
-
 class JobStatus:
     IN_PROGRESS = "in_progress"
-    REJECTED = "rejected"
     COMPLETED = "completed"
-    values = (IN_PROGRESS, REJECTED, COMPLETED)
+    values = (IN_PROGRESS, COMPLETED)
 
 
 class BatchStatus:

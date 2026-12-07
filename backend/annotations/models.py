@@ -9,7 +9,7 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
-from datasets.constants import Kind, Review
+from datasets.constants import Kind
 
 
 class Annotation(models.Model):
@@ -30,10 +30,6 @@ class Annotation(models.Model):
     x2 = models.FloatField()
     y2 = models.FloatField()
     transcription = models.TextField(null=True, blank=True)  # OCR text, None for faces
-    status = models.CharField(max_length=20, choices=[(s, s) for s in Review.values], default=Review.PENDING)
-    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
-                                    related_name="+")
-    reviewed_at = models.DateTimeField(null=True, blank=True)
     version = models.PositiveIntegerField(default=1)
     source = models.CharField(max_length=20, default="manual")  # "import" | "manual"
     import_batch_id = models.CharField(max_length=36, null=True, blank=True, db_index=True)
@@ -54,5 +50,4 @@ class Annotation(models.Model):
         db_table = "annotations"
         indexes = [
             models.Index(fields=["media", "kind"], name="ann_media_kind_idx"),
-            models.Index(fields=["dataset", "status"], name="ann_dataset_status_idx"),
         ]

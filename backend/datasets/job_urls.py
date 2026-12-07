@@ -5,7 +5,6 @@ from imports.task_views import JobDatasetExportView
 from .job_views import (
     ImageDetailView,
     ImageFileView,
-    ImageReviewView,
     JobAnnotationsImportView,
     JobDetailView,
     JobExportView,
@@ -28,7 +27,6 @@ job_urlpatterns = [
 image_urlpatterns = [
     path("<uuid:image_id>/", ImageDetailView.as_view(), name="image-detail"),
     path("<uuid:image_id>/file/", ImageFileView.as_view(), name="image-file"),
-    path("<uuid:image_id>/review/", ImageReviewView.as_view(), name="image-review"),
 ]
 
 user_urlpatterns = [

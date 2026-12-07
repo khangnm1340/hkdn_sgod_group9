@@ -228,7 +228,7 @@ class TaskDatasetImportView(APIView):
         except TaskNotFound:
             return _task_404(task_id)
         if not rq.can_import(dataset, request.user.id):
-            return _error(403, "permission_denied", "Reviewer không được import dataset.")
+            return _error(403, "permission_denied", "Chỉ người tạo task mới được import dataset.")
         fmt = request.query_params.get("format") or "auto"
         if fmt != "auto" and fmt not in IMPORT_FORMATS:
             return _error(405, "format_not_available", f'Format "{fmt}" không được hỗ trợ để import.')

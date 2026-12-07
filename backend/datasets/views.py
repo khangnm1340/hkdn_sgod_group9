@@ -29,7 +29,6 @@ from imports.services import (
 from store.objects import delete_quietly, key_of
 
 from . import repo
-from .constants import Role
 
 
 def user_brief(u) -> dict:
@@ -55,7 +54,7 @@ def dataset_json(d: dict, user_id: int, stats: dict, users: dict | None = None) 
         "created_by_user": users.get(d["created_by"]),  # người tạo task: {id, email, name}
         "created_at": d["created_at"],
         "updated_at": d["updated_at"],
-        "current_user_role": repo.role_of(d, user_id),
+        "can_manage": repo.is_creator(d, user_id),
         "image_count": s.get("image_count", 0),
         # "uploading" until the first image, then "ready" (field of the task branch)
         "status": "ready" if s.get("image_count", 0) else "uploading",
@@ -121,8 +120,8 @@ class DatasetDetailView(APIView):
     def delete(self, request, dataset_id):
         """DELETE /tasks/{id}/ (or /datasets/{id}/): owner only, cannot be undone."""
         d = member_dataset(request.user, dataset_id)
-        if repo.role_of(d, request.user.id) != Role.OWNER:
-            return _error(403, "permission_denied", "Chỉ owner của task mới xóa được task.")
+        if not repo.is_creator(d, request.user.id):
+            return _error(403, "permission_denied", "Chỉ người tạo task mới xóa được task.")
         from imports.rq import fail_stale
 
         fail_stale()  # work lost on a backend restart must not block the delete forever
@@ -197,13 +196,11 @@ class DatasetExportView(APIView):
 
 
 class AnnotationsImportView(APIView):
-    """POST /datasets/{id}/annotations/import/ (multipart: file, mode) - owner or annotator."""
+    """POST /datasets/{id}/annotations/import/ (multipart: file, mode) - task creator."""
 
     parser_classes = (MultiPartParser, FormParser)
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT})
     def post(self, request, dataset_id):
         dataset = member_dataset(request.user, dataset_id)
-        if repo.role_of(dataset, request.user.id) == Role.REVIEWER:
-            return _error(403, "permission_denied", "Reviewer không được import annotation.")
         return import_response(request, dataset)

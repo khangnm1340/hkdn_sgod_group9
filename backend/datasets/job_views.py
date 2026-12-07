@@ -1,16 +1,14 @@
-"""Jobs Management, Job views, the image editor and review (PostgreSQL + local file storage).
+"""Task jobs and annotation endpoints (PostgreSQL + local file storage).
 
 A job is a slice (1 to 100 images) of one dataset handed to one user.
-Visibility follows dataset membership: every member sees every job of the
-dataset; non-members get 404 so existence is not leaked.
+Visibility follows task creation and job assignment. The task creator and job
+assignee can access the task; unrelated accounts receive 404.
 
 Permissions
 -----------
-* create a job, change stage/assignee, delete an image: dataset owner
-* change a job's status, edit annotations, import annotations into a job:
-  dataset owner or the job's assignee
-* approve / reject an image: dataset owner, a dataset reviewer, or the
-  assignee of a job whose stage is "reviewer"
+* create/reassign jobs, upload/delete images: task creator
+* change job status, edit annotations, import annotations into a job: task
+  creator or the job's assignee
 """
 
 import uuid
@@ -30,7 +28,7 @@ from store.db import now
 from store.objects import ObjectNotFound, delete_quietly, get_store, key_of
 
 from . import repo
-from .constants import MAX_JOB_QUANTITY, JobStatus, Kind, Review, Role, Stage
+from .constants import MAX_JOB_QUANTITY, JobStatus, Kind
 from .job_services import NotEnoughImages, create_job, refresh_job_status
 from .views import _error, export_response, import_response, user_brief, users_brief
 
@@ -51,34 +49,26 @@ def _member_media(user, media_id) -> tuple[dict, dict, dict | None, str | None]:
         raise Http404
     media, dataset = found
     job = repo.get_job(media["job_id"]) if media.get("job_id") else None
-    return media, dataset, job, repo.role_of(dataset, user.id)
+    return media, dataset, job, None
 
 
-def _can_edit(job, role, user_id) -> bool:
-    return role == Role.OWNER or (job is not None and job["assignee_id"] == user_id)
-
-
-def _can_review(job, role, user_id) -> bool:
-    if role in (Role.OWNER, Role.REVIEWER):
-        return True
-    return job is not None and job["assignee_id"] == user_id and job["stage"] == Stage.REVIEWER
+def _can_edit(job, dataset, user_id) -> bool:
+    return repo.is_creator(dataset, user_id) or (job is not None and job["assignee_id"] == user_id)
 
 
 def job_json(job, dataset, user_id, progress, users) -> dict:
-    role = repo.role_of(dataset, user_id)
-    p = progress.get(job["_id"], {"image_count": 0, "approved_count": 0})
+    p = progress.get(job["_id"], {"image_count": 0})
     return {
         "id": job["_id"], "seq": job["seq"],
         "dataset": {"id": dataset["_id"], "name": dataset["name"]},
         "assignee": users[job["assignee_id"]],
         "worker": users[job["assignee_id"]],        # người được giao làm job (worker) = assignee
         "created_by": users.get(job["created_by"]),  # người tạo job
-        "stage": job["stage"], "status": job["status"], "quantity": job["quantity"],
-        "image_count": p["image_count"], "approved_count": p["approved_count"],
+        "status": job["status"], "quantity": job["quantity"],
+        "image_count": p["image_count"],
         "created_at": job["created_at"], "updated_at": job["updated_at"],
-        "current_user_role": role,
-        "can_manage": role == Role.OWNER,
-        "can_edit": _can_edit(job, role, user_id),
+        "can_manage": repo.is_creator(dataset, user_id),
+        "can_edit": _can_edit(job, dataset, user_id),
     }
 
 
@@ -88,7 +78,7 @@ def _jobs_json(pairs, user_id) -> list[dict]:
     return [job_json(j, d, user_id, progress, users) for j, d in pairs]
 
 
-def _image_json(m, job, role, user_id, counts) -> dict:
+def _image_json(m, job, dataset, user_id, counts) -> dict:
     c = counts.get(m["_id"], {})
     return {
         "id": m["_id"],
@@ -96,13 +86,11 @@ def _image_json(m, job, role, user_id, counts) -> dict:
         "width": m["width"],
         "height": m["height"],
         "size_bytes": m["size_bytes"],
-        "review_status": m["review_status"],
         "ocr_count": c.get(Kind.OCR, 0),
         "face_count": c.get(Kind.FACE, 0),
         "job_id": m.get("job_id"),
-        "can_edit": _can_edit(job, role, user_id),
-        "can_review": _can_review(job, role, user_id),
-        "can_delete": role == Role.OWNER,
+        "can_edit": _can_edit(job, dataset, user_id),
+        "can_delete": repo.is_creator(dataset, user_id),
     }
 
 
@@ -117,10 +105,6 @@ class JobCreateSerializer(serializers.Serializer):
         error_messages={"required": "Chọn người được giao (Select User).",
                         "does_not_exist": "Người dùng không tồn tại.",
                         "incorrect_type": "Người dùng không hợp lệ.", "null": "Chọn người được giao."})
-    stage = serializers.ChoiceField(Stage.values, default=Stage.WORKER,
-                                    error_messages={"invalid_choice": "Stage không hợp lệ."})
-    status = serializers.ChoiceField(JobStatus.values, default=JobStatus.IN_PROGRESS,
-                                     error_messages={"invalid_choice": "Status không hợp lệ."})
     quantity = serializers.IntegerField(
         min_value=1, max_value=MAX_JOB_QUANTITY,
         error_messages={"required": _QTY_MSG, "invalid": _QTY_MSG, "min_value": _QTY_MSG,
@@ -151,7 +135,7 @@ class UserListView(APIView):
 
 
 class JobListCreateView(APIView):
-    """GET /jobs/?dataset=<id>   POST /jobs/ {dataset, assignee, stage, status, quantity}."""
+    """GET /jobs/?dataset=<id>   POST /jobs/ {dataset, assignee, quantity}."""
 
     @extend_schema(operation_id="list_jobs", responses=OpenApiTypes.OBJECT,
                    parameters=[OpenApiParameter("dataset", str, required=False)])
@@ -176,10 +160,10 @@ class JobListCreateView(APIView):
         dataset = repo.dataset_for(request.user.id, str(data["dataset"]))
         if dataset is None:
             raise Http404
-        if repo.role_of(dataset, request.user.id) != Role.OWNER:
-            return _error(403, "permission_denied", "Chỉ owner của task mới tạo được job.")
+        if not repo.is_creator(dataset, request.user.id):
+            return _error(403, "permission_denied", "Chỉ người tạo task mới tạo được job.")
         try:
-            job = create_job(dataset, request.user.id, data["assignee"].id, data["stage"], data["status"], data["quantity"])
+            job = create_job(dataset, request.user.id, data["assignee"].id, data["quantity"])
         except NotEnoughImages as exc:
             msg = ("Task này không còn ảnh chưa giao job." if exc.free == 0 else
                    f"Chỉ còn {exc.free} ảnh chưa giao job; Quantity phải từ 1 đến {min(exc.free, MAX_JOB_QUANTITY)}.")
@@ -189,7 +173,7 @@ class JobListCreateView(APIView):
 
 
 class JobDetailView(APIView):
-    """GET /jobs/{id}/   PATCH /jobs/{id}/ {status} (owner or assignee), {stage, assignee} (owner)."""
+    """GET /jobs/{id}/   PATCH /jobs/{id}/ {status} (creator or assignee), {assignee} (creator)."""
 
     @extend_schema(operation_id="retrieve_job", responses=OpenApiTypes.OBJECT)
     def get(self, request, job_id):
@@ -199,28 +183,23 @@ class JobDetailView(APIView):
     def patch(self, request, job_id):
         job, dataset = _member_job(request.user, job_id)
         uid = request.user.id
-        manage = repo.role_of(dataset, uid) == Role.OWNER
+        manage = repo.is_creator(dataset, uid)
         if not (manage or job["assignee_id"] == uid):
-            return _error(403, "permission_denied", "Chỉ owner hoặc người được giao mới đổi được job.")
+            return _error(403, "permission_denied", "Chỉ người tạo task hoặc người được giao mới đổi được job.")
         changes = {}
         if "status" in request.data:
             if request.data["status"] not in JobStatus.values:
                 return _error(400, "validation_error", "Status không hợp lệ.")
             changes["status"] = request.data["status"]
-        if "stage" in request.data or "assignee" in request.data:
+        if "assignee" in request.data:
             if not manage:
-                return _error(403, "permission_denied", "Chỉ owner mới đổi được stage hoặc người được giao.")
-            if "stage" in request.data:
-                if request.data["stage"] not in Stage.values:
-                    return _error(400, "validation_error", "Stage không hợp lệ.")
-                changes["stage"] = request.data["stage"]
+                return _error(403, "permission_denied", "Chỉ người tạo task mới đổi được người được giao.")
             if "assignee" in request.data:
                 raw = str(request.data["assignee"])
                 user = User.objects.filter(pk=int(raw), is_active=True).first() if raw.isdigit() else None
                 if user is None:
                     return _error(400, "validation_error", "Người dùng không tồn tại.")
                 changes["assignee_id"] = user.id
-                repo.add_member(dataset["_id"], user.id, Role.ANNOTATOR, uid)
         if not changes:
             return _error(400, "validation_error", "Không có trường nào để cập nhật.")
         repo.update_job(job["_id"], **changes)
@@ -228,24 +207,17 @@ class JobDetailView(APIView):
 
 
 class JobImagesView(APIView):
-    """GET /jobs/{id}/images/?status= - images of a job with per-kind annotation counts."""
+    """GET /jobs/{id}/images/ - images of a job with per-kind annotation counts."""
 
-    @extend_schema(responses=OpenApiTypes.OBJECT,
-                   parameters=[OpenApiParameter("status", str, required=False)])
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, job_id):
         job, dataset = _member_job(request.user, job_id)
         media = repo.media_list(dataset["_id"], job_id=job["_id"])
-        status = request.query_params.get("status")
-        if status:
-            if status not in Review.values:
-                return _error(400, "validation_error", "status không hợp lệ.")
-            media = [m for m in media if m["review_status"] == status]
         uid = request.user.id
-        role = repo.role_of(dataset, uid)
         counts = repo.annotation_counts([m["_id"] for m in media])
         return Response({
             "job": _jobs_json([(job, dataset)], uid)[0],
-            "results": [_image_json(m, job, role, uid, counts) for m in media],
+            "results": [_image_json(m, job, dataset, uid, counts) for m in media],
         })
 
 
@@ -270,8 +242,8 @@ class JobAnnotationsImportView(APIView):
     def post(self, request, job_id):
         job, dataset = _member_job(request.user, job_id)
         uid = request.user.id
-        if not (repo.role_of(dataset, uid) == Role.OWNER or job["assignee_id"] == uid):
-            return _error(403, "permission_denied", "Chỉ owner hoặc người được giao mới import được vào job này.")
+        if not (repo.is_creator(dataset, uid) or job["assignee_id"] == uid):
+            return _error(403, "permission_denied", "Chỉ người tạo task hoặc người được giao mới import được vào job này.")
         return import_response(request, dataset, job)
 
 
@@ -296,34 +268,12 @@ class ImageDetailView(APIView):
 
     @extend_schema(responses={204: None, 403: OpenApiTypes.OBJECT})
     def delete(self, request, image_id):
-        media, dataset, _job, role = _member_media(request.user, image_id)
-        if role != Role.OWNER:
-            return _error(403, "permission_denied", "Chỉ owner của task mới xóa được ảnh.")
+        media, dataset, _job, _role = _member_media(request.user, image_id)
+        if not repo.is_creator(dataset, request.user.id):
+            return _error(403, "permission_denied", "Chỉ người tạo task mới xóa được ảnh.")
         with transaction.atomic():
             repo.delete_media(media["_id"])  # its annotations are deleted with it (CASCADE)
             repo.touch(dataset["_id"])
         delete_quietly([key_of(media["storage"]), annotation_snapshot_key(media["dataset_id"], media["_id"])])
         refresh_job_status(media.get("job_id"))
         return Response(status=204)
-
-
-class ImageReviewView(APIView):
-    """POST /images/{id}/review/ {decision: approved | rejected}."""
-
-    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT})
-    def post(self, request, image_id):
-        media, dataset, job, role = _member_media(request.user, image_id)
-        uid = request.user.id
-        if not _can_review(job, role, uid):
-            return _error(403, "permission_denied", "Bạn không có quyền duyệt ảnh này.")
-        decision = request.data.get("decision")
-        if decision not in (Review.APPROVED, Review.REJECTED):
-            return _error(400, "validation_error", 'decision phải là "approved" hoặc "rejected".')
-        t = now()
-        with transaction.atomic():
-            repo.set_review_status([media["_id"]], decision)
-            repo.review_annotations(media["_id"], decision, uid, t)
-            repo.touch(dataset["_id"])  # an export made before this review is out of date
-        refresh_job_status(media.get("job_id"))
-        job_status = repo.get_job(media["job_id"])["status"] if media.get("job_id") else None
-        return Response({"id": media["_id"], "review_status": decision, "job_status": job_status})

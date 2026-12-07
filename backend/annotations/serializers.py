@@ -27,12 +27,10 @@ class ImageSummarySerializer(serializers.Serializer):
     width = serializers.IntegerField()
     height = serializers.IntegerField()
     size_bytes = serializers.IntegerField()
-    review_status = serializers.CharField()
     ocr_count = serializers.IntegerField()
     face_count = serializers.IntegerField()
     job_id = serializers.UUIDField(allow_null=True)
     can_edit = serializers.BooleanField()
-    can_review = serializers.BooleanField()
     can_delete = serializers.BooleanField()
 
 

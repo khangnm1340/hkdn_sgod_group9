@@ -37,10 +37,6 @@ def media_count(ds):
     return Media.objects.filter(dataset_id=ds.id).count()
 
 
-def add_member(ds, user, role):
-    repo.add_member(ds.id, user.id, role, None)
-
-
 def box(a):
     return (a["kind"], a["x1"], a["y1"], a["x2"], a["y2"], a["transcription"])
 
@@ -243,7 +239,6 @@ class ConfirmTests(ImportExportBase):
         self.assertEqual(res.status_code, 201)
         self.assertEqual(res.json()["image_count"], 2)
         ds = ds_named("Street Sign OCR")
-        self.assertEqual(repo.role_of(ds.doc, self.user.id), "owner")
         self.assertEqual(media_count(ds), 2)
         ocr = repo.annotation_doc(Annotation.objects.filter(kind="ocr").first())
         self.assertEqual(ocr["transcription"], "Xin chào – 你好")
@@ -256,9 +251,6 @@ class ConfirmTests(ImportExportBase):
         self.assertEqual(store.keys("raw-images/staging/"), [])
         batch = ImportBatch.objects.get(pk=iid)
         self.assertEqual((batch.status, batch.staged_key, str(batch.dataset_id)), ("imported", None, ds.id))
-        # an image with annotations starts as "pending", one without as "unlabeled"
-        states = sorted(Media.objects.filter(dataset_id=ds.id).values_list("review_status", flat=True))
-        self.assertEqual(states, ["pending", "unlabeled"])
 
     def test_confirm_twice_is_conflict(self):
         iid = self.validate(self.good_zip()).json()["import_id"]
@@ -362,20 +354,15 @@ class ExportTests(ImportExportBase):
         _, zf = self.read_export(ds)
         self.assertEqual(len([n for n in zf.namelist() if n.startswith("images/")]), 2)
 
-    def test_non_member_gets_404(self):
+    def test_outsider_gets_404(self):
         ds = self.import_good()
         outsider = APIClient()
         outsider.force_authenticate(self.other)
         self.assertEqual(outsider.get(reverse("dataset-export", args=[ds.id])).status_code, 404)
 
-    def test_every_role_can_export(self):
+    def test_task_creator_can_export(self):
         ds = self.import_good()
-        for role in ("annotator", "reviewer"):
-            u = User.objects.create_user(f"{role}@example.com", "pw-12345-x")
-            add_member(ds, u, role)
-            c = APIClient()
-            c.force_authenticate(u)
-            self.assertEqual(c.get(reverse("dataset-export", args=[ds.id])).status_code, 200)
+        self.assertEqual(self.client.get(reverse("dataset-export", args=[ds.id])).status_code, 200)
 
     @override_settings(EXPORT_MAX_BYTES=10)
     def test_export_size_limit(self):
@@ -391,14 +378,14 @@ class ExportTests(ImportExportBase):
 
 
 class DatasetListTests(ImportExportBase):
-    def test_list_shows_only_member_datasets_with_counts(self):
+    def test_list_shows_only_created_or_assigned_datasets_with_counts(self):
         iid = self.validate(self.good_zip(), name="Mine").json()["import_id"]
         self.client.post(reverse("import-confirm", args=[iid]))
         repo.create_dataset("Private", "", self.other.id)
         body = self.client.get(reverse("dataset-list")).json()
         self.assertEqual(body["count"], 1)
         row = body["results"][0]
-        self.assertEqual((row["name"], row["image_count"], row["current_user_role"]), ("Mine", 2, "owner"))
+        self.assertEqual((row["name"], row["image_count"], row["can_manage"]), ("Mine", 2, True))
         self.assertGreater(row["total_size_bytes"], 0)
 
 
@@ -439,7 +426,7 @@ class AnnotationExportTests(DatasetMaker, ImportExportBase):
         self.assertEqual(len(data["images"]), 2)
         self.assertEqual(len(data["annotations"]), 2)
 
-    def test_annotation_export_requires_membership(self):
+    def test_annotation_export_requires_creator_access(self):
         ds = self.make_dataset()
         res = self.as_user(self.other).get(reverse("dataset-export", args=[ds.id]), {"include_images": "false"})
         self.assertEqual(res.status_code, 404)
@@ -500,17 +487,13 @@ class AnnotationImportTests(DatasetMaker, ImportExportBase):
             ds, doc([], [{"image_file_name": "a.png", "kind": "face", "bbox": [0, 0, 5, 5]}])).json()
         self.assertEqual(body["status"], "failed")
 
-    def test_reviewer_cannot_import_but_annotator_can(self):
+    def test_only_task_creator_can_import_annotations(self):
         ds = self.make_dataset()
-        rev = User.objects.create_user("rev@example.com", "pw-12345-x")
-        ann = User.objects.create_user("ann@example.com", "pw-12345-x")
-        add_member(ds, rev, "reviewer")
-        add_member(ds, ann, "annotator")
         payload = self.exported(ds)
-        self.assertEqual(self.post_annotations(ds, payload, client=self.as_user(rev)).status_code, 403)
-        self.assertEqual(self.post_annotations(ds, payload, client=self.as_user(ann)).status_code, 200)
+        self.assertEqual(self.post_annotations(ds, payload, client=self.as_user(self.other)).status_code, 404)
+        self.assertEqual(self.post_annotations(ds, payload, client=self.client).status_code, 200)
 
-    def test_non_member_gets_404_and_bad_inputs_400(self):
+    def test_outsider_gets_404_and_bad_inputs_400(self):
         ds = self.make_dataset()
         self.assertEqual(self.post_annotations(ds, {}, client=self.as_user(self.other)).status_code, 404)
         self.assertEqual(self.post_annotations(ds, self.exported(ds), mode="wipe").status_code, 400)

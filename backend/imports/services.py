@@ -35,7 +35,7 @@ from django.db import transaction
 from PIL import Image as PILImage
 
 from datasets import repo
-from datasets.constants import BatchStatus, Kind, Review
+from datasets.constants import BatchStatus, Kind
 from datasets.job_services import refresh_job_status
 from store import objects
 from store.db import new_id, now
@@ -642,7 +642,6 @@ def _upload_media(zf, analysis: Analysis, dataset_id: str, user_id: int, batch_i
     so the caller can delete them if anything fails later.
     """
     store = get_store()
-    labeled = {a.image_path for a in analysis.annotations}
     media, by_path = [], {}
     total = len(analysis.images) or 1
     for i, plan in enumerate(analysis.images):
@@ -658,7 +657,6 @@ def _upload_media(zf, analysis: Analysis, dataset_id: str, user_id: int, batch_i
             "original_filename": plan.filename[:255], "width": plan.width, "height": plan.height,
             "mime_type": plan.mime_type, "size_bytes": plan.size_bytes, "sha256": plan.sha256,
             "storage": objects.storage_ref(key), "job_id": None,
-            "review_status": Review.PENDING if plan.path in labeled else Review.UNLABELED,
             "uploaded_by": user_id, "import_batch_id": batch_id, "created_at": t,
         })
         by_path[plan.path] = media_id
@@ -968,7 +966,6 @@ def import_annotations(dataset: dict, user_id: int, raw: bytes | None, mode: str
             deleted = repo.delete_annotations(ids)
         if fresh:
             repo.insert_annotations(fresh)
-        repo.sync_review_status(ids)
         repo.touch(dataset["_id"])
     if job is not None:
         refresh_job_status(job["_id"])

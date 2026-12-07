@@ -6,7 +6,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from datasets import repo
-from datasets.constants import Review, Role
 from datasets.job_services import refresh_job_status
 from imports.services import annotation_snapshot_key, write_annotation_snapshots
 from store.db import now
@@ -28,9 +27,9 @@ def _media_for(user, media_id):
     return found
 
 
-def _can_edit(media, dataset, role, user_id):
-    return role == Role.OWNER or (media.get("job_id") and repo.get_job(media["job_id"])
-                                  and repo.get_job(media["job_id"])["assignee_id"] == user_id)
+def _can_edit(media, dataset, user_id):
+    job = repo.get_job(media["job_id"]) if media.get("job_id") else None
+    return repo.is_creator(dataset, user_id) or (job is not None and job["assignee_id"] == user_id)
 
 
 def _annotation_data(a):
@@ -45,7 +44,6 @@ def _annotation_data(a):
         "bbox": [a.x1, a.y1, width, height],
         "text_value": a.transcription,
         "transcription": a.transcription,
-        "status": a.status,
         "created_by": a.created_by_id,
         "created_at": a.created_at,
         "updated_at": a.updated_at,
@@ -58,7 +56,7 @@ def _image_summary(media, dataset, user_id):
 
     job = repo.get_job(media["job_id"]) if media.get("job_id") else None
     counts = repo.annotation_counts([media["_id"]])
-    return _image_json(media, job, repo.role_of(dataset, user_id), user_id, counts)
+    return _image_json(media, job, dataset, user_id, counts)
 
 
 def _validate_one(data, media, dataset):
@@ -97,12 +95,10 @@ def _new_doc(media, dataset, values, bbox, user_id, index, timestamp):
 
 def _persist(media, dataset, docs):
     ids = [media["_id"]]
-    status = Review.PENDING if docs else Review.UNLABELED
     with transaction.atomic():
         repo.delete_annotations(ids)
         if docs:
             repo.insert_annotations(docs)
-        repo.set_review_status(ids, status)
         repo.touch(dataset["_id"])
     refresh_job_status(media.get("job_id"))
     write_annotation_snapshots([media])
@@ -123,14 +119,12 @@ class ImageAnnotationListCreateView(APIView):
     @extend_schema(request=AnnotationWriteSerializer, responses={201: AnnotationReadSerializer})
     def post(self, request, image_id):
         media, dataset = _media_for(request.user, image_id)
-        role = repo.role_of(dataset, request.user.id)
-        if not _can_edit(media, dataset, role, request.user.id):
+        if not _can_edit(media, dataset, request.user.id):
             return Response({"error": {"code": "permission_denied", "message": "You cannot annotate this image."}}, status=403)
         values, bbox = _validate_one(request.data, media, dataset)
         doc = _new_doc(media, dataset, values, bbox, request.user.id,
                        Annotation.objects.filter(media_id=media["_id"]).count() + 1, now())
         repo.insert_annotations([doc])
-        repo.set_review_status([media["_id"]], Review.PENDING)
         repo.touch(dataset["_id"])
         write_annotation_snapshots([media])
         annotation = Annotation.objects.get(pk=doc["_id"])
@@ -139,8 +133,7 @@ class ImageAnnotationListCreateView(APIView):
     @extend_schema(request=ReplaceAnnotationsSerializer, responses=ImageAnnotationsResponseSerializer)
     def put(self, request, image_id):
         media, dataset = _media_for(request.user, image_id)
-        role = repo.role_of(dataset, request.user.id)
-        if not _can_edit(media, dataset, role, request.user.id):
+        if not _can_edit(media, dataset, request.user.id):
             return Response({"error": {"code": "permission_denied", "message": "You cannot annotate this image."}}, status=403)
         raw = request.data.get("annotations")
         if not isinstance(raw, list):
@@ -180,8 +173,7 @@ class AnnotationDetailView(APIView):
         if annotation is None:
             raise Http404
         media, dataset = _media_for(request.user, annotation.media_id)
-        role = repo.role_of(dataset, request.user.id)
-        return annotation, media, dataset, role
+        return annotation, media, dataset
 
     @extend_schema(responses=AnnotationReadSerializer)
     def get(self, request, annotation_id):
@@ -190,8 +182,8 @@ class AnnotationDetailView(APIView):
 
     @extend_schema(request=AnnotationWriteSerializer, responses=AnnotationReadSerializer)
     def patch(self, request, annotation_id):
-        annotation, media, dataset, role = self._get(request, annotation_id)
-        if not _can_edit(media, dataset, role, request.user.id):
+        annotation, media, dataset = self._get(request, annotation_id)
+        if not _can_edit(media, dataset, request.user.id):
             return Response(status=403)
         current = _annotation_data(annotation)
         payload = {**current, **request.data}
@@ -212,12 +204,11 @@ class AnnotationDetailView(APIView):
 
     @extend_schema(responses={204: None})
     def delete(self, request, annotation_id):
-        annotation, media, dataset, role = self._get(request, annotation_id)
-        if not _can_edit(media, dataset, role, request.user.id):
+        annotation, media, dataset = self._get(request, annotation_id)
+        if not _can_edit(media, dataset, request.user.id):
             return Response(status=403)
         annotation.delete()
         remaining = Annotation.objects.filter(media_id=media["_id"]).exists()
-        repo.set_review_status([media["_id"]], Review.PENDING if remaining else Review.UNLABELED)
         repo.touch(dataset["_id"])
         delete_quietly([annotation_snapshot_key(dataset["_id"], media["_id"])])
         if remaining:

@@ -6,7 +6,7 @@ STORAGE_DIR like the images of an imported dataset. So images uploaded here show
 in the task's jobs, the editor and every export.
 
 * GET  - any member of the task; images in upload order.
-* POST - multipart ``files`` (one or more JPG / PNG); owner or annotator (not reviewer).
+* POST - multipart ``files`` (one or more JPG / PNG); task creator only.
   All files are checked first; nothing is stored unless every file is a valid image.
 """
 
@@ -21,7 +21,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from datasets import repo
-from datasets.constants import Review, Role
 from imports import services
 from store import objects
 from store.db import new_id, now
@@ -66,8 +65,8 @@ class TaskImageUploadView(APIView):
         task = _task(request, task_id)
         if task is None:
             return _error(404, "task_not_found", TASK_404)
-        if repo.role_of(task, request.user.id) not in (Role.OWNER, Role.ANNOTATOR):
-            return _error(403, "permission_denied", "Reviewer không được thêm ảnh vào task.")
+        if not repo.is_creator(task, request.user.id):
+            return _error(403, "permission_denied", "Chỉ người tạo task mới thêm ảnh trực tiếp vào task.")
 
         form = ImageUploadSerializer(data={"files": request.FILES.getlist("files")})
         form.is_valid(raise_exception=True)
@@ -101,7 +100,7 @@ class TaskImageUploadView(APIView):
                     "original_filename": name.replace("\\", "/").rsplit("/", 1)[-1][:255] or "image",
                     "width": width, "height": height, "mime_type": mime, "size_bytes": len(data),
                     "sha256": hashlib.sha256(data).hexdigest(), "storage": objects.storage_ref(key),
-                    "job_id": None, "review_status": Review.UNLABELED, "uploaded_by": request.user.id,
+                    "job_id": None, "uploaded_by": request.user.id,
                     "import_batch_id": None, "created_at": t,
                 })
             with transaction.atomic():

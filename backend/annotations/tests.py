@@ -8,7 +8,6 @@ from PIL import Image
 from rest_framework.test import APITestCase
 
 from datasets import repo
-from datasets.constants import Role
 from imports.services import annotation_snapshot_key
 from store import objects
 
@@ -57,8 +56,6 @@ class TaskJobAnnotationFlowTests(APITestCase):
         job_response = self.client.post("/api/v1/jobs/", {
             "dataset": task["id"],
             "assignee": self.worker.id,
-            "stage": "worker",
-            "status": "in_progress",
             "quantity": 1,
         }, format="json")
         self.assertEqual(job_response.status_code, 201, job_response.data)
@@ -169,7 +166,7 @@ class TaskJobAnnotationFlowTests(APITestCase):
         self.assertEqual(response.data["shape_type"], "polygon")
         self.assertEqual(len(response.data["points"]), 3)
 
-    def test_non_assignee_member_cannot_annotate_and_nonmember_cannot_read(self):
+    def test_unassigned_account_cannot_access_task_images(self):
         task = self.create_task("Permissions task")
         uploaded = self.client.post(
             f"/api/v1/tasks/{task['id']}/images/",
@@ -182,20 +179,14 @@ class TaskJobAnnotationFlowTests(APITestCase):
         }, format="json")
         self.assertEqual(job.status_code, 201, job.data)
 
-        annotator = User.objects.create_user(email="other-annotator@example.com", password="Pass-12345")
-        repo.add_member(task["id"], annotator.id, Role.ANNOTATOR, self.owner.id)
-        self.client.force_authenticate(annotator)
-        forbidden = self.client.post(
+        outsider = User.objects.create_user(email="outsider@example.com", password="Pass-12345")
+        self.client.force_authenticate(outsider)
+        hidden = self.client.post(
             f"/api/v1/images/{image['id']}/annotations/",
             {"kind": "face", "points": [[10, 10], [30, 30]]},
             format="json",
         )
-        self.assertEqual(forbidden.status_code, 403, forbidden.data)
-
-        outsider = User.objects.create_user(email="outsider@example.com", password="Pass-12345")
-        self.client.force_authenticate(outsider)
-        hidden = self.client.get(f"/api/v1/images/{image['id']}/annotations/")
-        self.assertEqual(hidden.status_code, 404)
+        self.assertEqual(hidden.status_code, 404, hidden.data)
 
     def test_task_job_annotation_flow_uses_local_storage(self):
         with tempfile.TemporaryDirectory() as storage_dir, override_settings(

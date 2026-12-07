@@ -12,7 +12,7 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
-from .constants import JobStatus, Review, Role, Stage
+from .constants import JobStatus
 
 
 def image_upload_to(instance, filename):
@@ -43,23 +43,6 @@ class Dataset(models.Model):
         return self.name
 
 
-class DatasetMember(models.Model):
-    """Who may see a task and with which role (owner / annotator / reviewer)."""
-
-    ROLE_CHOICES = [(r, r) for r in Role.values]
-
-    dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="members")
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="dataset_members")
-    role = models.CharField(max_length=20, choices=ROLE_CHOICES)
-    added_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
-                                 related_name="+")
-    added_at = models.DateTimeField(default=timezone.now)
-
-    class Meta:
-        db_table = "dataset_members"
-        constraints = [models.UniqueConstraint(fields=["dataset", "user"], name="unique_dataset_member")]
-
-
 class Job(models.Model):
     """A slice (1-100 images) of a task handed to one user."""
 
@@ -68,7 +51,6 @@ class Job(models.Model):
     seq = models.PositiveIntegerField()
     assignee = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="assigned_jobs",
                                  db_comment="Người được giao làm job - worker (accounts_user.id)")
-    stage = models.CharField(max_length=20, choices=[(s, s) for s in Stage.values], default=Stage.WORKER)
     status = models.CharField(max_length=20, choices=[(s, s) for s in JobStatus.values],
                               default=JobStatus.IN_PROGRESS)
     quantity = models.PositiveIntegerField()
@@ -97,8 +79,6 @@ class Media(models.Model):
     sha256 = models.CharField(max_length=64)
     file_path = models.CharField(max_length=500)  # e.g. raw-images/<task_id>/<media_id>.jpg
     job = models.ForeignKey(Job, on_delete=models.SET_NULL, null=True, blank=True, related_name="media")
-    review_status = models.CharField(max_length=20, choices=[(s, s) for s in Review.values],
-                                     default=Review.UNLABELED)
     uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     import_batch_id = models.CharField(max_length=36, null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(default=timezone.now)
@@ -107,5 +87,4 @@ class Media(models.Model):
         db_table = "media"
         indexes = [
             models.Index(fields=["dataset", "order"], name="media_dataset_order_idx"),
-            models.Index(fields=["job", "review_status"], name="media_job_review_idx"),
         ]

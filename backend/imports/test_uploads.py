@@ -8,7 +8,6 @@ from rest_framework.test import APIClient
 
 from accounts.models import User
 from datasets import repo
-from datasets.constants import Role
 from store.objects import get_store
 
 from .models import BackgroundRequest, Upload
@@ -120,14 +119,13 @@ class ChunkedUploadTests(TestCase):
         r = other.patch(reverse("upload-detail", args=[uid]), data=b"1", content_type=OCTET, HTTP_UPLOAD_OFFSET="0")
         self.assertEqual(r.status_code, 404)
 
-    def test_reviewer_cannot_upload(self):
-        rev = User.objects.create_user("rev@example.com", "pw-12345-x")
-        repo.add_member(self.pid, rev.id, Role.REVIEWER, self.user.id)
+    def test_unassigned_account_cannot_start_task_upload(self):
         c = APIClient()
-        c.force_authenticate(rev)
+        outsider = User.objects.create_user("stranger@example.com", "pw-12345-x")
+        c.force_authenticate(outsider)
         r = c.post(reverse("task-dataset-upload", args=[self.pid]), HTTP_UPLOAD_LENGTH="10",
                    HTTP_UPLOAD_METADATA=meta("a.zip"))
-        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.status_code, 404)
 
     def test_cancel_and_task_delete_remove_files(self):
         uid = self.create(10).json()["id"]

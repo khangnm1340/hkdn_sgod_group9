@@ -1,4 +1,4 @@
-"""Jobs Management / Job views / editor / review tests (synthetic images only)."""
+"""Job assignment and annotation tests (synthetic images only)."""
 
 import hashlib
 import io
@@ -45,18 +45,12 @@ class JobTestBase(TestCase):
         Media.objects.create(
             id=media_id, dataset_id=self.dataset_id, order=order, original_filename=name, width=w, height=h,
             mime_type="image/png", size_bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
-            file_path=key, review_status="unlabeled", uploaded_by=self.owner,
+            file_path=key, uploaded_by=self.owner,
         )
         return media_id
 
     def media(self, media_id):
         return repo.get_media(media_id)
-
-    def add_member(self, user, role):
-        repo.add_member(self.dataset_id, user.id, role, None)
-
-    def role(self, user):
-        return repo.role_of(repo.get_dataset(self.dataset_id), user.id)
 
     @staticmethod
     def as_user(user):
@@ -65,8 +59,7 @@ class JobTestBase(TestCase):
         return c
 
     def create_job(self, quantity=2, client=None, **extra):
-        body = {"dataset": self.dataset_id, "assignee": self.worker.id, "stage": "worker",
-                "status": "in_progress", "quantity": quantity, **extra}
+        body = {"dataset": self.dataset_id, "assignee": self.worker.id, "quantity": quantity, **extra}
         return (client or self.client).post(reverse("job-list"), body, format="json")
 
 
@@ -80,8 +73,6 @@ class CreateJobTests(JobTestBase):
         self.assertEqual((body["worker"]["email"], body["created_by"]["email"]), ("worker@example.com", "owner@example.com"))
         assigned = [m["_id"] for m in repo.media_list(self.dataset_id, job_id=body["id"])]
         self.assertEqual(assigned, self.images[:2])
-        # assignee becomes an annotator of the task
-        self.assertEqual(self.role(self.worker), "annotator")
 
     def test_jobs_never_share_images_and_numbers_increase(self):
         self.create_job(2)
@@ -105,8 +96,8 @@ class CreateJobTests(JobTestBase):
         res = self.create_job(1)
         self.assertIn("không còn ảnh", res.json()["error"]["message"])
 
-    def test_only_owner_creates_and_outsiders_get_404(self):
-        self.add_member(self.worker, "annotator")
+    def test_only_task_creator_creates_jobs_and_outsiders_get_404(self):
+        self.create_job(1)  # the worker now has access through an assigned job
         self.assertEqual(self.create_job(1, client=self.as_user(self.worker)).status_code, 403)
         self.assertEqual(self.create_job(1, client=self.as_user(self.other)).status_code, 404)
 
@@ -122,32 +113,31 @@ class JobListAndStatusTests(JobTestBase):
         self.job_id = self.create_job(2).json()["id"]
 
     def test_list_filter_and_visibility(self):
+        other_job = self.create_job(1, assignee=self.other.id).json()["id"]
         other_ds = repo.create_dataset("Other", "", self.other.id)
-        self.assertEqual(len(self.client.get(reverse("job-list")).json()), 1)
+        self.assertEqual(len(self.client.get(reverse("job-list")).json()), 2)
         self.assertEqual(len(self.client.get(reverse("job-list"), {"dataset": other_ds["_id"]}).json()), 0)
-        self.assertEqual(len(self.as_user(self.other).get(reverse("job-list")).json()), 0)
-        self.assertEqual(self.as_user(self.other).get(reverse("job-detail", args=[self.job_id])).status_code, 404)
+        self.assertEqual(len(self.as_user(self.worker).get(reverse("job-list")).json()), 1)
+        self.assertEqual(self.as_user(self.worker).get(reverse("job-detail", args=[other_job])).status_code, 404)
+        self.assertEqual(len(self.as_user(self.other).get(reverse("job-list")).json()), 1)
 
-    def test_assignee_changes_status_but_not_stage(self):
+    def test_assignee_changes_job_status(self):
         c = self.as_user(self.worker)
-        res = c.patch(reverse("job-detail", args=[self.job_id]), {"status": "rejected"}, format="json")
-        self.assertEqual(res.json()["status"], "rejected")
-        self.assertEqual(c.patch(reverse("job-detail", args=[self.job_id]), {"stage": "reviewer"},
-                                 format="json").status_code, 403)
+        res = c.patch(reverse("job-detail", args=[self.job_id]), {"status": "completed"}, format="json")
+        self.assertEqual(res.json()["status"], "completed")
         self.assertEqual(c.patch(reverse("job-detail", args=[self.job_id]), {"status": "done"},
                                  format="json").status_code, 400)
 
-    def test_other_member_cannot_change_status(self):
-        self.add_member(self.other, "annotator")
+    def test_unassigned_account_cannot_change_status(self):
         res = self.as_user(self.other).patch(reverse("job-detail", args=[self.job_id]),
                                              {"status": "completed"}, format="json")
-        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.status_code, 404)
 
     def test_job_images_and_file(self):
         body = self.client.get(reverse("job-images", args=[self.job_id])).json()
         self.assertEqual([r["original_filename"] for r in body["results"]], ["street-001.png", "street-002.png"])
         first = body["results"][0]
-        self.assertEqual((first["review_status"], first["ocr_count"], first["face_count"]), ("unlabeled", 0, 0))
+        self.assertEqual((first["ocr_count"], first["face_count"]), (0, 0))
         res = self.client.get(reverse("image-file", args=[first["id"]]))
         self.assertEqual((res.status_code, res["Content-Type"]), (200, "image/png"))
         self.assertEqual(self.as_user(self.other).get(reverse("image-file", args=[first["id"]])).status_code, 404)
@@ -157,7 +147,7 @@ class JobListAndStatusTests(JobTestBase):
         self.assertEqual(emails, ["other@example.com", "owner@example.com", "worker@example.com"])
 
 
-class EditorAndReviewTests(JobTestBase):
+class EditorTests(JobTestBase):
     def setUp(self):
         super().setUp()
         self.job_id = self.create_job(2).json()["id"]
@@ -167,14 +157,12 @@ class EditorAndReviewTests(JobTestBase):
         return (client or self.as_user(self.worker)).put(
             reverse("image-annotations", args=[self.img]), {"annotations": anns}, format="json")
 
-    def test_assignee_saves_boxes_and_image_becomes_pending(self):
+    def test_assignee_saves_and_replaces_annotations(self):
         res = self.save([{"kind": "ocr", "bbox": [10, 5, 40, 20], "transcription": "STOP"},
                          {"kind": "face", "bbox": [60, 10, 30, 40]}])
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(len(res.json()["annotations"]), 2)
         self.assertEqual(res.json()["image"]["id"], str(self.img))
-        self.assertEqual(res.json()["image"]["review_status"], "pending")
-        self.assertEqual(self.media(self.img)["review_status"], "pending")
         # saving again replaces, it does not duplicate
         self.save([{"kind": "face", "bbox": [1, 1, 5, 5]}])
         self.assertEqual(Annotation.objects.filter(media_id=self.img).count(), 1)
@@ -187,26 +175,8 @@ class EditorAndReviewTests(JobTestBase):
         self.assertEqual(codes, ["bbox_out_of_bounds", "missing_transcription"])
         self.assertEqual(Annotation.objects.filter(media_id=self.img).count(), 1)
 
-    def test_non_assignee_annotator_cannot_edit(self):
-        self.add_member(self.other, "annotator")
-        self.assertEqual(self.save([], client=self.as_user(self.other)).status_code, 403)
-
-    def test_worker_cannot_review_owner_can_and_job_completes(self):
-        url = reverse("image-review", args=[self.img])
-        self.assertEqual(self.as_user(self.worker).post(url, {"decision": "approved"}, format="json").status_code, 403)
-        for img in repo.media_list(self.dataset_id, job_id=self.job_id):
-            res = self.client.post(reverse("image-review", args=[img["_id"]]), {"decision": "approved"}, format="json")
-            self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json()["job_status"], "completed")
-        # an edit after approval re-opens the job
-        self.save([{"kind": "face", "bbox": [1, 1, 5, 5]}])
-        self.assertEqual(repo.get_job(self.job_id)["status"], "in_progress")
-
-    def test_reviewer_stage_assignee_can_review(self):
-        repo.update_job(self.job_id, stage="reviewer")
-        res = self.as_user(self.worker).post(reverse("image-review", args=[self.img]),
-                                             {"decision": "rejected"}, format="json")
-        self.assertEqual(res.json()["review_status"], "rejected")
+    def test_unassigned_account_cannot_edit(self):
+        self.assertEqual(self.save([], client=self.as_user(self.other)).status_code, 404)
 
     def test_owner_deletes_image_and_its_annotations(self):
         self.save([{"kind": "face", "bbox": [1, 1, 5, 5]}])
@@ -237,7 +207,6 @@ class JobImportExportTests(JobTestBase):
                                                   {"file": f, "mode": "merge"}, format="multipart").json()
         ok = upload("street-001.png")
         self.assertEqual((ok["status"], ok["added"]), ("imported", 1))
-        self.assertEqual(Media.objects.get(original_filename="street-001.png").review_status, "pending")
         bad = upload("street-005.png")  # belongs to the task but not to this job
         self.assertEqual(bad["status"], "failed")
         self.assertIn("job này", bad["errors"][0]["message"])
