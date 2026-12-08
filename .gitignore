@@ -20,3 +20,6 @@ backend/staticfiles/
 # Editor
 .idea/
 .vscode/
+
+.agents/
+AGENTS.md
