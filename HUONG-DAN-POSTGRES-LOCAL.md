@@ -74,7 +74,7 @@ Không được chuyển tự động. Cách đơn giản: trước khi đổi, 
 
 ## File đã đổi
 
-- Mới: `datasets/models.py`, `annotations/models.py`, `imports/models.py` (các bảng) và migration `datasets/0004_postgres_tables`, `annotations/0003_postgres_table`, `imports/0003_postgres_tables`. Thêm `store/db.py`.
+- Mới: `datasets/models.py`, `annotations/models.py`, `imports/models.py` (các bảng) và migration `0001_initial` của `datasets`, `annotations`, `imports` (đã bỏ bước MongoDB cũ). Thêm `store/db.py`.
 - Viết lại bằng Django ORM: `datasets/repo.py`, `datasets/job_services.py`, `imports/rq.py`.
 - Sửa chỗ đọc/ghi dữ liệu trong `datasets/views.py`, `datasets/job_views.py`, `imports/services.py`, `imports/views.py`, `imports/project_views.py`, `config/exceptions.py`, `diagnose_import`.
 - `store/objects.py`: chỉ còn lưu file local (và bộ nhớ cho test).
@@ -91,7 +91,7 @@ Không được chuyển tự động. Cách đơn giản: trước khi đổi, 
 | `jobs.created_by_id` | người tạo job |
 | `jobs.assignee_id` | người được giao làm job (**worker**) |
 
-Các cột có chú thích (comment) hiện trong pgAdmin, do migration `datasets/0005_creator_worker_comments` thêm vào.
+Các cột có chú thích (comment) hiện trong pgAdmin, có sẵn trong migration `datasets/0001_initial`.
 API trả thêm `created_by_user` (project) và `worker`, `created_by` (job), mỗi cái dạng `{id, email, name}`.
 Giao diện: thẻ project hiện *Created by …*; thẻ job và trang Job hiện *Worker: … · Created by: …*.
 

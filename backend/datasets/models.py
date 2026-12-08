@@ -15,12 +15,6 @@ from django.utils import timezone
 from .constants import JobStatus, Review, Role, Stage
 
 
-def image_upload_to(instance, filename):
-    """Kept only because migration 0001_initial references it; no longer used."""
-    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "bin"
-    return f"datasets/{instance.dataset_id}/images/{instance.id}.{ext}"
-
-
 class Dataset(models.Model):
     """A project ("Projects" page). ``labels`` = [{name, shape, color}] (small config, kept as JSON)."""
 

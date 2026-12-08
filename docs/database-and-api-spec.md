@@ -4,7 +4,7 @@
 **Status:** Draft for team review  
 **Stack:** React + TypeScript · Django + Django REST Framework · PostgreSQL · local file storage
 
-> **Update 29/11/2026.** Storage now runs on **MongoDB (datasets, media metadata, annotations, jobs, import batches) + MinIO (image files, staged ZIPs)**; PostgreSQL/SQLite keeps only Django users, sessions and admin. The image editor renders with **Three.js**. The relational tables of sections 3 and 12.1 were dropped by migrations; the REST contract (sections 4-5, 10, 12) is unchanged. Section 11 is the storage design and 11.11 says what is implemented.
+> **Update 08/12/2026.** All data is in **PostgreSQL** and all files in the local folder `backend/storage/` (MongoDB and MinIO were removed). Each app has one migration `0001_initial`. The image editor renders with **Three.js**. Section 11 is the storage design.
 
 
 This document defines the first implementation contract for the platform. It is intentionally a modular monolith: one Django backend, one React frontend, one PostgreSQL database, and one local media-storage volume. It does not require microservices or a task queue for the first milestone.
@@ -868,10 +868,9 @@ Not implemented: custom labels in Create Project (the model fixes `ocr` and `fac
 
 ## 11. Storage architecture: PostgreSQL + local file storage
 
-(Earlier versions used MongoDB + MinIO; from 30/11/2026 everything is back in PostgreSQL and
-files are kept on the local disk. Migrations: `datasets/0004_postgres_tables`,
-`annotations/0003_postgres_table`, `imports/0003_postgres_tables`. Old MongoDB data is not copied:
-re-import the projects.)
+(Earlier versions used MongoDB + MinIO; now everything is in PostgreSQL and files are kept on
+the local disk. Migrations: one `0001_initial` per app (`datasets`, `annotations`, `imports`);
+the old chain with the MongoDB step was removed, so an old local database must be recreated.)
 
 ### 11.1 Responsibilities
 
@@ -924,7 +923,7 @@ Deleting a project deletes its rows in every table (`ON DELETE CASCADE`); the AP
 
 A **job** is a slice of 1 to 100 images of one dataset handed to one user. Jobs never share images: creating a job locks the dataset row and assigns the oldest images that have no job yet.
 
-### 12.1 Data model additions (migration `datasets/0002_jobs`)
+### 12.1 Data model additions (jobs)
 
 | Model | Field | Notes |
 |---|---|---|
@@ -990,7 +989,7 @@ import và export không trả kết quả ngay mà tạo **request** chạy n�
 | Trạng thái | `GET /requests/{rq_id}/`, `GET /requests/` | `{status: queued\|started\|finished\|failed, progress 0..1, message, operation, result_url, result_id, report, expiry_date}` |
 | Tải kết quả | `GET /tasks/{id}/dataset/download/?rq_id=` (= `result_url`) | ZIP; 410 khi hết hạn |
 
-Lưu trữ: collection MongoDB `requests`; file upload tạm `staging/{rq_id}.zip` (xóa khi xong), file export `exports/{rq_id}.zip` (giữ `REQUESTS_EXPIRY_HOURS`, mặc định 24h) trên MinIO.
+Lưu trữ: bảng PostgreSQL `requests`; file upload tạm `raw-images/staging/` (xóa khi xong), file export `exports/{rq_id}.zip` (giữ `REQUESTS_EXPIRY_HOURS`, mặc định 24h) trong `backend/storage/`.
 Worker: thread pool trong tiến trình Django (`REQUESTS_WORKERS`, mặc định 2); CVAT dùng RQ + Redis. Request đang chạy sẽ mất nếu tắt server.
 
 Quy tắc import (giống CVAT): mọi label trong tệp phải có trong project, nếu không request `failed` với lỗi `unknown_label` và không ghi gì. Label `face` → khung khuôn mặt, label khác → vùng chữ OCR. Ảnh được **thêm** vào project (thứ tự tiếp nối), lỗi giữa chừng thì xóa sạch phần đã ghi.

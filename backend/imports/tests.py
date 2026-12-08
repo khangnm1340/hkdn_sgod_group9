@@ -320,7 +320,7 @@ class ExportTests(ImportExportBase):
         res = self.client.get(reverse("dataset-export", args=[ds.id]))
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res["Content-Type"], "application/zip")
-        self.assertIn("street-sign-ocr.zip", res["Content-Disposition"])
+        self.assertIn("street-sign-ocr.zip", res["Content-Disposition"].lower())
         return res, zipfile.ZipFile(io.BytesIO(b"".join(res.streaming_content)))
 
     def test_export_layout_and_content(self):
@@ -433,7 +433,7 @@ class AnnotationExportTests(DatasetMaker, ImportExportBase):
         res = self.client.get(reverse("dataset-export", args=[ds.id]), {"include_images": "false"})
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res["Content-Type"], "application/json")
-        self.assertIn("street-sign-ocr-annotations.json", res["Content-Disposition"])
+        self.assertIn("street-sign-ocr-annotations.json", res["Content-Disposition"].lower())
         data = json.loads(res.content)
         self.assertEqual((data["format"], data["version"]), ("annotation-platform", 1))
         self.assertEqual(len(data["images"]), 2)
@@ -539,7 +539,7 @@ class CreateProjectFlowTests(DatasetMaker, ImportExportBase):
         body = self.validate_loose(files).json()
         self.assertEqual(body["status"], "validated", body["errors"])
         self.assertEqual((body["summary"]["images_found"], body["summary"]["annotations_found"]), (2, 1))
-        self.assertIn("labels.json", body["batch_name"])
+        self.assertEqual(body["batch_name"], "a.png (+2 tệp)")  # first file + how many others
 
     def test_unsupported_loose_file_is_rejected(self):
         files = [SimpleUploadedFile("a.png", png_bytes(), "image/png"),

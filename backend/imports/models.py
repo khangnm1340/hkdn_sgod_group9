@@ -7,11 +7,6 @@ from django.db import models
 from django.utils import timezone
 
 
-def staging_upload_to(instance, filename):
-    """Kept only because migration 0001_initial references it; no longer used."""
-    return f"staging/{instance.id}.zip"
-
-
 class ImportBatch(models.Model):
     """"Create Project" import: a validated ZIP waiting for confirmation (POST /imports/…)."""
 

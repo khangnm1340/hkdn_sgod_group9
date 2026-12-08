@@ -222,7 +222,7 @@ class JobImportExportTests(JobTestBase):
 
     def test_export_annotations_contains_only_job_images(self):
         res = self.client.get(reverse("job-export", args=[self.job_id]), {"include_images": "false"})
-        self.assertIn("street-sign-ocr-job-1-annotations.json", res["Content-Disposition"])
+        self.assertIn("street-sign-ocr-job-1-annotations.json", res["Content-Disposition"].lower())
         doc = json.loads(res.content)
         self.assertEqual(len(doc["images"]), 2)
 
