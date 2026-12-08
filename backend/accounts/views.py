@@ -506,11 +506,12 @@ class EmailResendView(APIView):
         serializer = EmailResendSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data["email"].lower().strip()
+        from allauth.account.models import EmailAddress
         from django.contrib.auth import get_user_model
 
         User = get_user_model()
-        user = User.objects.filter(email__iexact=email, is_active=True, email_verified=False).first()
-        if user:
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        if user and not EmailAddress.objects.filter(user=user, email__iexact=user.email, verified=True).exists():
             _send_verification_email(user)
         return Response(
             {"detail": "Nếu email tồn tại và chưa xác thực, hệ thống đã gửi lại liên kết xác thực."},

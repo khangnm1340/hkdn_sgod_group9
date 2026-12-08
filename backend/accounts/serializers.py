@@ -99,6 +99,7 @@ class UserSelfSerializer(serializers.ModelSerializer):
     """Serializer for the authenticated user's own profile."""
 
     groups = serializers.SerializerMethodField()
+    email_verified = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -135,6 +136,19 @@ class UserSelfSerializer(serializers.ModelSerializer):
             list[str]: Danh sách tên các nhóm mà người dùng thuộc về.
         """
         return list(obj.groups.values_list("name", flat=True))
+
+    def get_email_verified(self, obj: Any) -> bool:
+        """Kiểm tra trạng thái xác thực email từ bảng ``EmailAddress`` của allauth.
+
+        Args:
+            obj: Đối tượng ``User`` đang được serialize.
+
+        Returns:
+            bool: ``True`` nếu email đã được xác thực trong ``EmailAddress``.
+        """
+        from allauth.account.models import EmailAddress
+
+        return EmailAddress.objects.filter(user=obj, email__iexact=obj.email, verified=True).exists()
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -273,18 +287,22 @@ class EmailVerifySerializer(serializers.Serializer):
         return attrs
 
     def save(self, **kwargs: Any) -> Any:
-        """Đánh dấu email của người dùng là đã xác thực.
+        """Đánh dấu email của người dùng là đã xác thực trong bảng ``EmailAddress``.
 
         Args:
             **kwargs: Tham số tùy chọn không sử dụng.
 
         Returns:
-            User: Đối tượng ``User`` sau khi cập nhật ``email_verified=True``.
+            User: Đối tượng ``User`` đã xác thực email.
         """
+        from allauth.account.models import EmailAddress
+
         user = self.validated_data["user"]
-        if not user.email_verified:
-            user.email_verified = True
-            user.save(update_fields=["email_verified"])
+        EmailAddress.objects.update_or_create(
+            user=user,
+            email=user.email,
+            defaults={"verified": True, "primary": True},
+        )
         return user
 
 
