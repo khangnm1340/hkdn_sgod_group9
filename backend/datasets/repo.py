@@ -1,19 +1,17 @@
-"""Data access for projects (datasets), images (media), annotations and jobs.
+"""Data access for projects (datasets), members, images (media), annotations and jobs.
 
 Storage: PostgreSQL through the Django ORM (models: datasets.models, annotations.models).
 The rest of the code works with plain dicts ("documents") built by the ``*_doc``
 functions below, so views and services do not depend on the ORM:
 
-dataset     {_id, name, description, labels, created_by, created_at, updated_at, job_seq, media_seq}
+dataset     {_id, name, description, labels, created_by, created_at, updated_at,
+             members:[{user_id, role, added_by, added_at}], job_seq, media_seq}
 media       {_id, dataset_id, order, original_filename, width, height, mime_type, size_bytes,
              sha256, storage:{folder, path}, job_id, review_status, uploaded_by, import_batch_id, created_at}
 annotation  {_id, dataset_id, media_id, n, kind, label, x1, y1, x2, y2, transcription,
              status, review:{by, at}|None, version, source, import_batch_id,
              created_by, updated_by, created_at, updated_at}
 job         {_id, dataset_id, seq, assignee_id, stage, status, quantity, created_by, created_at, updated_at}
-
-There are no member roles: ``created_by`` is the owner of a project, and a user given a
-job (``assignee_id``) may open the project and work on that job (is_owner / can_edit / can_review).
 
 Ids are UUID strings; user ids are the integer keys of the User table.
 Coordinates are pixels with three decimals, origin at the top-left corner.
@@ -30,8 +28,8 @@ from annotations.models import Annotation
 from store.db import as_uuid, new_id, now
 from store.objects import key_of, storage_ref
 
-from .constants import Kind, Review, Stage
-from .models import Dataset, Job, Media
+from .constants import Kind, Review, Role
+from .models import Dataset, DatasetMember, Job, Media
 
 _UNSET = object()
 
@@ -111,11 +109,14 @@ def clean_labels(raw) -> tuple[list[dict] | None, str | None]:
 # ---------------------------------------------------------------- dict <-> row
 
 
-def dataset_doc(d: Dataset) -> dict:
+def dataset_doc(d: Dataset, members=None) -> dict:
+    members = list(d.members.all()) if members is None else members
     return {
         "_id": str(d.id), "name": d.name, "description": d.description,
         "labels": d.labels if d.labels is not None else None,
         "created_by": d.created_by_id, "created_at": d.created_at, "updated_at": d.updated_at,
+        "members": [{"user_id": m.user_id, "role": m.role, "added_by": m.added_by_id, "added_at": m.added_at}
+                    for m in sorted(members, key=lambda m: (m.added_at, m.pk))],
         "job_seq": d.job_seq, "media_seq": d.media_seq,
     }
 
@@ -178,46 +179,46 @@ def _annotation_row(doc: dict) -> Annotation:
 
 def create_dataset(name: str, description: str, owner_id: int, labels: list[dict] | None = None,
                    media_count: int = 0, dataset_id: str | None = None) -> dict:
-    """Insert a project owned by ``owner_id`` (created_by); returns its document."""
+    """Insert a project with its owner; returns its document."""
     t = now()
-    d = Dataset.objects.create(
-        id=dataset_id or new_id(), name=name, description=description,
-        labels=labels if labels is not None else [dict(lbl) for lbl in DEFAULT_LABELS],
-        created_by_id=owner_id, created_at=t, updated_at=t, media_seq=media_count,
-    )
-    return dataset_doc(d)
+    with transaction.atomic():
+        d = Dataset.objects.create(
+            id=dataset_id or new_id(), name=name, description=description,
+            labels=labels if labels is not None else [dict(lbl) for lbl in DEFAULT_LABELS],
+            created_by_id=owner_id, created_at=t, updated_at=t, media_seq=media_count,
+        )
+        m = DatasetMember.objects.create(dataset=d, user_id=owner_id, role=Role.OWNER, added_at=t)
+    return dataset_doc(d, [m])
 
 
-def is_owner(dataset: dict | None, user_id: int) -> bool:
-    """The owner of a project is the user who created it."""
-    return dataset is not None and dataset["created_by"] == user_id
-
-
-def _visible(user_id: int):
-    """Projects a user may open: the ones they own and the ones where they were given a job."""
-    return Q(created_by_id=user_id) | Q(jobs__assignee_id=user_id)
+def role_of(dataset: dict, user_id: int) -> str | None:
+    for m in dataset.get("members", []):
+        if m["user_id"] == user_id:
+            return m["role"]
+    return None
 
 
 def datasets_for(user_id: int, search: str | None = None) -> list[dict]:
-    qs = Dataset.objects.filter(_visible(user_id))
+    qs = Dataset.objects.filter(members__user_id=user_id)
     if search and search.strip():
         qs = qs.filter(name__icontains=search.strip())
-    return [dataset_doc(d) for d in qs.order_by("-created_at", "id").distinct()]
+    qs = qs.prefetch_related("members").order_by("-created_at", "id").distinct()
+    return [dataset_doc(d) for d in qs]
 
 
 def get_dataset(dataset_id) -> dict | None:
     """The project whatever the user (background workers, admin commands)."""
     pk = as_uuid(dataset_id)
-    d = Dataset.objects.filter(pk=pk).first() if pk else None
+    d = Dataset.objects.prefetch_related("members").filter(pk=pk).first() if pk else None
     return dataset_doc(d) if d else None
 
 
 def dataset_for(user_id: int, dataset_id) -> dict | None:
-    """The project if ``user_id`` owns it or was given a job in it, else None (callers answer 404)."""
+    """The dataset if ``user_id`` is a member, else None (callers answer 404)."""
     pk = as_uuid(dataset_id)
     if pk is None:
         return None
-    d = Dataset.objects.filter(Q(pk=pk) & _visible(user_id)).distinct().first()
+    d = Dataset.objects.prefetch_related("members").filter(pk=pk, members__user_id=user_id).first()
     return dataset_doc(d) if d else None
 
 
@@ -236,6 +237,12 @@ def dataset_stats(dataset_ids: list[str]) -> dict[str, dict]:
     for row in Job.objects.filter(dataset_id__in=dataset_ids).values("dataset_id").annotate(n=Count("id")):
         stats[str(row["dataset_id"])]["job_count"] = row["n"]
     return stats
+
+
+def add_member(dataset_id: str, user_id: int, role: str, added_by: int | None) -> None:
+    """Add a member unless already present (an existing role is kept)."""
+    DatasetMember.objects.get_or_create(dataset_id=dataset_id, user_id=user_id,
+                                        defaults={"role": role, "added_by_id": added_by, "added_at": now()})
 
 
 def touch(dataset_id: str) -> None:
@@ -268,7 +275,7 @@ def reserve_media_orders(dataset_id: str, count: int) -> int:
 
 
 def delete_dataset(dataset_id: str) -> None:
-    """Remove the project row; images, annotations, jobs, batches and requests follow (CASCADE)."""
+    """Remove the project row; members, images, annotations, jobs, batches and requests follow (CASCADE)."""
     Dataset.objects.filter(pk=dataset_id).delete()
 
 
@@ -295,17 +302,12 @@ def get_media(media_id) -> dict | None:
 
 
 def media_for(user_id: int, media_id) -> tuple[dict, dict] | None:
-    """(media, dataset) if the user owns the project or the image is in a job given to them, else None."""
+    """(media, dataset) if the user is a member of the media's dataset, else None."""
     media = get_media(media_id)
     if media is None:
         return None
-    dataset = get_dataset(media["dataset_id"])
-    if dataset is None:
-        return None
-    if is_owner(dataset, user_id):
-        return media, dataset
-    job = get_job(media["job_id"]) if media["job_id"] else None
-    return (media, dataset) if job is not None and job["assignee_id"] == user_id else None
+    dataset = dataset_for(user_id, media["dataset_id"])
+    return (media, dataset) if dataset is not None else None
 
 
 def insert_media(docs: list[dict]) -> None:
@@ -400,29 +402,14 @@ def annotation_key(media_id: str, a: dict) -> tuple:
 # ---------------------------------------------------------------- jobs
 
 
-def can_edit(job: dict | None, dataset: dict, user_id: int) -> bool:
-    """Change boxes of an image: the project owner, or the user the image's job is given to."""
-    return is_owner(dataset, user_id) or (job is not None and job["assignee_id"] == user_id)
-
-
-def can_review(job: dict | None, dataset: dict, user_id: int) -> bool:
-    """Approve / reject an image: the project owner, or the assignee of a job in the reviewer stage."""
-    if is_owner(dataset, user_id):
-        return True
-    return job is not None and job["assignee_id"] == user_id and job["stage"] == Stage.REVIEWER
-
-
 def jobs_for(user_id: int, dataset_id: str | None = None) -> list[tuple[dict, dict]]:
-    """(job, dataset) pairs the user may see, newest first: every job of the projects they own,
-    and the jobs given to them in other projects."""
-    qs = Job.objects.filter(Q(dataset__created_by_id=user_id) | Q(assignee_id=user_id))
+    """(job, dataset) pairs of every dataset the user belongs to, newest job first."""
+    datasets = {d["_id"]: d for d in datasets_for(user_id)}
     if dataset_id is not None:
-        pk = as_uuid(dataset_id)
-        if pk is None:
-            return []
-        qs = qs.filter(dataset_id=pk)
-    jobs = list(qs.order_by("-created_at", "-seq"))
-    datasets = {str(d.id): dataset_doc(d) for d in Dataset.objects.filter(pk__in={j.dataset_id for j in jobs})}
+        datasets = {k: v for k, v in datasets.items() if k == str(dataset_id)}
+    if not datasets:
+        return []
+    jobs = Job.objects.filter(dataset_id__in=list(datasets)).order_by("-created_at", "-seq")
     return [(job_doc(j), datasets[str(j.dataset_id)]) for j in jobs]
 
 
@@ -433,14 +420,11 @@ def get_job(job_id) -> dict | None:
 
 
 def job_for(user_id: int, job_id) -> tuple[dict, dict] | None:
-    """(job, dataset) if the user owns the project or the job is given to them, else None."""
     job = get_job(job_id)
     if job is None:
         return None
-    dataset = get_dataset(job["dataset_id"])
-    if dataset is None or not (is_owner(dataset, user_id) or job["assignee_id"] == user_id):
-        return None
-    return job, dataset
+    dataset = dataset_for(user_id, job["dataset_id"])
+    return (job, dataset) if dataset is not None else None
 
 
 def update_job(job_id: str, **changes) -> None:

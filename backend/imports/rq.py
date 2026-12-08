@@ -38,6 +38,7 @@ from django.conf import settings
 from django.db import connections, transaction
 
 from datasets import repo
+from datasets.constants import Role
 from store import objects
 from store.db import as_uuid, new_id, now
 from store.objects import delete_quietly, get_store
@@ -397,5 +398,4 @@ def run_export(rq_id: str) -> None:
 
 
 def can_import(dataset: dict, user_id: int) -> bool:
-    """Import into a whole project: its owner only (a job's assignee imports into the job)."""
-    return repo.is_owner(dataset, user_id)
+    return repo.role_of(dataset, user_id) in (Role.OWNER, Role.ANNOTATOR)

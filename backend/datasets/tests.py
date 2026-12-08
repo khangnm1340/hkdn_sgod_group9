@@ -52,8 +52,11 @@ class JobTestBase(TestCase):
     def media(self, media_id):
         return repo.get_media(media_id)
 
-    def sees_project(self, user):
-        return repo.dataset_for(user.id, self.dataset_id) is not None
+    def add_member(self, user, role):
+        repo.add_member(self.dataset_id, user.id, role, None)
+
+    def role(self, user):
+        return repo.role_of(repo.get_dataset(self.dataset_id), user.id)
 
     @staticmethod
     def as_user(user):
@@ -77,9 +80,8 @@ class CreateJobTests(JobTestBase):
         self.assertEqual((body["worker"]["email"], body["created_by"]["email"]), ("worker@example.com", "owner@example.com"))
         assigned = [m["_id"] for m in repo.media_list(self.dataset_id, job_id=body["id"])]
         self.assertEqual(assigned, self.images[:2])
-        # no roles: being given a job is what lets the worker open the project
-        self.assertTrue(self.sees_project(self.worker))
-        self.assertFalse(self.sees_project(self.other))
+        # assignee becomes an annotator of the project
+        self.assertEqual(self.role(self.worker), "annotator")
 
     def test_jobs_never_share_images_and_numbers_increase(self):
         self.create_job(2)
@@ -104,7 +106,7 @@ class CreateJobTests(JobTestBase):
         self.assertIn("không còn ảnh", res.json()["error"]["message"])
 
     def test_only_owner_creates_and_outsiders_get_404(self):
-        self.create_job(1)  # the worker now sees the project, but still cannot create jobs
+        self.add_member(self.worker, "annotator")
         self.assertEqual(self.create_job(1, client=self.as_user(self.worker)).status_code, 403)
         self.assertEqual(self.create_job(1, client=self.as_user(self.other)).status_code, 404)
 
@@ -135,12 +137,11 @@ class JobListAndStatusTests(JobTestBase):
         self.assertEqual(c.patch(reverse("job-detail", args=[self.job_id]), {"status": "done"},
                                  format="json").status_code, 400)
 
-    def test_assignee_of_another_job_cannot_see_this_job(self):
-        self.create_job(1, assignee=self.other.id)  # other works in the same project, on another job
+    def test_other_member_cannot_change_status(self):
+        self.add_member(self.other, "annotator")
         res = self.as_user(self.other).patch(reverse("job-detail", args=[self.job_id]),
                                              {"status": "completed"}, format="json")
-        self.assertEqual(res.status_code, 404)
-        self.assertEqual(len(self.as_user(self.other).get(reverse("job-list")).json()), 1)
+        self.assertEqual(res.status_code, 403)
 
     def test_job_images_and_file(self):
         body = self.client.get(reverse("job-images", args=[self.job_id])).json()
@@ -184,9 +185,9 @@ class EditorAndReviewTests(JobTestBase):
         self.assertEqual(codes, ["bbox_out_of_bounds", "missing_transcription"])
         self.assertEqual(Annotation.objects.filter(media_id=self.img).count(), 1)
 
-    def test_assignee_of_another_job_cannot_edit(self):
-        self.create_job(1, assignee=self.other.id)
-        self.assertEqual(self.save([], client=self.as_user(self.other)).status_code, 404)
+    def test_non_assignee_annotator_cannot_edit(self):
+        self.add_member(self.other, "annotator")
+        self.assertEqual(self.save([], client=self.as_user(self.other)).status_code, 403)
 
     def test_worker_cannot_review_owner_can_and_job_completes(self):
         url = reverse("image-review", args=[self.img])

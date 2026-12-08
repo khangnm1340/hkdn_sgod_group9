@@ -5,7 +5,7 @@ from django.db import transaction
 from store.db import now
 
 from . import repo
-from .constants import JobStatus, Review
+from .constants import JobStatus, Review, Role
 from .models import Dataset, Job, Media
 
 
@@ -22,7 +22,7 @@ def create_job(dataset: dict, creator_id: int, assignee_id: int, stage: str, sta
 
     Runs in one transaction and locks the project row first, so two jobs
     created at the same moment are serialized and never receive the same
-    image. Being given a job is what lets the assignee open the project (there are no roles).
+    image. The assignee becomes an annotator of the dataset if not a member.
     """
     dataset_id = dataset["_id"]
     with transaction.atomic():
@@ -39,6 +39,7 @@ def create_job(dataset: dict, creator_id: int, assignee_id: int, stage: str, sta
                                  status=status, quantity=quantity, created_by_id=creator_id,
                                  created_at=t, updated_at=t)
         Media.objects.filter(pk__in=free_ids).update(job=job)
+        repo.add_member(dataset_id, assignee_id, Role.ANNOTATOR, creator_id)
     return repo.job_doc(job)
 
 

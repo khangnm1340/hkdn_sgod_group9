@@ -8,7 +8,7 @@ The project is being developed as a modular monolith: one React frontend, one Dj
 
 ## Storage and quick start (current)
 
-All data lives in **PostgreSQL** (users, projects, image metadata, annotations, jobs, import batches, background import/export requests) and every file in a **local folder** `backend/storage/` (original images, staged import ZIPs, a JSON copy of each image's annotations, export ZIPs). No MongoDB or MinIO is needed. The image editor uses **Three.js**. Details: `docs/database-and-api-spec.md` section 11.
+All data lives in **PostgreSQL** (users, projects, members, image metadata, annotations, jobs, import batches, background import/export requests) and every file in a **local folder** `backend/storage/` (original images, staged import ZIPs, a JSON copy of each image's annotations, export ZIPs). No MongoDB or MinIO is needed. The image editor uses **Three.js**. Details: `docs/database-and-api-spec.md` section 11.
 
 ```bash
 cp .env.example .env                      # PowerShell: copy .env.example .env
@@ -80,7 +80,7 @@ The first release focuses on reliable human annotation workflows. Automated OCR 
 
 - User registration/login and authenticated API access.
 - Dataset creation and dataset membership management.
-- Permissions without roles: the project owner manages the project; a user given a job works on (or reviews) that job.
+- Role-based permissions for dataset owners, annotators, and reviewers.
 - Image upload and image metadata management.
 - Browser-based annotation editor for OCR regions and face boxes.
 - Create, retrieve, edit, and delete annotations.

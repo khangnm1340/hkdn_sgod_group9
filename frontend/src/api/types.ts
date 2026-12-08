@@ -1,3 +1,4 @@
+export type Role = 'owner' | 'annotator' | 'reviewer'
 
 export interface User {
   id: number | string
@@ -17,8 +18,7 @@ export interface Dataset {
   id: string
   name: string
   description: string
-  /** The signed-in user owns the project (no roles: others only see it through a job given to them). */
-  is_owner: boolean
+  current_user_role: Role
   image_count: number
   annotation_count: number
   total_size_bytes: number
@@ -113,8 +113,7 @@ export interface Job {
   approved_count: number
   created_at: string
   updated_at: string
-  /** The signed-in user owns the job's project. */
-  is_owner: boolean
+  current_user_role: Role
   /** Owner of the project: may create jobs, delete images. */
   can_manage: boolean
   /** Owner or assignee: may change status, edit and import annotations. */

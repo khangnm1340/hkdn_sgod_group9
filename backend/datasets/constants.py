@@ -1,14 +1,17 @@
-"""Enumerations shared by the database models and the API.
-
-There are no member roles: the project owner manages a project, and a user given a job
-works on that job (see datasets.repo.is_owner / can_edit / can_review).
-"""
+"""Enumerations shared by the database models and the API."""
 
 
 class Kind:
     OCR = "ocr"
     FACE = "face"
     values = (OCR, FACE)
+
+
+class Role:
+    OWNER = "owner"
+    ANNOTATOR = "annotator"
+    REVIEWER = "reviewer"
+    values = (OWNER, ANNOTATOR, REVIEWER)
 
 
 class Review:

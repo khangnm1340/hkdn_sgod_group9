@@ -17,7 +17,6 @@ from django.test import TestCase
 from accounts.models import User
 from datasets import repo
 from annotations.models import Annotation
-from datasets.job_services import create_job
 from datasets.models import Dataset, Media
 from imports.models import ImportBatch
 from store.db import now
@@ -38,9 +37,8 @@ def media_count(ds):
     return Media.objects.filter(dataset_id=ds.id).count()
 
 
-def give_job(ds, user, quantity=1):
-    """No roles: a user sees a project only when the owner gives them a job in it."""
-    return create_job(ds.doc, ds.doc["created_by"], user.id, "worker", "in_progress", quantity)
+def add_member(ds, user, role):
+    repo.add_member(ds.id, user.id, role, None)
 
 
 def box(a):
@@ -245,7 +243,7 @@ class ConfirmTests(ImportExportBase):
         self.assertEqual(res.status_code, 201)
         self.assertEqual(res.json()["image_count"], 2)
         ds = ds_named("Street Sign OCR")
-        self.assertTrue(repo.is_owner(ds.doc, self.user.id))
+        self.assertEqual(repo.role_of(ds.doc, self.user.id), "owner")
         self.assertEqual(media_count(ds), 2)
         ocr = repo.annotation_doc(Annotation.objects.filter(kind="ocr").first())
         self.assertEqual(ocr["transcription"], "Xin chào – 你好")
@@ -370,13 +368,14 @@ class ExportTests(ImportExportBase):
         outsider.force_authenticate(self.other)
         self.assertEqual(outsider.get(reverse("dataset-export", args=[ds.id])).status_code, 404)
 
-    def test_only_owner_exports_the_whole_project(self):
+    def test_every_role_can_export(self):
         ds = self.import_good()
-        u = User.objects.create_user("worker@example.com", "pw-12345-x")
-        give_job(ds, u)  # the worker sees the project now, but exports only their job (/jobs/{id}/export/)
-        c = APIClient()
-        c.force_authenticate(u)
-        self.assertEqual(c.get(reverse("dataset-export", args=[ds.id])).status_code, 403)
+        for role in ("annotator", "reviewer"):
+            u = User.objects.create_user(f"{role}@example.com", "pw-12345-x")
+            add_member(ds, u, role)
+            c = APIClient()
+            c.force_authenticate(u)
+            self.assertEqual(c.get(reverse("dataset-export", args=[ds.id])).status_code, 200)
 
     @override_settings(EXPORT_MAX_BYTES=10)
     def test_export_size_limit(self):
@@ -399,7 +398,7 @@ class DatasetListTests(ImportExportBase):
         body = self.client.get(reverse("dataset-list")).json()
         self.assertEqual(body["count"], 1)
         row = body["results"][0]
-        self.assertEqual((row["name"], row["image_count"], row["is_owner"]), ("Mine", 2, True))
+        self.assertEqual((row["name"], row["image_count"], row["current_user_role"]), ("Mine", 2, "owner"))
         self.assertGreater(row["total_size_bytes"], 0)
 
 
@@ -440,7 +439,7 @@ class AnnotationExportTests(DatasetMaker, ImportExportBase):
         self.assertEqual(len(data["images"]), 2)
         self.assertEqual(len(data["annotations"]), 2)
 
-    def test_annotation_export_requires_access(self):
+    def test_annotation_export_requires_membership(self):
         ds = self.make_dataset()
         res = self.as_user(self.other).get(reverse("dataset-export", args=[ds.id]), {"include_images": "false"})
         self.assertEqual(res.status_code, 404)
@@ -501,13 +500,15 @@ class AnnotationImportTests(DatasetMaker, ImportExportBase):
             ds, doc([], [{"image_file_name": "a.png", "kind": "face", "bbox": [0, 0, 5, 5]}])).json()
         self.assertEqual(body["status"], "failed")
 
-    def test_job_assignee_cannot_import_for_the_whole_project(self):
+    def test_reviewer_cannot_import_but_annotator_can(self):
         ds = self.make_dataset()
-        worker = User.objects.create_user("worker@example.com", "pw-12345-x")
-        give_job(ds, worker)
+        rev = User.objects.create_user("rev@example.com", "pw-12345-x")
+        ann = User.objects.create_user("ann@example.com", "pw-12345-x")
+        add_member(ds, rev, "reviewer")
+        add_member(ds, ann, "annotator")
         payload = self.exported(ds)
-        self.assertEqual(self.post_annotations(ds, payload, client=self.as_user(worker)).status_code, 403)
-        self.assertEqual(self.post_annotations(ds, payload).status_code, 200)
+        self.assertEqual(self.post_annotations(ds, payload, client=self.as_user(rev)).status_code, 403)
+        self.assertEqual(self.post_annotations(ds, payload, client=self.as_user(ann)).status_code, 200)
 
     def test_non_member_gets_404_and_bad_inputs_400(self):
         ds = self.make_dataset()

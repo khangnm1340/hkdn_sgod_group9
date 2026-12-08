@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import User
 from datasets import repo
-from datasets.models import Job
+from datasets.constants import Role
 from store.objects import get_store
 
 from .models import BackgroundRequest, Upload
@@ -120,10 +120,9 @@ class ChunkedUploadTests(TestCase):
         r = other.patch(reverse("upload-detail", args=[uid]), data=b"1", content_type=OCTET, HTTP_UPLOAD_OFFSET="0")
         self.assertEqual(r.status_code, 404)
 
-    def test_job_assignee_cannot_upload(self):
+    def test_reviewer_cannot_upload(self):
         rev = User.objects.create_user("rev@example.com", "pw-12345-x")
-        Job.objects.create(dataset_id=self.pid, seq=Job.objects.filter(dataset_id=self.pid).count() + 1, assignee=rev,
-                           quantity=1, created_by_id=self.user.id)  # no roles: a job lets the user see the project
+        repo.add_member(self.pid, rev.id, Role.REVIEWER, self.user.id)
         c = APIClient()
         c.force_authenticate(rev)
         r = c.post(reverse("task-dataset-upload", args=[self.pid]), HTTP_UPLOAD_LENGTH="10",

@@ -53,12 +53,12 @@ export default function ProjectsPage() {
           </div>
           <div className="project-side">
             <button type="button" className="btn outline" onClick={() => navigate(`/jobs?project=${d.id}`)}>Open Jobs</button>
-            {d.is_owner && (
-              <>
-                <button type="button" className="btn" onClick={() => setDialog({ kind: 'import', dataset: d })}>Import dataset</button>
-                <button type="button" className="btn" onClick={() => setDialog({ kind: 'export', dataset: d })}>Export dataset</button>
-                <button type="button" className="btn danger" onClick={() => setDialog({ kind: 'delete', dataset: d })}>Delete</button>
-              </>
+            {d.current_user_role !== 'reviewer' && (
+              <button type="button" className="btn" onClick={() => setDialog({ kind: 'import', dataset: d })}>Import dataset</button>
+            )}
+            <button type="button" className="btn" onClick={() => setDialog({ kind: 'export', dataset: d })}>Export dataset</button>
+            {d.current_user_role === 'owner' && (
+              <button type="button" className="btn danger" onClick={() => setDialog({ kind: 'delete', dataset: d })}>Delete</button>
             )}
           </div>
         </article>

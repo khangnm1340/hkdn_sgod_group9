@@ -4,7 +4,7 @@
 **Status:** Draft for team review  
 **Stack:** React + TypeScript · Django + Django REST Framework · PostgreSQL · local file storage
 
-> **Update 08/12/2026.** All data is in **PostgreSQL** and all files in the local folder `backend/storage/` (MongoDB and MinIO were removed). Each app has one migration `0001_initial` for its current tables. There are no member roles (section 12.2). The image editor renders with **Three.js**. Section 11 is the storage design.
+> **Update 29/11/2026.** Storage now runs on **MongoDB (datasets, media metadata, annotations, jobs, import batches) + MinIO (image files, staged ZIPs)**; PostgreSQL/SQLite keeps only Django users, sessions and admin. The image editor renders with **Three.js**. The relational tables of sections 3 and 12.1 were dropped by migrations; the REST contract (sections 4-5, 10, 12) is unchanged. Section 11 is the storage design and 11.11 says what is implemented.
 
 
 This document defines the first implementation contract for the platform. It is intentionally a modular monolith: one Django backend, one React frontend, one PostgreSQL database, and one local media-storage volume. It does not require microservices or a task queue for the first milestone.
@@ -37,7 +37,7 @@ This document defines the first implementation contract for the platform. It is 
 1. This proposal uses **rectangular bounding boxes** for both OCR and face annotations.
 2. It proposes a small, versioned JSON format named `annotation-platform` for import/export. It is not COCO or ICDAR. Add a COCO/ICDAR adapter if the course dataset requires one.
 3. OCR transcription may be an empty string while work is in progress. Face annotations have no transcription.
-4. ~~Dataset roles are `owner`, `annotator`, and `reviewer`.~~ Removed: there are no roles. The project owner (`created_by`) manages the project; a user given a job works on that job (section 12.2).
+4. Dataset roles are `owner`, `annotator`, and `reviewer`.
 5. New accounts may self-register in a closed/demo environment; disable public registration and provision accounts through an administrator for a restricted deployment.
 
 ---
@@ -114,9 +114,7 @@ Do not build a second password system. Use Django's built-in password hashing an
 
 A dataset is the container for images and dataset membership. The creator is automatically added as an `owner` in `DatasetMembership` in the same database transaction that creates the dataset.
 
-### 3.3 DatasetMembership (removed)
-
-> **Đã bỏ:** không còn role (owner / annotator / reviewer) và bảng `dataset_members`. Owner của project là `datasets.created_by`; người được giao job (`jobs.assignee_id`) mở được project và làm trong job của mình. Xem mục 12.2.
+### 3.3 DatasetMembership
 
 This joins users to datasets and defines what each user can do.
 
@@ -378,7 +376,7 @@ Create dataset response:
   "created_by": "7d5d7774-1a89-4d1b-9c1e-5e54853eb1d6",
   "created_at": "2026-11-15T10:00:00Z",
   "updated_at": "2026-11-15T10:00:00Z",
-  "is_owner": true,
+  "current_user_role": "owner",
   "image_count": 0,
   "annotation_count": 0,
   "total_size_bytes": 0
@@ -649,7 +647,7 @@ Expired, unconfirmed staged ZIPs are removed the next time the same user calls `
 
 For v1, export synchronously and return `application/zip`. Include all original images and one `annotations.json` file using the format in section 6. Add a configured size limit; introduce background export jobs only if real usage requires them.
 
-`?include_images=false` returns only `annotations.json` (`application/json`, filename `<dataset-slug>-annotations.json`) and has no size limit; the default (`true`) returns the ZIP. Responses for the ZIP: `200` ZIP with `Content-Disposition: attachment; filename="<dataset-slug>.zip"`; `401` unauthenticated; `404` when the dataset does not exist **or the user is not a member** (existence is not leaked); `413 export_too_large` when the original images exceed `EXPORT_MAX_MB`. Only the project owner exports the whole project (`403` otherwise); an assignee exports their job from `/jobs/{id}/export/`.
+`?include_images=false` returns only `annotations.json` (`application/json`, filename `<dataset-slug>-annotations.json`) and has no size limit; the default (`true`) returns the ZIP. Responses for the ZIP: `200` ZIP with `Content-Disposition: attachment; filename="<dataset-slug>.zip"`; `401` unauthenticated; `404` when the dataset does not exist **or the user is not a member** (existence is not leaked); `413 export_too_large` when the original images exceed `EXPORT_MAX_MB`. Owner, annotator and reviewer may all export.
 
 Image entries are named `images/<image-uuid>_<original-filename>`. Importing an exported ZIP reproduces the same boxes and transcriptions (the re-imported image keeps the `<uuid>_` prefix in its `original_filename`).
 
@@ -730,9 +728,7 @@ These requirements are part of the contract, not optional frontend behavior:
 
 - A user can log in and retrieve their profile.
 - A user cannot list or retrieve a dataset they do not belong to.
-- A user given a job cannot create jobs, delete the project, delete images, or import / export the whole project.
-- A job's assignee reviews only when the job is in the `reviewer` stage; the owner can always review.
-- A user who neither owns the project nor has a job in it gets 404.
+- An annotator cannot add members, delete a dataset, or delete images.
 - A reviewer can review annotations but cannot change their geometry.
 - A dataset cannot be left without an owner.
 
@@ -839,7 +835,7 @@ works for small files and scripts.
 | `merge` (default) | Keep existing annotations; add new ones; exact duplicates (same image, kind, box, transcription) are skipped, so re-importing an export is idempotent |
 | `replace` | Delete every annotation of the dataset first, then add the file's annotations |
 
-Rules: project owner only (`403` for a job assignee, `404` for users with no access); an assignee imports into their job with `/jobs/{id}/annotations/import/`. The whole file is validated first with the same rules as ZIP import (box inside the **stored** image size, OCR needs `transcription`, face must not have one, ...); if anything is invalid **nothing is changed**, not even in `replace` mode. Annotation `image_file_name` is matched to an existing image by `images/<image-uuid>_<name>` (our export naming) or, failing that, by original file name when exactly one image has that name; unknown or ambiguous names are errors.
+Rules: owner or annotator only (`403` for reviewer, `404` for non-members). The whole file is validated first with the same rules as ZIP import (box inside the **stored** image size, OCR needs `transcription`, face must not have one, ...); if anything is invalid **nothing is changed**, not even in `replace` mode. Annotation `image_file_name` is matched to an existing image by `images/<image-uuid>_<name>` (our export naming) or, failing that, by original file name when exactly one image has that name; unknown or ambiguous names are errors.
 
 Response `200`:
 
@@ -872,9 +868,10 @@ Not implemented: custom labels in Create Project (the model fixes `ocr` and `fac
 
 ## 11. Storage architecture: PostgreSQL + local file storage
 
-(Earlier versions used MongoDB + MinIO; now everything is in PostgreSQL and files are kept on
-the local disk. Migrations: one `0001_initial` per app (`datasets`, `annotations`, `imports`);
-the old chain with the MongoDB step was removed, so an old local database must be recreated.)
+(Earlier versions used MongoDB + MinIO; from 30/11/2026 everything is back in PostgreSQL and
+files are kept on the local disk. Migrations: `datasets/0004_postgres_tables`,
+`annotations/0003_postgres_table`, `imports/0003_postgres_tables`. Old MongoDB data is not copied:
+re-import the projects.)
 
 ### 11.1 Responsibilities
 
@@ -899,6 +896,7 @@ all tables         images, ZIPs, annotation JSON copies
 | Table (model) | Main columns |
 |---|---|
 | `datasets` (`datasets.Dataset`) | id (uuid), name, description, labels (json: name/shape/color), created_by → user, created_at, updated_at, job_seq, media_seq |
+| `dataset_members` (`DatasetMember`) | dataset → datasets, user → user, role (owner/annotator/reviewer), added_by, added_at; unique (dataset, user) |
 | `media` (`Media`) | id, dataset → datasets, order, original_filename, width, height, mime_type, size_bytes, sha256, **file_path** (path in STORAGE_DIR), job → jobs (null = unassigned), review_status, uploaded_by, import_batch_id, created_at |
 | `annotations` (`annotations.Annotation`) | id, dataset, media → media, n, kind (ocr/face), label, x1, y1, x2, y2, transcription, status, reviewed_by, reviewed_at, version, source, import_batch_id, created_by, updated_by, timestamps |
 | `jobs` (`Job`) | id, dataset, seq (unique per dataset), assignee → user, stage, status, quantity, created_by, timestamps |
@@ -926,7 +924,7 @@ Deleting a project deletes its rows in every table (`ON DELETE CASCADE`); the AP
 
 A **job** is a slice of 1 to 100 images of one dataset handed to one user. Jobs never share images: creating a job locks the dataset row and assigns the oldest images that have no job yet.
 
-### 12.1 Data model additions (jobs)
+### 12.1 Data model additions (migration `datasets/0002_jobs`)
 
 | Model | Field | Notes |
 |---|---|---|
@@ -940,21 +938,19 @@ Review status rules: saving boxes in the editor or importing annotations moves a
 
 | Action | Who |
 |---|---|
-| See the project | its owner, and any user given a job in it (others get 404) |
-| See jobs and their images | the owner sees every job of the project; an assignee sees only their own jobs |
-| Create a job, change its stage or assignee, delete an image, delete the project | project owner |
-| Import / export the whole project | project owner |
-| Change a job's status, edit boxes, import / export annotations of a job | project owner or the job's assignee |
-| Approve / reject an image | project owner, or the assignee of a job whose stage is `reviewer` |
+| See jobs and their images | every member of the dataset (others get 404) |
+| Create a job, change its stage or assignee, delete an image | dataset owner |
+| Change a job's status, edit boxes, import annotations into a job | dataset owner or the job's assignee |
+| Approve / reject an image | dataset owner, a dataset reviewer, or the assignee of a job whose stage is `reviewer` |
 
-There are **no roles** (no `dataset_members` table). Owning the project (`datasets.created_by`) and being the assignee of a job are the only things that decide access; giving a user a job is what lets them open the project.
+The assignee of a new job becomes an `annotator` of the dataset if not yet a member.
 
 ### 12.3 Endpoints
 
 | Method and path | Body / query | Response |
 |---|---|---|
 | `GET /users/?search=` | | active users `[{id, email, name}]` (max 200) for "Select User" |
-| `GET /jobs/?dataset=<id>` | | jobs of the user's datasets, newest first: `id, seq, dataset{id,name}, assignee{id,email,name}, stage, status, quantity, image_count, approved_count, is_owner, can_manage, can_edit, created_at, updated_at` |
+| `GET /jobs/?dataset=<id>` | | jobs of the user's datasets, newest first: `id, seq, dataset{id,name}, assignee{id,email,name}, stage, status, quantity, image_count, approved_count, current_user_role, can_manage, can_edit, created_at, updated_at` |
 | `POST /jobs/` | `{dataset, assignee, stage, status, quantity}` | `201` job; `400 validation_error` (quantity outside 1-100, unknown user...), `400 not_enough_images`, `403` not owner, `404` not a member |
 | `GET /jobs/{id}/` | | job |
 | `PATCH /jobs/{id}/` | `{status}` or (owner) `{stage, assignee}` | job; `400`, `403` |
@@ -994,7 +990,7 @@ import và export không trả kết quả ngay mà tạo **request** chạy n�
 | Trạng thái | `GET /requests/{rq_id}/`, `GET /requests/` | `{status: queued\|started\|finished\|failed, progress 0..1, message, operation, result_url, result_id, report, expiry_date}` |
 | Tải kết quả | `GET /tasks/{id}/dataset/download/?rq_id=` (= `result_url`) | ZIP; 410 khi hết hạn |
 
-Lưu trữ: bảng PostgreSQL `requests`; file upload tạm `raw-images/staging/` (xóa khi xong), file export `exports/{rq_id}.zip` (giữ `REQUESTS_EXPIRY_HOURS`, mặc định 24h) trong `backend/storage/`.
+Lưu trữ: collection MongoDB `requests`; file upload tạm `staging/{rq_id}.zip` (xóa khi xong), file export `exports/{rq_id}.zip` (giữ `REQUESTS_EXPIRY_HOURS`, mặc định 24h) trên MinIO.
 Worker: thread pool trong tiến trình Django (`REQUESTS_WORKERS`, mặc định 2); CVAT dùng RQ + Redis. Request đang chạy sẽ mất nếu tắt server.
 
 Quy tắc import (giống CVAT): mọi label trong tệp phải có trong project, nếu không request `failed` với lỗi `unknown_label` và không ghi gì. Label `face` → khung khuôn mặt, label khác → vùng chữ OCR. Ảnh được **thêm** vào project (thứ tự tiếp nối), lỗi giữa chừng thì xóa sạch phần đã ghi.
