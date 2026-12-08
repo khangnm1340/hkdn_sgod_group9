@@ -1,3 +1,0 @@
-"""
-Access Tokens tests package
-"""
