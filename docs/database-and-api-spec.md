@@ -4,9 +4,6 @@
 **Status:** Draft for team review  
 **Stack:** React + TypeScript · Django + Django REST Framework · PostgreSQL · local file storage
 
-> **Update 08/12/2026.** All data is in **PostgreSQL** and all files in the local folder `backend/storage/` (MongoDB and MinIO were removed). Each app has one migration `0001_initial`. The image editor renders with **Three.js**. Section 11 is the storage design.
-
-
 This document defines the first implementation contract for the platform. It is intentionally a modular monolith: one Django backend, one React frontend, one PostgreSQL database, and one local media-storage volume. It does not require microservices or a task queue for the first milestone.
 
 ---
@@ -377,13 +374,9 @@ Create dataset response:
   "created_at": "2026-11-15T10:00:00Z",
   "updated_at": "2026-11-15T10:00:00Z",
   "current_user_role": "owner",
-  "image_count": 0,
-  "annotation_count": 0,
-  "total_size_bytes": 0
+  "image_count": 0
 }
 ```
-
-`total_size_bytes` is the sum of the dataset's original image sizes (shown as the approximate ZIP size in the export dialog). `annotation_count` feeds the "N images · M annotations" line on the project card. `GET /datasets/?search=<text>` filters by name (case-insensitive contains).
 
 ### 5.3 Dataset membership
 
@@ -595,49 +588,11 @@ Validation response:
   },
   "errors": [],
   "warnings": [],
-  "expires_at": "2026-11-16T10:00:00Z",
-  "batch_name": "street-sign-batch-02.zip",
-  "dataset_name": "Street Sign OCR - Batch 02"
+  "expires_at": "2026-11-16T10:00:00Z"
 }
 ```
 
-Each entry of `errors` / `warnings` is an object, not a bare string:
-
-```json
-{
-  "location": "annotations.json #12",
-  "code": "bbox_out_of_bounds",
-  "message": "Tọa độ bounding box vượt quá kích thước ảnh (x2=2040 > width=1920)."
-}
-```
-
-`location` is the ZIP entry or `annotations.json #<1-based annotation index>`; `code` is stable and machine-readable; `message` is shown to the user. `errors` is capped at 200 entries; `summary.errors_count` always holds the true total.
-
-Outcomes of `POST /imports/validate/`:
-
-| Situation | Response |
-|---|---|
-| Archive is valid | `200`, `status: "validated"`; ZIP kept in staging until `expires_at` |
-| Content problems (missing image, box out of bounds, bad JSON, bad image, unsupported file, ...) | `200`, `status: "failed"`; ZIP is **not** kept; no dataset is created |
-| Archive rejected outright: not a ZIP, unsafe path (`..`, absolute, backslash), encrypted entry, suspicious compression ratio, too many files, over the size limits | `400` with the standard error shape (`code`: `invalid_archive`, `unsafe_path`, `encrypted`, `suspicious_ratio`, `too_many_files`, `too_large`, `archive_too_large`); nothing is stored |
-| Missing/empty `dataset_name`, or neither `file` nor `files` | `400 validation_error` |
-| `files` contains something other than JPG/PNG images and at most one `.json` | `400 unsupported_file` |
-
-The upload is either one ZIP in `file`, or several loose files in `files` (images and/or one annotations `.json`). Loose files are packed server-side into `images/<name>` and `annotations.json` and then validated exactly like a ZIP.
-
-Validation reads ZIP entries through bounded streams and never extracts to disk. Images are decoded with Pillow; only JPEG and PNG are accepted.
-
-`POST /imports/{import_id}/confirm/` accepts an optional JSON body `{ "description": "..." }` (saved on the new dataset), re-validates the staged archive, then creates the dataset, the uploader's `owner` membership, all images and all annotations in one transaction. On any failure nothing is created and written image files are removed.
-
-| Situation | Response |
-|---|---|
-| Success | `201` `{ "dataset": {"id", "name"}, "image_count": 2, "annotation_count": 3 }`; staged ZIP is deleted |
-| Batch `failed` | `400 not_validated` |
-| Batch expired or staged file gone | `400 import_expired` |
-| Already imported | `409 already_imported` |
-| Batch belongs to another user / unknown id | `404` |
-
-Expired, unconfirmed staged ZIPs are removed the next time the same user calls `/imports/validate/`.
+If invalid, return `status: "failed"` with actionable errors, for example a missing image referenced by an annotation or a box outside image boundaries. Confirmation is allowed only for a successfully validated batch. The confirmation endpoint returns the created dataset and its image count.
 
 ### 5.7 Export
 
@@ -646,10 +601,6 @@ Expired, unconfirmed staged ZIPs are removed the next time the same user calls `
 | `GET` | `/datasets/{dataset_id}/export/` | Download dataset ZIP | Dataset member |
 
 For v1, export synchronously and return `application/zip`. Include all original images and one `annotations.json` file using the format in section 6. Add a configured size limit; introduce background export jobs only if real usage requires them.
-
-`?include_images=false` returns only `annotations.json` (`application/json`, filename `<dataset-slug>-annotations.json`) and has no size limit; the default (`true`) returns the ZIP. Responses for the ZIP: `200` ZIP with `Content-Disposition: attachment; filename="<dataset-slug>.zip"`; `401` unauthenticated; `404` when the dataset does not exist **or the user is not a member** (existence is not leaked); `413 export_too_large` when the original images exceed `EXPORT_MAX_MB`. Owner, annotator and reviewer may all export.
-
-Image entries are named `images/<image-uuid>_<original-filename>`. Importing an exported ZIP reproduces the same boxes and transcriptions (the re-imported image keeps the `<uuid>_` prefix in its `original_filename`).
 
 ---
 
@@ -769,246 +720,3 @@ Implement one complete vertical slice at a time:
 
 Do not build OCR/face model inference, microservices, Kubernetes, or background workers before this workflow works reliably.
 
-
----
-
-## 10. Implementation notes - import/export slice
-
-### Configuration (environment variables)
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `IMPORT_MAX_ZIP_MB` | 25600 (25 GB) | Max uploaded file (ZIP or image), like CVAT `TUS_MAX_FILE_SIZE` |
-| `IMPORT_MAX_TOTAL_MB` | 51200 (50 GB) | Max total decoded bytes per ZIP (zip bomb guard) |
-| `IMPORT_MAX_IMAGE_MB` | 100 | Max single image size |
-| `IMPORT_MAX_JSON_MB` | 512 | Max `annotations.json` / XML size |
-| `IMPORT_MAX_FILES` | 100000 | Max entries in a ZIP |
-| `IMPORT_MAX_RATIO` | 200 | Max per-entry compression ratio |
-| `IMPORT_MAX_IMAGE_SIDE` | 20000 | Max image width/height in pixels |
-| `IMPORT_EXPIRY_HOURS` | 24 | Lifetime of a validated, unconfirmed batch |
-| `EXPORT_MAX_MB` | 0 | Max original-image bytes in one export; 0 = no limit (CVAT has none) |
-| `UPLOAD_CHUNK_MAX_MB` | 100 | Max body of one chunk (`PATCH /uploads/{id}/`); the web UI sends 16 MB |
-| `UPLOAD_EXPIRY_HOURS` | 72 | Unfinished chunked uploads are deleted after this (CVAT keeps temp files 3 days) |
-| `REQUESTS_TIMEOUT_HOURS` | 4 | A queued/started import or export older than this is marked failed (CVAT: 4h) |
-
-### Chunked uploads (CVAT-style TUS)
-
-Big dataset files are sent in chunks, so any size up to `IMPORT_MAX_ZIP_MB` works and a dropped
-connection only costs the current chunk (`backend/imports/uploads.py`, table `uploads`):
-
-| Step | Request | Response |
-|---|---|---|
-| 1. Create | `POST /tasks/{id}/dataset/uploads/` with `Tus-Resumable: 1.0.0`, `Upload-Length: <bytes>`, `Upload-Metadata: filename <base64>` | `201`, `Location: /api/v1/uploads/{upload_id}/`, body `{id, offset: 0, length}`; `413` over the limit; `507` disk too small |
-| 2. Send chunks | `PATCH /uploads/{upload_id}/` with `Upload-Offset: <bytes on server>`, `Content-Type: application/offset+octet-stream`, body = chunk | `204` + `Upload-Offset`; `409` + real `Upload-Offset` when the client is out of sync |
-| 3. Resume | `HEAD` or `GET /uploads/{upload_id}/` | current `offset` / `length` |
-| 4. Import | `POST /tasks/{id}/dataset/import/?format=…&upload_id=…` | `202 {rq_id}`; `409 upload_incomplete` before the last byte |
-| Cancel | `DELETE /uploads/{upload_id}/` | `204` |
-
-The bytes go to `storage/raw-images/staging/uploads/{upload_id}.upload`; the import request takes
-the file over (no copy) and deletes it when it ends. Multipart `file` on the import endpoint still
-works for small files and scripts.
-
-### Request control and formats added after CVAT (imports/rq.py, imports/formats.py)
-
-| Feature | API / setting | Behaviour |
-|---|---|---|
-| Cancel | `POST /requests/{rq_id}/cancel/` | `queued` → never runs (staged file deleted); `started` → stops at its next progress step and rolls back. Response = the request (`status: failed`, message "Đã hủy theo yêu cầu."); `409 not_cancellable` once finished/failed; `404` for another user's request. Every request JSON carries `cancellable`. |
-| Restart | `REQUESTS_FAIL_ON_RESTART` (True) | First `/requests/` call of a new backend process marks queued/started requests created before it as failed. Assumes one backend process. |
-| Export reuse | `EXPORT_REUSE` (True) | Same owner, target, format and `save_images`, finished after the project's `updated_at`, no import running, ZIP still stored with > 1 h left → `200 {rq_id, reused: true}` instead of `202`. Reviews and label changes also bump `updated_at`. |
-| ICDAR Localization 1.0 | import + export | `text_localization/<subset>/gt_<image stem>.txt`; lines `x1,y1,x2,y2,"text"` (ICDAR 2013) or 8 corner values + text (ICDAR 2015, read as the bounding box). Label "text", remapped to the project's first OCR label. Export writes OCR boxes only. |
-| WiderFace 1.0 | import + export | `WIDER_<subset>/images/…` + `wider_face_split/wider_face_<subset>_bbx_gt.txt` (path, count, `x y w h …` per face; zero-size boxes skipped with a warning). Export writes face boxes only. |
-
-### Added endpoints (read-only part of 5.1/5.2 needed by the UI)
-
-`POST /auth/token/`, `POST /auth/token/refresh/`, `GET|PATCH /auth/me/`, `GET /datasets/`, `GET /datasets/{id}/`. Dataset create/update/delete, members, image upload and annotation CRUD are still to be implemented (see section 9).
-
-### Frontend routes
-
-`/login` and `/projects` (everything else redirects to `/projects`). Import and export run in dialogs on the Projects page; see the CVAT-style section below.
-
-### Annotation-only import (CVAT-style "Import annotations")
-
-`POST /datasets/{dataset_id}/annotations/import/` - multipart: `file` (annotations.json, format `annotation-platform` v1) and `mode`.
-
-| `mode` | Behaviour |
-|---|---|
-| `merge` (default) | Keep existing annotations; add new ones; exact duplicates (same image, kind, box, transcription) are skipped, so re-importing an export is idempotent |
-| `replace` | Delete every annotation of the dataset first, then add the file's annotations |
-
-Rules: owner or annotator only (`403` for reviewer, `404` for non-members). The whole file is validated first with the same rules as ZIP import (box inside the **stored** image size, OCR needs `transcription`, face must not have one, ...); if anything is invalid **nothing is changed**, not even in `replace` mode. Annotation `image_file_name` is matched to an existing image by `images/<image-uuid>_<name>` (our export naming) or, failing that, by original file name when exactly one image has that name; unknown or ambiguous names are errors.
-
-Response `200`:
-
-```json
-{
-  "status": "imported",
-  "mode": "merge",
-  "summary": { "annotations_found": 3, "ocr_regions": 2, "face_regions": 1, "errors_count": 0 },
-  "errors": [],
-  "added": 1,
-  "skipped_duplicates": 2,
-  "deleted": 0
-}
-```
-
-`status` is `"failed"` (with `errors`) when validation fails; `400` is used for malformed requests (missing file, bad `mode`, oversized file).
-
-### Frontend (CVAT-style, matches the Projects / Create Project designs)
-
-| UI | Behaviour |
-|---|---|
-| Projects page (`/projects`) | Search by name, project cards with `N images · M annotations`, `+ Create Project`, `Export ZIP`, `Import annotations` (hidden for reviewers) |
-| Create New Project dialog | Name, description and Import File (ZIP, several images and/or one `.json`) -> validate -> Import Validation Report -> Confirm Import |
-| Export dialog | "Include images" checked = ZIP; unchecked = `annotations.json` only |
-| Import annotations dialog | `.json` file + Keep existing / Replace existing |
-
-Not implemented: custom labels in Create Project (the model fixes `ocr` and `face`), Jobs (create, assign, status) and per-job import/export; the Jobs screens would reuse the same dialogs once a Job model exists.
-
----
-
-## 11. Storage architecture: PostgreSQL + local file storage
-
-(Earlier versions used MongoDB + MinIO; now everything is in PostgreSQL and files are kept on
-the local disk. Migrations: one `0001_initial` per app (`datasets`, `annotations`, `imports`);
-the old chain with the MongoDB step was removed, so an old local database must be recreated.)
-
-### 11.1 Responsibilities
-
-| Store | Holds | Does not hold |
-|---|---|---|
-| PostgreSQL (`DATABASE_URL`) | users, projects, members, image metadata, annotations, jobs, import batches, import/export requests | file bytes |
-| Local folder (`STORAGE_DIR`, default `backend/storage/`) | original images, staged import ZIPs, a JSON copy of each image's annotations, export ZIPs | anything queried by the app |
-
-```
-Frontend (TypeScript + Three.js)
-        |
-     Django API (JWT)
-        |
-   +----+-------------+
-   |                  |
-PostgreSQL         backend/storage/
-all tables         images, ZIPs, annotation JSON copies
-```
-
-### 11.2 Tables
-
-| Table (model) | Main columns |
-|---|---|
-| `datasets` (`datasets.Dataset`) | id (uuid), name, description, labels (json: name/shape/color), created_by → user, created_at, updated_at, job_seq, media_seq |
-| `dataset_members` (`DatasetMember`) | dataset → datasets, user → user, role (owner/annotator/reviewer), added_by, added_at; unique (dataset, user) |
-| `media` (`Media`) | id, dataset → datasets, order, original_filename, width, height, mime_type, size_bytes, sha256, **file_path** (path in STORAGE_DIR), job → jobs (null = unassigned), review_status, uploaded_by, import_batch_id, created_at |
-| `annotations` (`annotations.Annotation`) | id, dataset, media → media, n, kind (ocr/face), label, x1, y1, x2, y2, transcription, status, reviewed_by, reviewed_at, version, source, import_batch_id, created_by, updated_by, timestamps |
-| `jobs` (`Job`) | id, dataset, seq (unique per dataset), assignee → user, stage, status, quantity, created_by, timestamps |
-| `import_batches` (`imports.ImportBatch`) | id, user, dataset_name, original_filename, status, report (json), staged_key, dataset, created_at, expires_at, confirmed_at |
-| `requests` (`imports.BackgroundRequest`) | id (= rq_id), owner, status, progress, message, op_type, target, project → datasets, job_id, format, save_images, filename, created/started/finished/expiry dates, staged_key, result_key, result_id, report (json) |
-
-Deleting a project deletes its rows in every table (`ON DELETE CASCADE`); the API then deletes its files.
-
-### 11.3 File layout (inside STORAGE_DIR)
-
-| Folder | File | Content | Lifecycle |
-|---|---|---|---|
-| `raw-images/` | `{project_id}/{media_id}.{jpg\|png}` | original images | until the image or project is deleted |
-| `raw-images/staging/` | `{rq_id or batch_id}.zip` | uploaded file waiting to be imported | deleted when the import ends |
-| `annotations/` | `{project_id}/{media_id}.json` | readable copy of the image's boxes (PostgreSQL stays the source of truth) | rewritten on every save |
-| `exports/` | `{rq_id}.zip` | export result | 24 hours (`REQUESTS_EXPIRY_HOURS`) |
-
-### 11.4 Consistency
-
-* An import inserts media + annotations in **one transaction**; on failure it is rolled back and the files already written are deleted.
-* Job creation locks the project row (`SELECT … FOR UPDATE`) so two jobs never get the same image or number.
-* Background requests run on a thread pool inside Django (`REQUESTS_WORKERS`); each worker thread uses its own database connection.
-
-## 12. Jobs, Job views, image editor and review (implemented)
-
-A **job** is a slice of 1 to 100 images of one dataset handed to one user. Jobs never share images: creating a job locks the dataset row and assigns the oldest images that have no job yet.
-
-### 12.1 Data model additions (jobs)
-
-| Model | Field | Notes |
-|---|---|---|
-| Dataset | `job_seq` | Counter behind "Job #1, #2 ..."; next job number is `job_seq + 1` |
-| Job | `dataset`, `seq`, `assignee`, `stage` (`worker` \| `reviewer`), `status` (`in_progress` \| `rejected` \| `completed`), `quantity` (1 to 100), `created_by`, timestamps | unique `(dataset, seq)`; check `1 <= quantity <= 100` |
-| Image | `job` (nullable), `review_status` (`unlabeled` \| `pending` \| `approved` \| `rejected`) | existing images that already have annotations are migrated to `pending` |
-
-Review status rules: saving boxes in the editor or importing annotations moves an image to `pending` (or back to `unlabeled` if it has no box); a reviewer sets `approved` / `rejected`. A job becomes `completed` automatically when all its images are approved and returns to `in_progress` if that stops being true; its status can also be set by hand.
-
-### 12.2 Permissions
-
-| Action | Who |
-|---|---|
-| See jobs and their images | every member of the dataset (others get 404) |
-| Create a job, change its stage or assignee, delete an image | dataset owner |
-| Change a job's status, edit boxes, import annotations into a job | dataset owner or the job's assignee |
-| Approve / reject an image | dataset owner, a dataset reviewer, or the assignee of a job whose stage is `reviewer` |
-
-The assignee of a new job becomes an `annotator` of the dataset if not yet a member.
-
-### 12.3 Endpoints
-
-| Method and path | Body / query | Response |
-|---|---|---|
-| `GET /users/?search=` | | active users `[{id, email, name}]` (max 200) for "Select User" |
-| `GET /jobs/?dataset=<id>` | | jobs of the user's datasets, newest first: `id, seq, dataset{id,name}, assignee{id,email,name}, stage, status, quantity, image_count, approved_count, current_user_role, can_manage, can_edit, created_at, updated_at` |
-| `POST /jobs/` | `{dataset, assignee, stage, status, quantity}` | `201` job; `400 validation_error` (quantity outside 1-100, unknown user...), `400 not_enough_images`, `403` not owner, `404` not a member |
-| `GET /jobs/{id}/` | | job |
-| `PATCH /jobs/{id}/` | `{status}` or (owner) `{stage, assignee}` | job; `400`, `403` |
-| `GET /jobs/{id}/images/?status=` | | `{job, results: [{id, original_filename, width, height, size_bytes, review_status, ocr_count, face_count, can_edit, can_review, can_delete}]}` |
-| `GET /jobs/{id}/export/?include_images=` | | same as dataset export, limited to the job's images; file `<dataset>-job-<n>.zip` / `-annotations.json` |
-| `POST /jobs/{id}/annotations/import/` | multipart `file`, `mode` | same as dataset import; only the job's images are matched |
-| `GET /images/{id}/file/` | | the original image (members only); the browser fetches it with the Bearer token |
-| `DELETE /images/{id}/` | | `204`; deletes its annotations, the file is removed after commit |
-| `GET /images/{id}/annotations/` | | `{image, annotations: [{id, kind, bbox:[x,y,w,h], transcription?, status}]}` |
-| `PUT /images/{id}/annotations/` | `{annotations: [{kind, bbox, transcription?}]}` | replaces all boxes of the image in one transaction; `400` with `error.details[]` located as `annotations.json #n`, nothing saved |
-| `POST /images/{id}/review/` | `{decision: approved \| rejected}` | `{id, review_status, job_status}`; also sets `status`, `reviewed_by`, `reviewed_at` on the image's annotations |
-
-`GET /datasets/` and `/datasets/{id}/` now also return `unassigned_count`, `job_count` and `job_seq`.
-
-Known limit: the editor saves the whole image at once, so two people editing the same image at the same moment means the last save wins.
-
-### 12.4 Frontend routes
-
-| Route | Screen (Figma) |
-|---|---|
-| `/projects` | 04 Projects Dashboard: Open Jobs, Export ZIP |
-| `/jobs?project=<id>` | 07 Jobs Management, + Create Job, status dropdown, Import / Export annotations per job |
-| `/jobs/<id>` | 08 Jobs views: image grid, Open Editor, Delete image, Export ZIP |
-
-
-## 13. Import / Export dataset kiểu CVAT (request chạy nền)
-
-Làm theo CVAT (`cvat/apps/engine/views.py` `ProjectViewSet.dataset`, `mixins.py` `DatasetMixin`):
-import và export không trả kết quả ngay mà tạo **request** chạy nền, client hỏi trạng thái mỗi giây.
-
-| Bước | API | Kết quả |
-|---|---|---|
-| Danh sách format | `GET /server/annotation/formats/` | `{importers[], exporters[]}`: `Label Space 1.0`, `COCO 1.0` |
-| Tạo project | `POST /tasks/` `{name, description, labels[]}` | 201 project (chưa có ảnh) |
-| Import dataset | `POST /tasks/{id}/dataset/import/?format=&filename=` multipart `file` (.zip) hoặc `files[]` (ảnh + 1 .json, chỉ Label Space) | 202 `{rq_id}`; 403 reviewer; 405 format sai |
-| Export dataset | `POST /tasks/{id}/dataset/export/?format=&save_images=&filename=` | 202 `{rq_id}` (export giống hệt đang chạy → trả lại rq_id cũ) |
-| Trạng thái | `GET /requests/{rq_id}/`, `GET /requests/` | `{status: queued\|started\|finished\|failed, progress 0..1, message, operation, result_url, result_id, report, expiry_date}` |
-| Tải kết quả | `GET /tasks/{id}/dataset/download/?rq_id=` (= `result_url`) | ZIP; 410 khi hết hạn |
-
-Lưu trữ: bảng PostgreSQL `requests`; file upload tạm `raw-images/staging/` (xóa khi xong), file export `exports/{rq_id}.zip` (giữ `REQUESTS_EXPIRY_HOURS`, mặc định 24h) trong `backend/storage/`.
-Worker: thread pool trong tiến trình Django (`REQUESTS_WORKERS`, mặc định 2); CVAT dùng RQ + Redis. Request đang chạy sẽ mất nếu tắt server.
-
-Quy tắc import (giống CVAT): mọi label trong tệp phải có trong project, nếu không request `failed` với lỗi `unknown_label` và không ghi gì. Label `face` → khung khuôn mặt, label khác → vùng chữ OCR. Ảnh được **thêm** vào project (thứ tự tiếp nối), lỗi giữa chừng thì xóa sạch phần đã ghi.
-
-Format:
-- **Label Space 1.0**: `images/…` + `annotations.json` (`format: annotation-platform, version: 1`, mỗi annotation thêm `label`, tài liệu có `labels`).
-- **COCO 1.0**: `images/…` + `annotations/instances_default.json`; `categories` = labels, `bbox = [x, y, w, h]`, chữ OCR ở `attributes.transcription`.
-
-### 13.1 Các format (giống danh sách của CVAT) và Auto
-
-| Format | Cấu trúc ZIP | Ghi chú |
-|---|---|---|
-| `auto` (chỉ import, mặc định) | nhận diện theo tên tệp: `annotations.xml` → CVAT, `Annotations/*.xml` → VOC, `obj.names` → YOLO, `wider_face_*_bbx_gt.txt` → WiderFace, `gt_*.txt` → ICDAR, `annotations/instances_*.json` → COCO, còn lại → Label Space | báo cáo trả `report.format` = format đã nhận diện |
-| Label Space 1.0 | `images/…` + `annotations.json` | |
-| COCO 1.0 | `images/…` + `annotations/instances_default.json` | chữ OCR ở `attributes.transcription` |
-| CVAT 1.1 | `images/…` + `annotations.xml` | chỉ đọc `<box>`; polygon/points bị bỏ qua (cảnh báo); XML có DOCTYPE/ENTITY bị từ chối |
-| YOLO 1.1 | `obj.names`, `obj.data`, `train.txt`, `obj_train_data/<ảnh>` + `<ảnh>.txt` | toạ độ chuẩn hoá 0..1; không có thuộc tính nên mất chữ OCR |
-| Pascal VOC 1.1 | `JPEGImages/…`, `Annotations/<ảnh>.xml`, `ImageSets/Main/default.txt`, `labelmap.txt` | chữ OCR ở `<attributes><attribute><name>transcription</name>` |
-| ICDAR Localization 1.0 | `images/default/…`, `text_localization/default/gt_<ảnh>.txt` (mỗi dòng `x1,y1,x2,y2,"chữ"`; đọc được cả 8 tọa độ ICDAR 2015) | chỉ khung OCR; nhãn `text` được đổi sang nhãn OCR đầu tiên của project; khung face không được export |
-| WiderFace 1.0 | `WIDER_<subset>/images/…`, `wider_face_split/wider_face_<subset>_bbx_gt.txt` (đường dẫn ảnh, số mặt, rồi mỗi mặt `x y w h …`) | mọi khung là `face`; khung rộng/cao bằng 0 bị bỏ qua (cảnh báo); export chỉ ghi khung face |
-
-Import nhận **đúng 1 tệp**: một `.zip` (theo format ở trên) hoặc một ảnh JPG/PNG (được import như ảnh chưa có nhãn, format Label Space).

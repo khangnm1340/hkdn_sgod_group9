@@ -1,9 +1,10 @@
 from django.urls import path
 
-from .views import ImportConfirmView, ImportDetailView, ImportValidateView
+from .views import FormatsView, TaskDatasetExportView, TaskDatasetImportView, TaskFromDatasetView
 
 urlpatterns = [
-    path("validate/", ImportValidateView.as_view(), name="import-validate"),
-    path("<uuid:import_id>/", ImportDetailView.as_view(), name="import-detail"),
-    path("<uuid:import_id>/confirm/", ImportConfirmView.as_view(), name="import-confirm"),
+    path("imports/formats/", FormatsView.as_view(), name="import-formats"),
+    path("imports/", TaskFromDatasetView.as_view(), name="task-from-dataset"),
+    path("tasks/<uuid:task_id>/dataset/import/", TaskDatasetImportView.as_view(), name="task-dataset-import"),
+    path("tasks/<uuid:task_id>/dataset/export/", TaskDatasetExportView.as_view(), name="task-dataset-export"),
 ]

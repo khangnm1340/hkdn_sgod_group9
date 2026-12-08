@@ -1,6 +1,4 @@
 services:
-  # PostgreSQL: every table of the app (users, projects, images, annotations, jobs, requests).
-  # Files (images, ZIPs) are not here: they are in backend/storage/ on the local disk.
   db:
     image: postgres:17-alpine
     restart: unless-stopped

@@ -20,6 +20,3 @@ backend/staticfiles/
 # Editor
 .idea/
 .vscode/
-
-# MINIO_ENDPOINT=local file store
-backend/storage/

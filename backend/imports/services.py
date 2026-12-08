@@ -1,6 +1,6 @@
-"""ZIP import validation / confirmation and dataset export.
+"""Kiểm tra gói ZIP khi import và đóng gói ZIP khi export.
 
-Contract: docs/database-and-api-spec.md §5.6, §5.7 and §6.
+Dùng cho imports/views.py: import ảnh + nhãn vào Task, export Task ra ZIP.
 
 Design notes
 ------------
@@ -8,13 +8,9 @@ Design notes
   extracts anything to disk: every entry is read through a bounded stream, so
   path traversal ("zip slip") is impossible by construction and expansion
   bombs are cut off by per-entry and total limits.
-* The same function runs at *validate* time (to build the report) and again at
-  *confirm* time (so a tampered staged file can never skip validation).
-* ``confirm_import`` writes the image files to the local storage folder, then
-  inserts the dataset, media and annotations rows into PostgreSQL in ONE
-  transaction. On any failure the transaction is rolled back and the files
-  already written are deleted, so a failed import never leaves a partial
-  dataset behind.
+* ``imports/importer.py`` writes the image files, then inserts the Image and
+  Annotation rows in ONE transaction. On any failure the transaction is rolled
+  back and the files already written are deleted.
 """
 
 from __future__ import annotations
@@ -31,17 +27,11 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from django.conf import settings
-from django.db import transaction
 from PIL import Image as PILImage
 
-from datasets import repo
-from datasets.constants import BatchStatus, Kind, Review
-from datasets.job_services import refresh_job_status
-from store import objects
-from store.db import new_id, now
-
-from .models import ImportBatch
-from store.objects import delete_quietly, get_store
+from . import repo
+from .constants import Kind
+from .storage import get_store, key_of
 
 FORMAT_NAME = "annotation-platform"
 FORMAT_VERSION = 1
@@ -597,146 +587,6 @@ def _ext(mime: str) -> str:
     return ".png" if mime == "image/png" else ".jpg"
 
 
-def media_key(dataset_id: str, media_id: str, mime: str) -> str:
-    """raw-images/<project_id>/<media_id>.jpg (inside STORAGE_DIR)."""
-    return objects.key("images", f"{dataset_id}/{media_id}{_ext(mime)}")
-
-
-def annotation_snapshot_key(dataset_id: str, media_id: str) -> str:
-    """annotations/<project_id>/<media_id>.json (inside STORAGE_DIR)."""
-    return objects.key("annotations", f"{dataset_id}/{media_id}.json")
-
-
-def write_annotation_snapshots(media: list[dict]) -> None:
-    """Copy the current boxes of each image to storage/annotations/ as JSON.
-
-    PostgreSQL stays the source of truth (the app reads from it); these files are a
-    readable copy per image for checking and archiving. Best effort: a failure
-    here never undoes the import or the save.
-    """
-    if not media:
-        return
-    store = get_store()
-    by_media: dict[str, list] = {}
-    for a in repo.annotations_for([m["_id"] for m in media]):
-        by_media.setdefault(a["media_id"], []).append(a)
-    for m in media:
-        doc = {
-            "format": FORMAT_NAME, "version": FORMAT_VERSION, "project_id": m["dataset_id"],
-            "image": {"id": m["_id"], "file_name": m["original_filename"], "width": m["width"], "height": m["height"],
-                      "storage": m["storage"]},
-            "annotations": [annotation_json(a) for a in by_media.get(m["_id"], [])],
-        }
-        try:
-            store.put(annotation_snapshot_key(m["dataset_id"], m["_id"]), _dump(doc).encode("utf-8"), "application/json")
-        except Exception:
-            import logging
-            logging.getLogger(__name__).warning("could not write annotation snapshot for %s", m["_id"], exc_info=True)
-
-
-def _upload_media(zf, analysis: Analysis, dataset_id: str, user_id: int, batch_id: str, first_order: int,
-                  t, uploaded: list[str], progress=None) -> tuple[list[dict], list[dict]]:
-    """Write every planned image to the storage folder; return (media docs, annotation docs) to insert.
-
-    Keys of uploaded objects are appended to ``uploaded`` as they are written,
-    so the caller can delete them if anything fails later.
-    """
-    store = get_store()
-    labeled = {a.image_path for a in analysis.annotations}
-    media, by_path = [], {}
-    total = len(analysis.images) or 1
-    for i, plan in enumerate(analysis.images):
-        data = _read_bounded(zf, zf.getinfo(plan.entry or plan.path), settings.IMPORT_MAX_IMAGE_BYTES)
-        if data is None or hashlib.sha256(data).hexdigest() != plan.sha256:
-            raise ValueError(f"Ảnh {plan.path} đã thay đổi sau khi kiểm tra.")
-        media_id = new_id()
-        key = media_key(dataset_id, media_id, plan.mime_type)
-        store.put(key, data, plan.mime_type)
-        uploaded.append(key)
-        media.append({
-            "_id": media_id, "dataset_id": dataset_id, "type": "image", "order": first_order + i,
-            "original_filename": plan.filename[:255], "width": plan.width, "height": plan.height,
-            "mime_type": plan.mime_type, "size_bytes": plan.size_bytes, "sha256": plan.sha256,
-            "storage": objects.storage_ref(key), "job_id": None,
-            "review_status": Review.PENDING if plan.path in labeled else Review.UNLABELED,
-            "uploaded_by": user_id, "import_batch_id": batch_id, "created_at": t,
-        })
-        by_path[plan.path] = media_id
-        if progress is not None:
-            progress((i + 1) / total)
-    anns = [
-        repo.new_annotation_doc(dataset_id, by_path[a.image_path], n, a.kind, a.x1, a.y1, a.x2, a.y2,
-                                a.transcription, user_id, "import", batch_id, t, label=a.label)
-        for n, a in enumerate(analysis.annotations, start=1)
-    ]
-    return media, anns
-
-
-def _create_dataset(zf, analysis: Analysis, name: str, user_id: int, description: str, batch_id: str,
-                    labels: list[dict] | None = None) -> dict:
-    """Write the image files, then insert dataset + media + annotations and mark the batch imported.
-
-    The rows are inserted in one transaction; on any failure it is rolled back
-    and the files already written are deleted.
-    """
-    dataset_id = new_id()
-    t = now()
-    uploaded: list[str] = []
-    try:
-        media, anns = _upload_media(zf, analysis, dataset_id, user_id, batch_id, 1, t, uploaded)
-        with transaction.atomic():
-            dataset = repo.create_dataset(name, description, user_id, labels=labels,
-                                          media_count=len(analysis.images), dataset_id=dataset_id)
-            repo.insert_media(media)
-            repo.insert_annotations(anns)
-            ImportBatch.objects.filter(pk=batch_id).update(
-                status=BatchStatus.IMPORTED, dataset_id=dataset_id, confirmed_at=now())
-    except Exception:
-        delete_quietly(uploaded)
-        raise
-    write_annotation_snapshots(media)
-    return dataset
-
-
-def import_into_dataset(zf, analysis: Analysis, dataset: dict, user_id: int, rq_id: str, progress=None) -> dict:
-    """CVAT "Import dataset" into an existing project: append images + annotations.
-
-    ``analysis`` must be ok (and checked against the project's labels). On any
-    failure nothing is inserted (one transaction) and the written files are deleted.
-    Returns {"images": n, "annotations": m}.
-    """
-    dataset_id = dataset["_id"]
-    t = now()
-    uploaded: list[str] = []
-    # Reserve a block of order numbers so concurrent imports never collide.
-    first = repo.reserve_media_orders(dataset_id, len(analysis.images))
-    try:
-        media, anns = _upload_media(zf, analysis, dataset_id, user_id, rq_id, first, t, uploaded, progress)
-        with transaction.atomic():
-            repo.insert_media(media)
-            repo.insert_annotations(anns)
-    except Exception:
-        delete_quietly(uploaded)
-        raise
-    write_annotation_snapshots(media)
-    return {"images": len(media), "annotations": len(anns)}
-
-
-def confirm_import(batch: dict, user_id: int, description: str = "", labels: list[dict] | None = None) -> dict:
-    """Re-validate the staged ZIP and create the dataset. Raises ValueError if invalid."""
-    with tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024) as fh:
-        get_store().download(batch["staged_key"], fh)
-        fh.seek(0)
-        with zipfile.ZipFile(fh) as zf:
-            analysis = analyze_archive(zf)
-            if not analysis.ok:
-                raise ValueError("Gói ZIP không còn hợp lệ.")
-            dataset = _create_dataset(zf, analysis, batch["dataset_name"], user_id, description, batch["_id"], labels)
-    delete_quietly([batch["staged_key"]])
-    ImportBatch.objects.filter(pk=batch["_id"]).update(staged_key=None)
-    return dataset
-
-
 # --------------------------------------------------------------------------
 # Export
 # --------------------------------------------------------------------------
@@ -764,12 +614,6 @@ def annotation_json(a: dict, path: str | None = None) -> dict:
     return entry
 
 
-def _scoped_media(dataset: dict, job: dict | None = None) -> list[dict]:
-    if job is None:
-        return repo.media_list(dataset["_id"])
-    return repo.media_list(dataset["_id"], job_id=job["_id"])
-
-
 def _build_doc(media: list[dict], labels: list[dict] | None = None) -> dict:
     by_media: dict[str, list] = {}
     for a in repo.annotations_for([m["_id"] for m in media]):
@@ -788,29 +632,6 @@ def _build_doc(media: list[dict], labels: list[dict] | None = None) -> dict:
 
 def _dump(doc: dict) -> str:
     return json.dumps(doc, ensure_ascii=False, indent=2)
-
-
-def export_annotations_json(dataset: dict, job: dict | None = None) -> bytes:
-    """annotations.json only (no images): CVAT-style "Export annotations"."""
-    return _dump(_build_doc(_scoped_media(dataset, job))).encode("utf-8")
-
-
-def export_dataset(dataset: dict, job: dict | None = None):
-    """Build the export ZIP (images read from the storage folder); return an open temp file at position 0.
-
-    Raises :class:`ExportTooLarge` if the images exceed ``EXPORT_MAX_BYTES``.
-    """
-    media = _scoped_media(dataset, job)
-    if settings.EXPORT_MAX_BYTES and sum(m["size_bytes"] for m in media) > settings.EXPORT_MAX_BYTES:
-        raise ExportTooLarge()
-    store = get_store()
-    tmp = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
-        for m in media:
-            zf.writestr(_image_path(m), store.get(objects.key_of(m["storage"])))
-        zf.writestr(ANNOTATIONS_FILE, _dump(_build_doc(media)))
-    tmp.seek(0)
-    return tmp
 
 
 def build_coco(media: list[dict], labels: list[dict]) -> dict:
@@ -848,16 +669,15 @@ def build_coco(media: list[dict], labels: list[dict]) -> dict:
             "categories": categories, "images": images, "annotations": anns}
 
 
-def export_archive(dataset: dict, fmt: str, save_images: bool, progress=None, job: dict | None = None):
+def export_archive(dataset: dict, media: list[dict], fmt: str, save_images: bool, progress=None):
     """CVAT "Export dataset": a ZIP in ``fmt``, with or without the images.
 
     Label Space 1.0 -> images/… + annotations.json
     COCO 1.0        -> images/… + annotations/instances_default.json
     CVAT 1.1, YOLO 1.1, Pascal VOC 1.1, ICDAR Localization 1.0, WiderFace 1.0 -> imports/formats.py
-    ``job`` limits the export to that job's images (CVAT "Export job dataset").
+    ``dataset`` = {"name"} of the task, ``media`` = its images (imports.repo.media_list).
     Returns an open temp file at position 0. Raises :class:`ExportTooLarge`.
     """
-    media = _scoped_media(dataset, job)
     labels = repo.project_labels(dataset)
     if save_images and settings.EXPORT_MAX_BYTES and sum(m["size_bytes"] for m in media) > settings.EXPORT_MAX_BYTES:
         raise ExportTooLarge()
@@ -869,7 +689,7 @@ def export_archive(dataset: dict, fmt: str, save_images: bool, progress=None, jo
             formats.write(fmt, zf, dataset, media, labels, save_images, store, progress)
         elif save_images:
             for i, m in enumerate(media, start=1):
-                zf.writestr(_image_path(m), store.get(objects.key_of(m["storage"])))
+                zf.writestr(_image_path(m), store.get(key_of(m["storage"])))
                 if progress is not None:
                     progress(i / (len(media) or 1))
         if fmt == FMT_COCO:
@@ -878,130 +698,3 @@ def export_archive(dataset: dict, fmt: str, save_images: bool, progress=None, jo
             zf.writestr(ANNOTATIONS_FILE, _dump(_build_doc(media, labels)))
     tmp.seek(0)
     return tmp
-
-
-# --------------------------------------------------------------------------
-# Import annotations into an existing dataset or job ("Import annotations")
-# --------------------------------------------------------------------------
-
-_UUID_PREFIX = re.compile(
-    r"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})_"
-)
-
-
-@dataclass
-class _Resolved:
-    path: str  # media id
-    width: int
-    height: int
-
-
-def _resolver(media: list[dict]):
-    """Match annotation file names to media.
-
-    1. ``<media-uuid>_<name>`` (our own export naming) -> that image.
-    2. otherwise the original file name, only if exactly one image has it.
-    """
-    by_id = {m["_id"]: m for m in media}
-    by_name: dict[str, list[dict]] = {}
-    for m in media:
-        by_name.setdefault(m["original_filename"], []).append(m)
-
-    def resolve(name):
-        if not isinstance(name, str):
-            return None
-        base = posixpath.basename(name.replace("\\", "/"))
-        match = _UUID_PREFIX.match(base)
-        m = by_id.get(match.group(1).lower()) if match else None
-        if m is None:
-            cands = by_name.get(base, [])
-            if len(cands) != 1:
-                return None
-            m = cands[0]
-        return _Resolved(m["_id"], m["width"], m["height"])
-
-    return resolve
-
-
-MODE_MERGE = "merge"
-MODE_REPLACE = "replace"
-
-
-def import_annotations(dataset: dict, user_id: int, raw: bytes | None, mode: str, job: dict | None = None):
-    """Validate then apply annotations.json to a dataset (or only to ``job``'s images).
-
-    ``merge`` keeps existing annotations and skips exact duplicates;
-    ``replace`` deletes the current annotations of the scope first. Nothing is
-    written unless the whole file is valid. Returns (analysis, added, skipped, deleted).
-    """
-    media = _scoped_media(dataset, job)
-    result = Analysis()
-    doc = _load_annotation_doc(raw, result)
-    if doc is not None:
-        _validate_annotation_doc(
-            doc, result, _resolver(media),
-            'Không tìm thấy ảnh "{}" trong ' + ("job này" if job is not None else "dataset")
-            + " (hoặc có nhiều ảnh trùng tên).",
-        )
-    if not result.ok:
-        return result, 0, 0, 0
-
-    ids = [m["_id"] for m in media]
-    existing: set = set()
-    if mode == MODE_MERGE:
-        existing = {repo.annotation_key(a["media_id"], a) for a in repo.annotations_for(ids)}
-    t = now()
-    fresh, skipped = [], 0
-    for n, a in enumerate(result.annotations, start=1):
-        docu = repo.new_annotation_doc(dataset["_id"], a.image_path, n, a.kind, a.x1, a.y1, a.x2, a.y2,
-                                       a.transcription, user_id, "import", None, t, label=a.label)
-        key = repo.annotation_key(a.image_path, docu)
-        if key in existing:
-            skipped += 1
-            continue
-        existing.add(key)
-        fresh.append(docu)
-
-    deleted = 0
-    with transaction.atomic():
-        if mode == MODE_REPLACE and ids:
-            deleted = repo.delete_annotations(ids)
-        if fresh:
-            repo.insert_annotations(fresh)
-        repo.sync_review_status(ids)
-        repo.touch(dataset["_id"])
-    if job is not None:
-        refresh_job_status(job["_id"])
-    write_annotation_snapshots(media)
-    return result, len(fresh), skipped, deleted
-
-
-# --------------------------------------------------------------------------
-# Image editor: validate the boxes a user drew on ONE image
-# --------------------------------------------------------------------------
-
-
-def validate_image_annotations(media: dict, items) -> Analysis:
-    """Validate the editor payload ``[{kind, bbox:[x,y,w,h], transcription?}]`` for one image.
-
-    Same rules as annotations.json: box inside the image, OCR needs a
-    transcription, face must not have one. ``result.annotations`` holds the
-    validated boxes; errors are located as ``annotations.json #<n>``.
-    """
-    result = Analysis()
-    if not isinstance(items, list):
-        result.error("annotations", "invalid_format", '"annotations" phải là một mảng.')
-        return result
-    entries = []
-    for a in items:
-        if not isinstance(a, dict):
-            entries.append(a)
-            continue
-        entry = {"image_file_name": "image", "kind": a.get("kind"), "bbox": a.get("bbox")}
-        if a.get("transcription") is not None:
-            entry["transcription"] = a["transcription"]
-        entries.append(entry)
-    doc = {"format": FORMAT_NAME, "version": FORMAT_VERSION, "annotations": entries}
-    target = _Resolved(media["_id"], media["width"], media["height"])
-    _validate_annotation_doc(doc, result, lambda _name: target, "Không tìm thấy ảnh.")
-    return result

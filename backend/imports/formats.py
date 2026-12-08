@@ -54,8 +54,8 @@ from xml.sax.saxutils import escape
 
 from django.conf import settings
 
-from datasets.constants import Kind
-from store.objects import key_of
+from .constants import Kind
+from .storage import key_of
 
 from . import services as S
 
