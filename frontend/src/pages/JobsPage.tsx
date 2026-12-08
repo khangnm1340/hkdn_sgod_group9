@@ -21,7 +21,7 @@ export default function JobsPage() {
 
   const datasets = useQuery({ queryKey: ['datasets', ''], queryFn: () => listDatasets('') })
   const jobs = useQuery({ queryKey: ['jobs', project], queryFn: () => listJobs(project) })
-  const owned = (datasets.data ?? []).filter((d) => d.current_user_role === 'owner')
+  const owned = (datasets.data ?? []).filter((d) => d.is_owner)
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['jobs'] })

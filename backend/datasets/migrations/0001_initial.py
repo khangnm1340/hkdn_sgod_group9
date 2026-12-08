@@ -1,11 +1,17 @@
-import datasets.models
-import django.db.models.deletion
 import uuid
+
+import django.db.models.deletion
+import django.utils.timezone
 from django.conf import settings
 from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
+    """Projects (datasets), jobs and images (media) in PostgreSQL; image files in the local storage folder.
+
+    One migration for the current tables (replaces the old 0001-0006 chain, which still
+    had the MongoDB step and the dataset_members role table).
+    """
 
     initial = True
 
@@ -19,49 +25,79 @@ class Migration(migrations.Migration):
             fields=[
                 ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
                 ('name', models.CharField(max_length=150)),
-                ('description', models.TextField(blank=True)),
-                ('created_at', models.DateTimeField(auto_now_add=True)),
-                ('updated_at', models.DateTimeField(auto_now=True)),
-                ('created_by', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='created_datasets', to=settings.AUTH_USER_MODEL)),
+                ('description', models.TextField(blank=True, default='')),
+                ('labels', models.JSONField(blank=True, default=list)),
+                ('created_at', models.DateTimeField(default=django.utils.timezone.now)),
+                ('updated_at', models.DateTimeField(default=django.utils.timezone.now)),
+                ('job_seq', models.PositiveIntegerField(default=0)),
+                ('media_seq', models.PositiveIntegerField(default=0)),
+                ('created_by', models.ForeignKey(db_comment='Người tạo project (accounts_user.id)',
+                                                 on_delete=django.db.models.deletion.PROTECT, related_name='+',
+                                                 to=settings.AUTH_USER_MODEL)),
             ],
+            options={
+                'db_table': 'datasets',
+                'indexes': [models.Index(fields=['created_at'], name='dataset_created_idx')],
+            },
         ),
         migrations.CreateModel(
-            name='DatasetMembership',
+            name='Job',
             fields=[
                 ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ('role', models.CharField(choices=[('owner', 'Owner'), ('annotator', 'Annotator'), ('reviewer', 'Reviewer')], max_length=20)),
-                ('created_at', models.DateTimeField(auto_now_add=True)),
-                ('added_by', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='+', to=settings.AUTH_USER_MODEL)),
-                ('dataset', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='memberships', to='datasets.dataset')),
-                ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='dataset_memberships', to=settings.AUTH_USER_MODEL)),
+                ('seq', models.PositiveIntegerField()),
+                ('stage', models.CharField(choices=[('worker', 'worker'), ('reviewer', 'reviewer')], default='worker',
+                                           max_length=20)),
+                ('status', models.CharField(choices=[('in_progress', 'in_progress'), ('rejected', 'rejected'),
+                                                     ('completed', 'completed')], default='in_progress',
+                                            max_length=20)),
+                ('quantity', models.PositiveIntegerField()),
+                ('created_at', models.DateTimeField(default=django.utils.timezone.now)),
+                ('updated_at', models.DateTimeField(default=django.utils.timezone.now)),
+                ('assignee', models.ForeignKey(db_comment='Người được giao làm job - worker (accounts_user.id)',
+                                               on_delete=django.db.models.deletion.PROTECT,
+                                               related_name='assigned_jobs', to=settings.AUTH_USER_MODEL)),
+                ('created_by', models.ForeignKey(db_comment='Người tạo job (accounts_user.id)',
+                                                 on_delete=django.db.models.deletion.PROTECT, related_name='+',
+                                                 to=settings.AUTH_USER_MODEL)),
+                ('dataset', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='jobs',
+                                              to='datasets.dataset')),
             ],
+            options={
+                'db_table': 'jobs',
+                'indexes': [models.Index(fields=['assignee', 'status'], name='job_assignee_status_idx')],
+                'constraints': [models.UniqueConstraint(fields=('dataset', 'seq'), name='unique_job_seq')],
+            },
         ),
         migrations.CreateModel(
-            name='Image',
+            name='Media',
             fields=[
                 ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ('file', models.FileField(max_length=500, upload_to=datasets.models.image_upload_to)),
+                ('order', models.PositiveIntegerField()),
                 ('original_filename', models.CharField(max_length=255)),
                 ('width', models.PositiveIntegerField()),
                 ('height', models.PositiveIntegerField()),
-                ('mime_type', models.CharField(max_length=100)),
+                ('mime_type', models.CharField(max_length=50)),
                 ('size_bytes', models.PositiveBigIntegerField()),
                 ('sha256', models.CharField(max_length=64)),
-                ('created_at', models.DateTimeField(auto_now_add=True)),
-                ('dataset', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='images', to='datasets.dataset')),
-                ('uploaded_by', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='+', to=settings.AUTH_USER_MODEL)),
+                ('file_path', models.CharField(max_length=500)),
+                ('review_status', models.CharField(choices=[('unlabeled', 'unlabeled'), ('pending', 'pending'),
+                                                            ('approved', 'approved'), ('rejected', 'rejected')],
+                                                   default='unlabeled', max_length=20)),
+                ('import_batch_id', models.CharField(blank=True, db_index=True, max_length=36, null=True)),
+                ('created_at', models.DateTimeField(default=django.utils.timezone.now)),
+                ('dataset', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='media',
+                                              to='datasets.dataset')),
+                ('job', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL,
+                                          related_name='media', to='datasets.job')),
+                ('uploaded_by', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='+',
+                                                  to=settings.AUTH_USER_MODEL)),
             ],
-        ),
-        migrations.AddConstraint(
-            model_name='datasetmembership',
-            constraint=models.UniqueConstraint(fields=('dataset', 'user'), name='unique_dataset_user'),
-        ),
-        migrations.AddIndex(
-            model_name='image',
-            index=models.Index(fields=['dataset', 'created_at'], name='img_dataset_created_idx'),
-        ),
-        migrations.AddIndex(
-            model_name='image',
-            index=models.Index(fields=['dataset', 'original_filename'], name='img_dataset_filename_idx'),
+            options={
+                'db_table': 'media',
+                'indexes': [
+                    models.Index(fields=['dataset', 'order'], name='media_dataset_order_idx'),
+                    models.Index(fields=['job', 'review_status'], name='media_job_review_idx'),
+                ],
+            },
         ),
     ]

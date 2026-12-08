@@ -22,7 +22,6 @@ from imports.models import BackgroundRequest, ImportBatch, Upload
 from store.objects import delete_quietly, key_of
 
 from . import repo
-from .constants import Role
 
 
 def user_brief(u) -> dict:
@@ -48,7 +47,7 @@ def dataset_json(d: dict, user_id: int, stats: dict, users: dict | None = None) 
         "created_by_user": users.get(d["created_by"]),  # người tạo project: {id, email, name}
         "created_at": d["created_at"],
         "updated_at": d["updated_at"],
-        "current_user_role": repo.role_of(d, user_id),
+        "is_owner": repo.is_owner(d, user_id),
         "image_count": s.get("image_count", 0),
         "annotation_count": s.get("annotation_count", 0),
         "total_size_bytes": s.get("total_size_bytes", 0),
@@ -74,14 +73,14 @@ class DatasetListView(APIView):
 def member_dataset(user, dataset_id) -> dict:
     dataset = repo.dataset_for(user.id, str(dataset_id))
     if dataset is None:
-        raise Http404  # 404 for "not a member" so existence is not leaked
+        raise Http404  # not the owner and no job in it: 404 so existence is not leaked
     return dataset
 
 
 def delete_project(dataset: dict) -> dict:
     """Remove a project and everything in it: the database rows first, then the files.
 
-    PostgreSQL: the ``datasets`` row; members, media, annotations, jobs, import_batches
+    PostgreSQL: the ``datasets`` row; media, annotations, jobs, import_batches
     and requests of the project go with it (ON DELETE CASCADE).
     Files:      raw-images/<id>/…, annotations/<id>/…, exports/<rq_id>.zip, staged ZIPs.
     """
@@ -108,7 +107,7 @@ class DatasetDetailView(APIView):
     def delete(self, request, dataset_id):
         """DELETE /tasks/{id}/ (or /datasets/{id}/): owner only, cannot be undone."""
         d = member_dataset(request.user, dataset_id)
-        if repo.role_of(d, request.user.id) != Role.OWNER:
+        if not repo.is_owner(d, request.user.id):
             return _error(403, "permission_denied", "Chỉ owner của task mới xóa được task.")
         from imports.rq import fail_stale
 
@@ -173,19 +172,22 @@ def import_response(request, dataset: dict, job: dict | None = None):
 
 
 class DatasetExportView(APIView):
-    """GET /datasets/{id}/export/?include_images=true|false - any member may export."""
+    """GET /datasets/{id}/export/?include_images=true|false - project owner (a job is exported from /jobs/)."""
 
     def get(self, request, dataset_id):
-        return export_response(request, member_dataset(request.user, dataset_id))
+        dataset = member_dataset(request.user, dataset_id)
+        if not repo.is_owner(dataset, request.user.id):
+            return _error(403, "permission_denied", "Chỉ owner của task mới export được cả task.")
+        return export_response(request, dataset)
 
 
 class AnnotationsImportView(APIView):
-    """POST /datasets/{id}/annotations/import/ (multipart: file, mode) - owner or annotator."""
+    """POST /datasets/{id}/annotations/import/ (multipart: file, mode) - project owner."""
 
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request, dataset_id):
         dataset = member_dataset(request.user, dataset_id)
-        if repo.role_of(dataset, request.user.id) == Role.REVIEWER:
-            return _error(403, "permission_denied", "Reviewer không được import annotation.")
+        if not repo.is_owner(dataset, request.user.id):
+            return _error(403, "permission_denied", "Chỉ owner của task mới import được nhãn cho cả task.")
         return import_response(request, dataset)

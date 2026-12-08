@@ -14,8 +14,7 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from accounts.models import User
-from datasets import repo
-from datasets.constants import Role
+from datasets.models import Job
 
 from .tests import make_zip, png_bytes
 
@@ -99,9 +98,10 @@ class ProjectDatasetFlowTests(TestCase):
     def test_bad_format_and_permissions(self):
         pid = self.create_project().json()["id"]
         self.assertEqual(self.upload(pid, face_zip(), fmt="Datumaro 1.0").status_code, 405)
-        reviewer = User.objects.create_user("rev@example.com", "pw-12345-x")
-        repo.add_member(pid, reviewer.id, Role.REVIEWER, self.user.id)
-        self.client.force_authenticate(reviewer)
+        worker = User.objects.create_user("rev@example.com", "pw-12345-x")
+        Job.objects.create(dataset_id=pid, seq=Job.objects.filter(dataset_id=pid).count() + 1, assignee=worker,
+                           quantity=1, created_by_id=self.user.id)  # no roles: a job lets the worker see the project
+        self.client.force_authenticate(worker)
         self.assertEqual(self.upload(pid, face_zip()).status_code, 403)
         stranger = User.objects.create_user("x@example.com", "pw-12345-x")
         self.client.force_authenticate(stranger)
@@ -136,7 +136,8 @@ class ProjectDeleteTests(TestCase):
     def test_only_owner_can_delete(self):
         pid = self.create_project().json()["id"]
         other = User.objects.create_user("x@example.com", "pw-12345-x")
-        repo.add_member(pid, other.id, Role.ANNOTATOR, self.user.id)
+        Job.objects.create(dataset_id=pid, seq=Job.objects.filter(dataset_id=pid).count() + 1, assignee=other,
+                           quantity=1, created_by_id=self.user.id)  # no roles: a job lets other see the project
         c = APIClient()
         c.force_authenticate(other)
         self.assertEqual(c.delete(reverse("task-detail", args=[pid])).status_code, 403)

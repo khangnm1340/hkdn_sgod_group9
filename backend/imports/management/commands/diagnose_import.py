@@ -2,8 +2,8 @@
 
     uv run python manage.py diagnose_import <project_id> <file.zip|image.jpg> [--email you@example.com] [--format auto]
 
-It shows which storage is used, whether the project exists and who its members
-are, then validates and imports the file exactly like
+It shows which storage is used, whether the project exists and who owns it,
+then validates and imports the file exactly like
 POST /tasks/{id}/dataset/import/ (inline, no background thread). Use it when
 the web UI answers 404 / "Not found": the output says which step fails.
 """
@@ -40,13 +40,13 @@ class Command(BaseCommand):
             ids = [str(i) for i in Dataset.objects.values_list("id", flat=True)[:20]]
             raise CommandError(f"Project {project_id} KHÔNG có trong database này. Các project đang có: {ids}")
         out(f"Project: {doc['name']!r}, labels={[l['name'] for l in repo.project_labels(doc)]}")
-        out(f"Members: {[(m['user_id'], type(m['user_id']).__name__, m['role']) for m in doc.get('members', [])]}")
+        out(f"Owner: {doc['created_by']} ({type(doc['created_by']).__name__})")
         if email:
             user = User.objects.filter(email=email).first()
             if user is None:
                 raise CommandError(f"Không có user {email}")
         else:
-            owner = next((m["user_id"] for m in doc.get("members", []) if m["role"] == "owner"), None)
+            owner = doc["created_by"]
             user = User.objects.filter(pk=owner).first()
             if user is None:
                 raise CommandError(f"User owner id={owner} không có trong database này.")

@@ -1,4 +1,7 @@
-"""PostgreSQL tables for projects (datasets), their members, images (media) and jobs.
+"""PostgreSQL tables for projects (datasets), images (media) and jobs.
+
+There are no member roles: ``Dataset.created_by`` is the owner, and a user given a
+job (``Job.assignee``) may open the project and work on that job.
 
 Image files are not stored in the database: ``Media.file_path`` is the path of the
 file inside the local storage folder (settings.STORAGE_DIR, default backend/storage/).
@@ -12,13 +15,7 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
-from .constants import JobStatus, Review, Role, Stage
-
-
-def image_upload_to(instance, filename):
-    """Kept only because migration 0001_initial references it; no longer used."""
-    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "bin"
-    return f"datasets/{instance.dataset_id}/images/{instance.id}.{ext}"
+from .constants import JobStatus, Review, Stage
 
 
 class Dataset(models.Model):
@@ -41,23 +38,6 @@ class Dataset(models.Model):
 
     def __str__(self):
         return self.name
-
-
-class DatasetMember(models.Model):
-    """Who may see a project and with which role (owner / annotator / reviewer)."""
-
-    ROLE_CHOICES = [(r, r) for r in Role.values]
-
-    dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="members")
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="dataset_members")
-    role = models.CharField(max_length=20, choices=ROLE_CHOICES)
-    added_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
-                                 related_name="+")
-    added_at = models.DateTimeField(default=timezone.now)
-
-    class Meta:
-        db_table = "dataset_members"
-        constraints = [models.UniqueConstraint(fields=["dataset", "user"], name="unique_dataset_member")]
 
 
 class Job(models.Model):
