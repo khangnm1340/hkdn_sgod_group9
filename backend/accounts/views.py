@@ -143,7 +143,8 @@ class RegisterView(generics.CreateAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
-        _send_verification_email(user)
+        if getattr(settings, "ACCOUNT_EMAIL_VERIFICATION", "none") != "none":
+            _send_verification_email(user)
         response_data = UserSerializer(user).data
         response_data["message"] = "Đăng ký tài khoản thành công"
         return Response(response_data, status=status.HTTP_201_CREATED)

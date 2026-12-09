@@ -239,7 +239,8 @@ AUTHENTICATION_BACKENDS = [
 ACCOUNT_LOGIN_METHODS = {"email"}
 ACCOUNT_EMAIL_REQUIRED = True
 ACCOUNT_USERNAME_REQUIRED = False
-ACCOUNT_EMAIL_VERIFICATION = "optional"
+# Bật/tắt xác thực email ("mandatory", "optional", hoặc "none" để bỏ qua khi dev/test)
+ACCOUNT_EMAIL_VERIFICATION = env("ACCOUNT_EMAIL_VERIFICATION", default="none")
 
 REST_AUTH = {
     "SESSION_LOGIN": True,
