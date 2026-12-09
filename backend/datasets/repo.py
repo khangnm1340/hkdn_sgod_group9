@@ -1,23 +1,25 @@
-"""Data access for tasks (datasets), images (media), annotations and jobs.
+"""Data access for tasks, images, annotations and jobs.
 
 Storage: PostgreSQL through the Django ORM (models: datasets.models, annotations.models).
 The rest of the code works with plain dicts ("documents") built by the ``*_doc``
 functions below, so views and services do not depend on the ORM:
 
-dataset     {_id, name, description, created_by, created_at, updated_at,
-             job_seq, media_seq}
-media       {_id, dataset_id, order, original_filename, width, height, mime_type, size_bytes,
-             sha256, storage:{folder, path}, job_id, uploaded_by, import_batch_id, created_at}
-annotation  {_id, dataset_id, image_id, n, kind, x1, y1, x2, y2, transcription,
-             version, source, import_batch_id,
+task        {_id, name, description, attributes, created_by, created_at, updated_at,
+             job_seq, image_seq}
+image       {_id, task_id, order, original_filename, width, height, mime_type, size_bytes,
+             sha256, storage:{folder, path}, job_id, uploaded_by, import_request_id, created_at}
+annotation  {_id, task_id, image_id, n, kind, shape_type, points, x1, y1, x2, y2,
+             text_value, transcription, attributes, source, import_request_id,
              created_by, created_at, updated_at}
-job         {_id, dataset_id, seq, assignee_id, status, quantity, created_by, created_at, updated_at}
+job         {_id, task_id, seq, status, quantity, last_image_id, created_by, created_at, updated_at}
 
 Ids are UUID strings; user ids are the integer keys of the User table.
 Coordinates are pixels with three decimals, origin at the top-left corner.
 """
 
 from __future__ import annotations
+
+import json
 
 from django.db import transaction
 from django.db.models import Count, F, Q, Sum
@@ -27,9 +29,13 @@ from store.db import as_uuid, new_id, now
 from store.objects import key_of, storage_ref
 
 from .constants import Kind
-from .models import Dataset, Job, Media
+from .models import Task, Job, Image
 
 _UNSET = object()
+
+
+class TaskHasImages(Exception):
+    """Raised when an image-loading operation targets a non-empty task."""
 
 
 def _sid(v) -> str | None:
@@ -41,36 +47,38 @@ def r3(v) -> float:
     return round(float(v), 3)
 
 
-# ---------------------------------------------------------------- datasets
+# ---------------------------------------------------------------- tasks
 
 
-def dataset_doc(d: Dataset) -> dict:
+def task_doc(d: Task) -> dict:
     return {
         "_id": str(d.id), "name": d.name, "description": d.description,
+        "attributes": d.attributes,
         "created_by": d.created_by_id, "created_at": d.created_at, "updated_at": d.updated_at,
-        "job_seq": d.job_seq, "media_seq": d.media_seq,
+        "job_seq": d.job_seq, "image_seq": d.image_seq,
     }
 
 
-def media_doc(m: Media) -> dict:
+def image_doc(m: Image) -> dict:
     return {
-        "_id": str(m.id), "dataset_id": str(m.dataset_id), "order": m.order,
+        "_id": str(m.id), "task_id": str(m.task_id), "order": m.order,
         "original_filename": m.original_filename, "width": m.width, "height": m.height,
         "mime_type": m.mime_type, "size_bytes": m.size_bytes, "sha256": m.sha256,
         "storage": storage_ref(m.file_path), "job_id": _sid(m.job_id),
-        "uploaded_by": m.uploaded_by_id, "import_batch_id": m.import_batch_id, "created_at": m.created_at,
+        "uploaded_by": m.uploaded_by_id, "import_request_id": m.import_request_id, "created_at": m.created_at,
     }
 
 
 def annotation_doc(a: Annotation) -> dict:
     return {
-        "_id": str(a.id), "dataset_id": str(a.dataset_id), "image_id": str(a.image_id), "n": a.n,
+        "_id": str(a.id), "task_id": str(a.task_id), "image_id": str(a.image_id), "n": a.n,
         "kind": a.kind, "x1": a.x1, "y1": a.y1, "x2": a.x2, "y2": a.y2,
         "shape_type": a.shape_type,
         "points": a.points or [[a.x1, a.y1], [a.x2, a.y2]],
         "text_value": a.transcription,
         "transcription": a.transcription,
-        "source": a.source, "import_batch_id": a.import_batch_id,
+        "attributes": a.attributes,
+        "source": a.source, "import_request_id": a.import_request_id,
         "created_by": a.created_by_id,
         "created_at": a.created_at, "updated_at": a.updated_at,
     }
@@ -78,125 +86,141 @@ def annotation_doc(a: Annotation) -> dict:
 
 def job_doc(j: Job) -> dict:
     return {
-        "_id": str(j.id), "dataset_id": str(j.dataset_id), "seq": j.seq, "assignee_id": j.assignee_id,
+        "_id": str(j.id), "task_id": str(j.task_id), "seq": j.seq,
         "status": j.status, "quantity": j.quantity, "created_by": j.created_by_id,
+        "last_image_id": _sid(j.last_image_id),
         "created_at": j.created_at, "updated_at": j.updated_at,
     }
 
 
-def _media_row(doc: dict) -> Media:
-    return Media(
-        id=doc["_id"], dataset_id=doc["dataset_id"], order=doc["order"],
+def _image_row(doc: dict) -> Image:
+    return Image(
+        id=doc["_id"], task_id=doc["task_id"], order=doc["order"],
         original_filename=doc["original_filename"], width=doc["width"], height=doc["height"],
         mime_type=doc["mime_type"], size_bytes=doc["size_bytes"], sha256=doc["sha256"],
         file_path=key_of(doc["storage"]), job_id=doc.get("job_id"),
-        uploaded_by_id=doc["uploaded_by"], import_batch_id=doc.get("import_batch_id"), created_at=doc["created_at"],
+        uploaded_by_id=doc["uploaded_by"], import_request_id=doc.get("import_request_id"), created_at=doc["created_at"],
     )
 
 
 def _annotation_row(doc: dict) -> Annotation:
     points = doc.get("points") or [[doc["x1"], doc["y1"]], [doc["x2"], doc["y2"]]]
     return Annotation(
-        id=doc["_id"], dataset_id=doc["dataset_id"], image_id=doc["image_id"], n=doc["n"], kind=doc["kind"],
+        id=doc["_id"], task_id=doc["task_id"], image_id=doc["image_id"], n=doc["n"], kind=doc["kind"],
         x1=doc["x1"], y1=doc["y1"], x2=doc["x2"], y2=doc["y2"],
         shape_type=doc.get("shape_type", "rectangle"), points=points,
         transcription=doc.get("transcription"),
-        source=doc.get("source", "manual"), import_batch_id=doc.get("import_batch_id"),
+        attributes=doc.get("attributes", {}),
+        source=doc.get("source", "manual"), import_request_id=doc.get("import_request_id"),
         created_by_id=doc.get("created_by"),
         created_at=doc["created_at"], updated_at=doc["updated_at"],
     )
 
 
-# ---------------------------------------------------------------- datasets
+# ---------------------------------------------------------------- tasks
 
 
-def create_dataset(name: str, description: str, owner_id: int,
-                   media_count: int = 0, dataset_id: str | None = None) -> dict:
-    """Insert a task with its creator; returns its document."""
+def create_task(name: str, description: str, owner_id: int,
+                   image_count: int = 0, task_id: str | None = None,
+                   *, attributes: dict | None = None) -> dict:
+    """Insert a task with its creator and validated attribute definitions."""
     t = now()
     with transaction.atomic():
-        d = Dataset.objects.create(
-            id=dataset_id or new_id(), name=name, description=description,
-            created_by_id=owner_id, created_at=t, updated_at=t, media_seq=media_count,
+        d = Task.objects.create(
+            id=task_id or new_id(), name=name, description=description,
+            attributes={} if attributes is None else attributes,
+            created_by_id=owner_id, created_at=t, updated_at=t, image_seq=image_count,
         )
-    return dataset_doc(d)
+    return task_doc(d)
 
 
-def datasets_for(user_id: int, search: str | None = None) -> list[dict]:
-    qs = Dataset.objects.filter(Q(created_by_id=user_id) | Q(jobs__assignee_id=user_id))
+def tasks_for(user_id: int, search: str | None = None) -> list[dict]:
+    qs = Task.objects.filter(created_by_id=user_id)
     if search and search.strip():
         qs = qs.filter(name__icontains=search.strip())
-    qs = qs.order_by("-created_at", "id").distinct()
-    return [dataset_doc(d) for d in qs]
+    qs = qs.order_by("-created_at", "id")
+    return [task_doc(d) for d in qs]
 
 
-def get_dataset(dataset_id) -> dict | None:
+def get_task(task_id) -> dict | None:
     """The task whatever the user (background workers, admin commands)."""
-    pk = as_uuid(dataset_id)
-    d = Dataset.objects.filter(pk=pk).first() if pk else None
-    return dataset_doc(d) if d else None
+    pk = as_uuid(task_id)
+    d = Task.objects.filter(pk=pk).first() if pk else None
+    return task_doc(d) if d else None
 
 
-def dataset_for(user_id: int, dataset_id) -> dict | None:
-    """The dataset if the user created it or is assigned one of its jobs."""
-    pk = as_uuid(dataset_id)
+def task_for(user_id: int, task_id) -> dict | None:
+    """Return the task only to its creator."""
+    pk = as_uuid(task_id)
     if pk is None:
         return None
-    d = Dataset.objects.filter(pk=pk).filter(Q(created_by_id=user_id) | Q(jobs__assignee_id=user_id)).first()
-    return dataset_doc(d) if d else None
+    d = Task.objects.filter(pk=pk, created_by_id=user_id).first()
+    return task_doc(d) if d else None
 
 
-def dataset_stats(dataset_ids: list[str]) -> dict[str, dict]:
-    """Per dataset: image_count, total_size_bytes, unassigned_count, annotation_count, job_count."""
+def task_stats(task_ids: list[str]) -> dict[str, dict]:
+    """Per task: image_count, total_size_bytes, unassigned_count, annotation_count, job_count."""
     stats = {d: {"image_count": 0, "total_size_bytes": 0, "unassigned_count": 0,
-                 "annotation_count": 0, "job_count": 0} for d in dataset_ids}
-    if not dataset_ids:
+                 "annotation_count": 0, "job_count": 0} for d in task_ids}
+    if not task_ids:
         return stats
-    for row in (Media.objects.filter(dataset_id__in=dataset_ids).values("dataset_id")
+    for row in (Image.objects.filter(task_id__in=task_ids).values("task_id")
                 .annotate(n=Count("id"), size=Sum("size_bytes"), free=Count("id", filter=Q(job__isnull=True)))):
-        s = stats[str(row["dataset_id"])]
+        s = stats[str(row["task_id"])]
         s["image_count"], s["total_size_bytes"], s["unassigned_count"] = row["n"], row["size"] or 0, row["free"]
-    for row in Annotation.objects.filter(dataset_id__in=dataset_ids).values("dataset_id").annotate(n=Count("id")):
-        stats[str(row["dataset_id"])]["annotation_count"] = row["n"]
-    for row in Job.objects.filter(dataset_id__in=dataset_ids).values("dataset_id").annotate(n=Count("id")):
-        stats[str(row["dataset_id"])]["job_count"] = row["n"]
+    for row in Annotation.objects.filter(task_id__in=task_ids).values("task_id").annotate(n=Count("id")):
+        stats[str(row["task_id"])]["annotation_count"] = row["n"]
+    for row in Job.objects.filter(task_id__in=task_ids).values("task_id").annotate(n=Count("id")):
+        stats[str(row["task_id"])]["job_count"] = row["n"]
     return stats
 
 
-def is_creator(dataset: dict, user_id: int) -> bool:
-    return dataset.get("created_by") == user_id
+def is_creator(task: dict, user_id: int) -> bool:
+    return task.get("created_by") == user_id
 
 
-def touch(dataset_id: str) -> None:
-    Dataset.objects.filter(pk=dataset_id).update(updated_at=now())
+def touch(task_id: str) -> None:
+    Task.objects.filter(pk=task_id).update(updated_at=now())
 
 
-def next_job_seq(dataset_id: str) -> int:
+def next_job_seq(task_id: str) -> int:
     """Next job number of a task (row lock, so two jobs never get the same number)."""
     with transaction.atomic():
-        Dataset.objects.filter(pk=dataset_id).update(job_seq=F("job_seq") + 1, updated_at=now())
-        return Dataset.objects.values_list("job_seq", flat=True).get(pk=dataset_id)
+        Task.objects.filter(pk=task_id).update(job_seq=F("job_seq") + 1, updated_at=now())
+        return Task.objects.values_list("job_seq", flat=True).get(pk=task_id)
 
 
-def reserve_media_orders(dataset_id: str, count: int) -> int:
+def lock_empty_task(task_id: str) -> Task:
+    """Lock the task and reject image loading if it already contains images.
+
+    Call inside an outer transaction.atomic() that also covers insertion of
+    the new images. Both local upload and dataset import must use this guard.
+    """
+    task = Task.objects.select_for_update().get(pk=task_id)
+    if Image.objects.filter(task_id=task.pk).exists():
+        raise TaskHasImages("Task already contains images.")
+    return task
+
+
+def reserve_image_orders(task_id: str, count: int) -> int:
     """Reserve ``count`` image order numbers; returns the first one."""
     with transaction.atomic():
-        Dataset.objects.filter(pk=dataset_id).update(media_seq=F("media_seq") + count, updated_at=now())
-        last = Dataset.objects.values_list("media_seq", flat=True).get(pk=dataset_id)
+        Task.objects.filter(pk=task_id).update(image_seq=F("image_seq") + count, updated_at=now())
+        last = Task.objects.values_list("image_seq", flat=True).get(pk=task_id)
     return last - count + 1
 
 
-def delete_dataset(dataset_id: str) -> None:
-    """Remove the task row; images, annotations, jobs, batches and requests follow (CASCADE)."""
-    Dataset.objects.filter(pk=dataset_id).delete()
+def delete_task(task_id: str) -> None:
+    """Remove the task row; images, annotations, jobs, uploads and requests follow (CASCADE)."""
+    Task.objects.filter(pk=task_id).delete()
 
 
-# ---------------------------------------------------------------- media
+# ---------------------------------------------------------------- image
 
 
-def media_list(dataset_id: str, job_id=_UNSET, unassigned: bool = False, limit: int = 0) -> list[dict]:
-    """Images of a dataset in import order; optionally only one job's, or only unassigned ones."""
-    qs = Media.objects.filter(dataset_id=dataset_id)
+def image_list(task_id: str, job_id=_UNSET, unassigned: bool = False, limit: int = 0) -> list[dict]:
+    """Images of a task in import order; optionally only one job's, or only unassigned ones."""
+    qs = Image.objects.filter(task_id=task_id)
     if job_id is not _UNSET:
         qs = qs.filter(job_id=job_id)
     if unassigned:
@@ -204,61 +228,60 @@ def media_list(dataset_id: str, job_id=_UNSET, unassigned: bool = False, limit: 
     qs = qs.order_by("order", "id")
     if limit:
         qs = qs[:limit]
-    return [media_doc(m) for m in qs]
+    return [image_doc(m) for m in qs]
 
 
-def get_media(image_id) -> dict | None:
+def get_image(image_id) -> dict | None:
     pk = as_uuid(image_id)
-    m = Media.objects.filter(pk=pk).first() if pk else None
-    return media_doc(m) if m else None
+    m = Image.objects.filter(pk=pk).first() if pk else None
+    return image_doc(m) if m else None
 
 
-def media_for(user_id: int, image_id) -> tuple[dict, dict] | None:
-    """Return media only to its task creator or its job assignee."""
-    media = get_media(image_id)
-    if media is None:
+def image_for(user_id: int, image_id) -> tuple[dict, dict] | None:
+    """Return image only to its task creator."""
+    image = get_image(image_id)
+    if image is None:
         return None
-    dataset = dataset_for(user_id, media["dataset_id"])
-    if dataset is None:
+    task = task_for(user_id, image["task_id"])
+    if task is None:
         return None
-    if not is_creator(dataset, user_id):
-        job = get_job(media["job_id"]) if media.get("job_id") else None
-        if job is None or job["assignee_id"] != user_id:
-            return None
-    return media, dataset
+    return image, task
 
 
-def insert_media(docs: list[dict]) -> None:
-    Media.objects.bulk_create([_media_row(d) for d in docs])
+def insert_image(docs: list[dict]) -> None:
+    Image.objects.bulk_create([_image_row(d) for d in docs])
 
 
-def delete_media(image_id: str) -> None:
+def delete_image(image_id: str) -> None:
     """Delete one image row; its annotations follow (CASCADE)."""
-    Media.objects.filter(pk=image_id).delete()
+    Image.objects.filter(pk=image_id).delete()
 
 
-def count_media(dataset_id: str, unassigned: bool = False) -> int:
-    qs = Media.objects.filter(dataset_id=dataset_id)
+def count_images(task_id: str, unassigned: bool = False) -> int:
+    qs = Image.objects.filter(task_id=task_id)
     return qs.filter(job__isnull=True).count() if unassigned else qs.count()
 
 
 # ---------------------------------------------------------------- annotations
 
 
-def new_annotation_doc(dataset_id: str, image_id: str, n: int, kind: str, x1, y1, x2, y2,
-                       transcription, user_id: int, source: str, batch_id: str | None = None,
+def new_annotation_doc(task_id: str, image_id: str, n: int, kind: str, x1, y1, x2, y2,
+                       transcription, user_id: int, source: str, request_id: str | None = None,
                        t=None, shape_type: str = "rectangle",
-                       points: list[list[float]] | None = None) -> dict:
+                       points: list[list[float]] | None = None,
+                       *, attributes: dict | None = None) -> dict:
+    """Build a document using attribute values resolved by the caller."""
     t = t or now()
     return {
-        "_id": new_id(), "dataset_id": dataset_id, "image_id": image_id, "n": n, "kind": kind,
+        "_id": new_id(), "task_id": task_id, "image_id": image_id, "n": n, "kind": kind,
         "shape_type": shape_type,
         "points": points or [[r3(x1), r3(y1)], [r3(x2), r3(y2)]],
         "text_value": transcription if kind == Kind.OCR else None,
         "x1": r3(x1), "y1": r3(y1), "x2": r3(x2), "y2": r3(y2),
         "transcription": transcription if kind == Kind.OCR else None,
+        "attributes": {} if attributes is None else attributes,
         "source": source,
-        "import_batch_id": batch_id, "created_by": user_id,
+        "import_request_id": request_id, "created_by": user_id,
         "created_at": t, "updated_at": t,
     }
 
@@ -292,25 +315,26 @@ def annotation_counts(image_keys) -> dict[str, dict[str, int]]:
 
 def annotation_key(image_id: str, a: dict) -> tuple:
     """Identity used to skip exact duplicates on "merge" imports."""
+    # Stable regardless of the order of attribute keys in a JSON object.
+    attribute_key = json.dumps(a.get("attributes", {}), sort_keys=True,
+                               ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     return (str(image_id), a["kind"], r3(a["x1"]), r3(a["y1"]), r3(a["x2"]), r3(a["y2"]),
             a.get("shape_type", "rectangle"), tuple(tuple(point) for point in a.get("points", [])),
-            a.get("transcription"))
+            a.get("transcription"), attribute_key)
 
 
 # ---------------------------------------------------------------- jobs
 
 
-def jobs_for(user_id: int, dataset_id: str | None = None) -> list[tuple[dict, dict]]:
-    """Creator sees every job; an assignee sees only their own jobs."""
-    datasets = {d["_id"]: d for d in datasets_for(user_id)}
-    if dataset_id is not None:
-        datasets = {k: v for k, v in datasets.items() if k == str(dataset_id)}
-    if not datasets:
+def jobs_for(user_id: int, task_id: str | None = None) -> list[tuple[dict, dict]]:
+    """Return jobs belonging to tasks created by this user."""
+    tasks = {d["_id"]: d for d in tasks_for(user_id)}
+    if task_id is not None:
+        tasks = {k: v for k, v in tasks.items() if k == str(task_id)}
+    if not tasks:
         return []
-    jobs = Job.objects.filter(dataset_id__in=list(datasets)).filter(
-        Q(dataset__created_by_id=user_id) | Q(assignee_id=user_id)
-    ).order_by("-created_at", "-seq")
-    return [(job_doc(j), datasets[str(j.dataset_id)]) for j in jobs]
+    jobs = Job.objects.filter(task_id__in=list(tasks)).order_by("-created_at", "-seq")
+    return [(job_doc(j), tasks[str(j.task_id)]) for j in jobs]
 
 
 def get_job(job_id) -> dict | None:
@@ -323,20 +347,54 @@ def job_for(user_id: int, job_id) -> tuple[dict, dict] | None:
     job = get_job(job_id)
     if job is None:
         return None
-    dataset = get_dataset(job["dataset_id"])
-    if dataset is None or not (is_creator(dataset, user_id) or job["assignee_id"] == user_id):
+    task = task_for(user_id, job["task_id"])
+    if task is None:
         return None
-    return job, dataset
+    return job, task
 
 
 def update_job(job_id: str, **changes) -> None:
     Job.objects.filter(pk=job_id).update(**changes, updated_at=now())
 
 
-def job_progress(job_ids) -> dict[str, dict[str, int]]:
-    out = {j: {"image_count": 0} for j in job_ids}
+def save_job_position(job_id, image_id, user_id: int) -> bool:
+    """Remember an image belonging to this job and its owner's task.
+
+    Return False for invalid IDs, an image outside the job, or denied access.
+    Viewing an image does not change the annotation data or task timestamps.
+    """
+    job_pk, image_pk = as_uuid(job_id), as_uuid(image_id)
+    if job_pk is None or image_pk is None:
+        return False
+    with transaction.atomic():
+        # Lock the image so it cannot be deleted while saving the reference.
+        image = (Image.objects.select_for_update(of=("self",))
+                 .filter(pk=image_pk, job_id=job_pk,
+                         job__task_id=F("task_id"), task__created_by_id=user_id)
+                 .first())
+        if image is None:
+            return False
+        return bool(Job.objects.filter(pk=job_pk, task_id=image.task_id,
+                                       task__created_by_id=user_id)
+                    .update(last_image_id=image.pk))
+
+
+def job_progress(job_ids) -> dict[str, dict[str, int | None]]:
+    """Count job images and resolve the resume ordinal using current ordering.
+
+    Empty jobs have no resume ordinal. If the saved image is missing or no
+    longer belongs to the job, a non-empty job resumes at ordinal zero.
+    """
+    out = {str(j): {"image_count": 0, "resume_ordinal": None} for j in job_ids}
     if not out:
         return out
-    for row in Media.objects.filter(job_id__in=list(out)).values("job_id").annotate(n=Count("id")):
-        out[str(row["job_id"])] = {"image_count": row["n"]}
+    rows = (Image.objects.filter(job_id__in=list(out), task_id=F("job__task_id"))
+            .order_by("job_id", "order", "id")
+            .values_list("job_id", "id", "job__last_image_id"))
+    for job_id, image_id, last_image_id in rows:
+        progress = out[str(job_id)]
+        ordinal = progress["image_count"]
+        if ordinal == 0 or image_id == last_image_id:
+            progress["resume_ordinal"] = ordinal
+        progress["image_count"] += 1
     return out

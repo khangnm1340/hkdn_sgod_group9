@@ -1,5 +1,9 @@
 from rest_framework import serializers
 
+from datasets.attributes import (
+    AttributeValidationError,
+    resolve_annotation_attributes,
+)
 from datasets.constants import Kind
 
 from .geometry import RECTANGLE, SHAPES, GeometryError, validate_shape
@@ -14,6 +18,7 @@ class AnnotationReadSerializer(serializers.Serializer):
     bbox = serializers.ListField(child=serializers.FloatField(), min_length=4, max_length=4)
     text_value = serializers.CharField(allow_null=True, allow_blank=True)
     transcription = serializers.CharField(allow_null=True, allow_blank=True)
+    attributes = serializers.DictField()
     created_by = serializers.IntegerField(allow_null=True)
     created_at = serializers.DateTimeField()
     updated_at = serializers.DateTimeField()
@@ -50,8 +55,10 @@ class AnnotationWriteSerializer(serializers.Serializer):
     text_value = serializers.CharField(required=False, allow_blank=True, allow_null=True, trim_whitespace=False)
     transcription = serializers.CharField(required=False, allow_blank=True, allow_null=True, trim_whitespace=False)
 
+    attributes = serializers.DictField(required=False)
+
     def validate(self, attrs):
-        media = self.context["media"]
+        image = self.context["image"]
         shape = attrs.get("shape_type") or attrs.get("shape") or RECTANGLE
         points = attrs.get("points")
         if points is None and "bbox" in attrs:
@@ -60,7 +67,7 @@ class AnnotationWriteSerializer(serializers.Serializer):
         if points is None:
             raise serializers.ValidationError({"points": "Provide points or a bbox."})
         try:
-            points = validate_shape(shape, points, media["width"], media["height"])
+            points = validate_shape(shape, points, image["width"], image["height"])
         except GeometryError as exc:
             raise serializers.ValidationError({"points": str(exc)}) from exc
 
@@ -73,6 +80,19 @@ class AnnotationWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError({"text_value": "Face annotations cannot contain OCR text."})
         else:
             text = None
+
+        # The view supplies the authorized task. For PATCH within the same
+        # kind, it also supplies existing values; for a kind change it does not.
+        definitions = self.context["task"].get("attributes", {})
+        try:
+            attrs["attributes"] = resolve_annotation_attributes(
+                definitions,
+                attrs["kind"],
+                attrs.get("attributes", {}),
+                existing=self.context.get("existing_attributes"),
+            )
+        except AttributeValidationError as exc:
+            raise serializers.ValidationError({"attributes": str(exc)}) from exc
 
         attrs["shape_type"] = shape
         attrs["points"] = points

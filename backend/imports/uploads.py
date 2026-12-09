@@ -44,7 +44,8 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from datasets.views import member_dataset
+from datasets import repo
+from datasets.views import member_task
 from store import objects
 from store.db import as_uuid, now
 from store.objects import delete_quietly, get_store
@@ -131,14 +132,20 @@ class UploadCreateView(APIView):
             OpenApiParameter("Upload-Metadata", str, OpenApiParameter.HEADER, required=True),
             OpenApiParameter("Tus-Resumable", str, OpenApiParameter.HEADER, required=True),
         ],
-        responses={201: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT},
+        responses={201: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT,
+                   403: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT},
     )
     def post(self, request, task_id):
         from .rq import can_import  # rq imports services; keep this module light
 
-        dataset = member_dataset(request.user, task_id)
-        if not can_import(dataset, request.user.id):
-            return _error(403, "permission_denied", "Chỉ người tạo task mới được import dataset.")
+        task = member_task(request.user, task_id)
+        if not can_import(task, request.user.id):
+            return _error(403, "permission_denied", "Chỉ người tạo task mới được import dữ liệu.")
+        # A dataset may only be loaded into an empty task. The service repeats
+        # this check under a task row lock before inserting images.
+        if repo.count_images(task["_id"]):
+            return _error(409, "task_has_images",
+                          "Task đã có ảnh, không thể import thêm ảnh mới.")
         try:
             length = int(request.headers.get("Upload-Length", ""))
         except ValueError:
@@ -157,7 +164,7 @@ class UploadCreateView(APIView):
                           f"Ổ đĩa chứa thư mục storage chỉ còn {_mb(free)}, không đủ cho file {_mb(length)}.")
         purge_expired_uploads()
         t = now()
-        up = Upload(task_id=dataset["_id"], owner_id=request.user.id, filename=filename, length=length,
+        up = Upload(task_id=task["_id"], owner_id=request.user.id, filename=filename, length=length,
                     created_at=t, updated_at=t, expires_at=t + timedelta(hours=settings.UPLOAD_EXPIRY_HOURS))
         up.storage_key = upload_key(up.id)
         up.save()
@@ -217,6 +224,11 @@ class UploadDetailView(APIView):
             up = Upload.objects.select_for_update().filter(pk=pk, owner_id=request.user.id).first() if pk else None
             if up is None:
                 return _error(404, "upload_not_found", "Không tìm thấy upload (đã hết hạn hoặc đã import).")
+            # An upload may have been opened before another import completed.
+            # Keep HEAD/GET/DELETE available, but stop accepting more bytes.
+            if repo.count_images(up.task_id):
+                return _error(409, "task_has_images",
+                              "Task đã có ảnh, không thể tiếp tục upload dataset.")
             store = get_store()
             offset = store.size(up.storage_key)
             if client_offset != offset:

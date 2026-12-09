@@ -1,15 +1,10 @@
-"""Improvements modelled on CVAT:
 
-1. work lost on a backend restart fails at once (not after 4 hours);
-2. ICDAR Localization 1.0 (OCR) and WiderFace 1.0 (face) import/export;
-3. cancel a queued or running request;
-4. an export of an unchanged task reuses the finished ZIP.
-"""
-
+import base64
 import io
 import zipfile
 from datetime import timedelta
 from urllib.parse import quote
+from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -18,6 +13,7 @@ from rest_framework.test import APIClient
 from accounts.models import User
 from datasets import repo
 from store.db import now
+from store import objects
 
 from . import rq
 from .models import BackgroundRequest
@@ -57,8 +53,11 @@ def wider_zip() -> bytes:
     })
 
 
+@override_settings(STORAGE_BACKEND="memory", REQUESTS_SYNC=True)
 class Base(TestCase):
     def setUp(self):
+        objects.reset()
+        self.addCleanup(objects.reset)
         self.user = User.objects.create_user("owner@example.com", "pw-12345-x")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
@@ -95,7 +94,7 @@ class IcdarTests(Base):
         pid = self.task()
         st = self.upload(pid, icdar_zip(), "ICDAR Localization 1.0")
         self.assertEqual(st["status"], "finished", st)
-        anns = repo.annotations_for([m["_id"] for m in repo.media_list(pid)])
+        anns = repo.annotations_for([m["_id"] for m in repo.image_list(pid)])
         self.assertEqual(sorted(a["transcription"] for a in anns), ["HELLO", "Xin chào, bạn"])
         self.assertEqual({a["kind"] for a in anns}, {"ocr"})
         box = next(a for a in anns if a["transcription"] == "HELLO")
@@ -113,7 +112,7 @@ class IcdarTests(Base):
         st = self.upload(pid, data, "ICDAR Localization 1.0")
         self.assertEqual(st["status"], "failed")
         self.assertEqual(st["report"]["errors"][0]["code"], "invalid_line")
-        self.assertEqual(repo.count_media(pid), 0)
+        self.assertEqual(repo.count_images(pid), 0)
 
     def test_export_roundtrip(self):
         pid = self.task()
@@ -126,7 +125,7 @@ class IcdarTests(Base):
             data = raw_zip({n: zf.read(n) for n in zf.namelist()})
         pid2 = self.task(name="Copy")
         self.assertEqual(self.upload(pid2, data, "auto")["status"], "finished")
-        self.assertEqual(len(repo.annotations_for([m["_id"] for m in repo.media_list(pid2)])), 2)
+        self.assertEqual(len(repo.annotations_for([m["_id"] for m in repo.image_list(pid2)])), 2)
 
 
 class WiderFaceTests(Base):
@@ -134,8 +133,8 @@ class WiderFaceTests(Base):
         pid = self.task()
         st = self.upload(pid, wider_zip(), "auto")
         self.assertEqual((st["status"], st["report"]["format"]), ("finished", "WiderFace 1.0"), st)
-        self.assertEqual(repo.count_media(pid), 2)
-        anns = repo.annotations_for([m["_id"] for m in repo.media_list(pid)])
+        self.assertEqual(repo.count_images(pid), 2)
+        anns = repo.annotations_for([m["_id"] for m in repo.image_list(pid)])
         self.assertEqual(len(anns), 1)
         self.assertEqual((anns[0]["kind"], anns[0]["x1"], anns[0]["y1"], anns[0]["x2"], anns[0]["y2"]),
                          ("face", 10, 12, 40, 52))
@@ -151,7 +150,7 @@ class WiderFaceTests(Base):
             data = raw_zip({n: zf.read(n) for n in zf.namelist()})
         pid2 = self.task(name="Copy")
         self.assertEqual(self.upload(pid2, data, "auto")["status"], "finished")
-        self.assertEqual(repo.count_media(pid2), 2)
+        self.assertEqual(repo.count_images(pid2), 2)
 
 
 # ------------------------------------------------------------------ 1. restart, 3. cancel
@@ -199,11 +198,12 @@ class RequestControlTests(Base):
     def test_work_lost_on_restart_fails_at_once(self):
         pid = self.task()
         old = self.queued(pid, status="started", created=now() - timedelta(minutes=2))
+        previous_boot, previous_boot_checked = rq._BOOT, rq._boot_checked
         rq._BOOT, rq._boot_checked = now() - timedelta(minutes=1), False
         try:
             st = self.client.get(reverse("request-detail", args=[old.id])).json()
         finally:
-            rq._boot_checked = True
+            rq._BOOT, rq._boot_checked = previous_boot, previous_boot_checked
         self.assertEqual(st["status"], "failed")
         self.assertIn("khởi động lại", st["message"])
 
@@ -255,13 +255,13 @@ class CvatMvpTests(Base):
         copy_id = self.task(name="Copy")
         result = self.upload(copy_id, exported, "CVAT 1.1")
         self.assertEqual(result["status"], "finished", result)
-        annotations = {a["kind"]: a for a in repo.annotations_for([m["_id"] for m in repo.media_list(copy_id)])}
+        annotations = {a["kind"]: a for a in repo.annotations_for([m["_id"] for m in repo.image_list(copy_id)])}
         self.assertEqual(annotations["face"]["points"], [[1, 2], [21, 22]])
         self.assertEqual(annotations["ocr"]["shape_type"], "polygon")
         self.assertEqual(annotations["ocr"]["points"], [[10, 12], [40.12345, 12], [20, 25]])
         self.assertEqual(annotations["ocr"]["transcription"], " biển & số ")
 
-        job = self.client.post(reverse("job-list"), {"dataset": task_id, "assignee": self.user.id, "quantity": 1},
+        job = self.client.post(reverse("job-list"), {"task_id": task_id, "quantity": 1},
                                format="json")
         self.assertEqual(job.status_code, 201, job.content)
         job_url = reverse("job-dataset-export", args=[job.json()["id"]])
@@ -277,3 +277,114 @@ class CvatMvpTests(Base):
             result = self.client.post(import_url, {"file": file, "mode": mode}, format="multipart").json()
             self.assertEqual(result["status"], "imported", result)
             self.assertEqual((result["added"], result["skipped_duplicates"]), expected)
+
+
+# ------------------------------------------------------------------ initial images only
+
+
+class InitialDatasetOnlyTests(Base):
+    def test_second_dataset_import_is_rejected_without_changes(self):
+        pid = self.task()
+        self.assertEqual(self.upload(pid, face_zip(), "Label Space 1.0")["status"], "finished")
+        images = repo.image_list(pid)
+        image_ids = [image["_id"] for image in images]
+        annotations = repo.annotations_for(image_ids)
+        keys = objects.get_store().keys()
+        request_count = BackgroundRequest.objects.filter(task_id=pid).count()
+        for name, data in (("second.zip", face_zip()), ("second.png", png_bytes())):
+            with self.subTest(filename=name):
+                file = io.BytesIO(data)
+                file.name = name
+                r = self.client.post(reverse("task-dataset-import", args=[pid]),
+                                     {"file": file}, format="multipart")
+                self.assertEqual(r.status_code, 409, r.content)
+                self.assertEqual(r.json()["error"]["code"], "task_has_images")
+        self.assertEqual(repo.image_list(pid), images)
+        self.assertEqual(repo.annotations_for(image_ids), annotations)
+        self.assertEqual(BackgroundRequest.objects.filter(task_id=pid).count(), request_count)
+        self.assertEqual(objects.get_store().keys(), keys)
+
+    def test_chunk_upload_cannot_continue_after_initial_import(self):
+        from .models import Upload
+
+        pid = self.task()
+        data = face_zip()
+        create_url = reverse("task-dataset-upload", args=[pid])
+        headers = {"HTTP_TUS_RESUMABLE": "1.0.0", "HTTP_UPLOAD_LENGTH": str(len(data)),
+                   "HTTP_UPLOAD_METADATA": "filename " + base64.b64encode(b"data.zip").decode("ascii")}
+        r = self.client.post(create_url, **headers)
+        self.assertEqual(r.status_code, 201, r.content)
+        uid = r.json()["id"]
+        url = reverse("upload-detail", args=[uid])
+        chunk_headers = {"HTTP_TUS_RESUMABLE": "1.0.0", "HTTP_UPLOAD_OFFSET": "0"}
+        r = self.client.patch(url, data=data[:10], content_type="application/offset+octet-stream",
+                              **chunk_headers)
+        self.assertEqual(r.status_code, 204, r.content)
+        self.assertEqual(self.upload(pid, face_zip(), "Label Space 1.0")["status"], "finished")
+        r = self.client.post(create_url, **headers)
+        self.assertEqual(r.status_code, 409, r.content)
+        self.assertEqual(r.json()["error"]["code"], "task_has_images")
+        chunk_headers["HTTP_UPLOAD_OFFSET"] = "10"
+        r = self.client.patch(url, data=data[10:20], content_type="application/offset+octet-stream",
+                              **chunk_headers)
+        self.assertEqual(r.status_code, 409, r.content)
+        self.assertEqual(r.json()["error"]["code"], "task_has_images")
+        r = self.client.post(reverse("task-dataset-import", args=[pid]) + "?upload_id=" + uid)
+        self.assertEqual(r.status_code, 409, r.content)
+        self.assertEqual(r.json()["error"]["code"], "task_has_images")
+        self.assertEqual(self.client.head(url)["Upload-Offset"], "10")
+        self.assertEqual(self.client.get(url).json()["offset"], 10)
+        key = Upload.objects.get(pk=uid).storage_key
+        self.assertEqual(self.client.delete(url).status_code, 204)
+        self.assertFalse(Upload.objects.filter(pk=uid).exists())
+        self.assertNotIn(key, objects.get_store().keys())
+        self.assertEqual(repo.count_images(pid), 1)
+
+    def test_queued_import_fails_if_another_import_fills_task(self):
+        pid = self.task()
+        # Delay only this submission, without starting a real background thread.
+        with patch.object(rq, "_submit") as submit:
+            queued = rq.enqueue_import(repo.get_task(pid), self.user.id,
+                                       "Label Space 1.0", "queued.zip", data=face_zip())
+        submit.assert_called_once_with(rq.run_import, queued["_id"])
+        r = BackgroundRequest.objects.get(pk=queued["_id"])
+        self.assertEqual(r.status, "queued")
+        staged_key = r.staged_key
+        self.assertIn(staged_key, objects.get_store().keys())
+        self.assertEqual(self.upload(pid, face_zip(), "Label Space 1.0")["status"], "finished")
+        images = repo.image_list(pid)
+        image_ids = [image["_id"] for image in images]
+        annotations = repo.annotations_for(image_ids)
+        keys = set(objects.get_store().keys()) - {staged_key}
+        rq.run_import(queued["_id"])
+        r.refresh_from_db()
+        self.assertEqual(r.status, "failed")
+        self.assertIn("Task đã có ảnh", r.message)
+        self.assertIsNone(r.staged_key)
+        self.assertEqual(repo.image_list(pid), images)
+        self.assertEqual(repo.annotations_for(image_ids), annotations)
+        self.assertEqual(set(objects.get_store().keys()), keys)
+
+    def test_import_cleans_staged_files_if_final_task_lock_rejects(self):
+        pid = self.task()
+        keys = set(objects.get_store().keys())
+        # Simulate a competing writer winning the final lock. This is not a
+        # real concurrent PostgreSQL test; it checks failure/cleanup behavior.
+        def reject_at_lock(task_id):
+            self.assertEqual(task_id, pid)
+            # At this point both the request ZIP and the new image are staged.
+            self.assertGreaterEqual(len(set(objects.get_store().keys()) - keys), 2)
+            raise repo.TaskHasImages("Task already contains images.")
+
+        with patch.object(repo, "lock_empty_task", side_effect=reject_at_lock) as lock:
+            result = self.upload(pid, face_zip(), "Label Space 1.0")
+        lock.assert_called_once_with(pid)
+        self.assertEqual(result["status"], "failed", result)
+        self.assertIn("Task đã có ảnh", result["message"])
+        self.assertEqual(repo.count_images(pid), 0)
+        from annotations.models import Annotation
+
+        self.assertFalse(Annotation.objects.filter(task_id=pid).exists())
+        r = BackgroundRequest.objects.get(task_id=pid, op_type="import:dataset")
+        self.assertIsNone(r.staged_key)
+        self.assertEqual(set(objects.get_store().keys()), keys)

@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import User
 from datasets import repo
+from store import objects
 from store.objects import get_store
 
 from .models import BackgroundRequest, Upload
@@ -21,12 +22,16 @@ def meta(name: str) -> str:
     return "filename " + base64.b64encode(name.encode("utf-8")).decode("ascii")
 
 
+@override_settings(STORAGE_BACKEND="memory", REQUESTS_SYNC=True)
 class ChunkedUploadTests(TestCase):
     def setUp(self):
+        objects.reset()
+        self.addCleanup(objects.reset)
         self.user = User.objects.create_user("owner@example.com", "pw-12345-x")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
         r = self.client.post(reverse("task-list"), {"name": "Faces"}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
         self.pid = r.json()["id"]
 
     def create(self, length, name="data.zip", pid=None):
@@ -60,7 +65,7 @@ class ChunkedUploadTests(TestCase):
         self.assertEqual(r.status_code, 202, r.content)
         st = self.client.get(reverse("request-detail", args=[r.json()["rq_id"]])).json()
         self.assertEqual(st["status"], "finished", st)
-        self.assertEqual(repo.count_media(self.pid), 1)
+        self.assertEqual(repo.count_images(self.pid), 1)
         # the upload row is gone and the staged file was deleted after the import
         self.assertFalse(Upload.objects.exists())
         self.assertEqual(get_store().keys("raw-images/staging/"), [])
@@ -109,7 +114,7 @@ class ChunkedUploadTests(TestCase):
         self.assertEqual(r.status_code, 202, r.content)
         st = self.client.get(reverse("request-detail", args=[r.json()["rq_id"]])).json()
         self.assertEqual(st["status"], "finished", st)
-        self.assertEqual(repo.count_media(self.pid), 1)
+        self.assertEqual(repo.count_images(self.pid), 1)
 
     def test_other_user_cannot_touch_upload(self):
         uid = self.create(10).json()["id"]

@@ -1,8 +1,20 @@
 from django.urls import path
 
-from .views import TaskImageByOrdinalView, TaskImageUploadView
+from .views import (
+    JobImageByOrdinalView,
+    TaskImageUploadView,
+)
 
 urlpatterns = [
-    path("tasks/<uuid:task_id>/images/", TaskImageUploadView.as_view(), name="task-images"),
-    path("tasks/<uuid:task_id>/images/<int:ordinal>/", TaskImageByOrdinalView.as_view(), name="task-image-by-ordinal"),
+    path(
+        "tasks/<uuid:task_id>/images/",
+        TaskImageUploadView.as_view(),
+        name="task-images",
+    ),
+
+    path(
+        "jobs/<uuid:job_id>/images/<int:ordinal>/",
+        JobImageByOrdinalView.as_view(),
+        name="job-image-by-ordinal",
+    ),
 ]

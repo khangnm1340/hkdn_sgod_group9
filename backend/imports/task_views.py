@@ -1,7 +1,7 @@
 """CVAT-style task dataset API (docs/database-and-api-spec.md section 13).
 
     GET  /server/annotation/formats/                 importers + exporters
-    GET  /tasks/            POST /tasks/       list / create (name, description)
+    GET  /tasks/            POST /tasks/       list / create (name, description, attributes)
     GET  /tasks/{id}/
     POST /tasks/{id}/dataset/uploads/              chunked upload (imports/uploads.py)
     POST /tasks/{id}/dataset/import/?format=&filename=&upload_id=  or multipart "file" -> 202 {rq_id}
@@ -29,11 +29,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from datasets import repo
+from datasets.attributes import AttributeValidationError, validate_attribute_definitions
 from datasets.views import (
-    DatasetDetailView,
-    DatasetListView,
-    dataset_json,
-    member_dataset,
+    TaskDetailView as BaseTaskDetailView,
+    TaskListView,
+    task_json,
+    member_task,
 )
 from store.objects import ObjectNotFound, delete_quietly, get_store
 
@@ -57,6 +58,16 @@ FORMAT_INFO = {
 class TaskCreateRequestSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=150)
     description = serializers.CharField(required=False, allow_blank=True)
+    attributes = serializers.DictField(
+        child=serializers.ListField(child=serializers.DictField()),
+        required=False,
+        default=dict,
+        help_text=(
+            "Định nghĩa attribute theo kind (ocr, face). "
+            "Mỗi attribute có name, input_type, default_value "
+            "và values nếu là select hoặc radio."
+        ),
+    )
 
 
 class TaskDatasetImportRequestSerializer(serializers.Serializer):
@@ -135,8 +146,9 @@ class FormatsView(APIView):
         })
 
 
-class TaskListCreateView(DatasetListView):
-    @extend_schema(operation_id="list_tasks", responses=OpenApiTypes.OBJECT)
+class TaskListCreateView(TaskListView):
+    @extend_schema(operation_id="list_tasks", responses=OpenApiTypes.OBJECT,
+                   parameters=[OpenApiParameter("search", str, required=False)])
     def get(self, request):
         return super().get(request)
 
@@ -149,20 +161,32 @@ class TaskListCreateView(DatasetListView):
         if not name or len(name) > 150:
             return _error(400, "validation_error", "Tên task là bắt buộc (tối đa 150 ký tự).", field="name")
         description = str(request.data.get("description") or "")[:2000]
-        doc = repo.create_dataset(name, description, request.user.id)
-        return Response(dataset_json(doc, request.user.id, repo.dataset_stats([doc["_id"]])), status=201)
+        try:
+            attributes = validate_attribute_definitions(
+                request.data.get("attributes", {})
+            )
+        except AttributeValidationError as exc:
+            return _error(400, "validation_error", str(exc), field="attributes")
+
+        doc = repo.create_task(
+            name,
+            description,
+            request.user.id,
+            attributes=attributes,
+        )
+        return Response(task_json(doc, request.user.id, repo.task_stats([doc["_id"]])), status=201)
 
 
-class TaskDetailView(DatasetDetailView):
-    """GET / DELETE /tasks/{task_id}/ (a task is a ``datasets.Dataset`` row)."""
+class TaskDetailView(BaseTaskDetailView):
+    """GET / DELETE /tasks/{task_id}/ (a task is a ``datasets.Task`` row)."""
 
     @extend_schema(operation_id="retrieve_task", responses=OpenApiTypes.OBJECT)
     def get(self, request, task_id):
-        return super().get(request, dataset_id=task_id)
+        return super().get(request, task_id=task_id)
 
     @extend_schema(request=None, responses={204: None, 403: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT})
     def delete(self, request, task_id):
-        return super().delete(request, dataset_id=task_id)
+        return super().delete(request, task_id=task_id)
 
 
 MEMORY_HINT = (f" [backend PID {os.getpid()}]"
@@ -174,16 +198,16 @@ class TaskNotFound(Exception):
 
 
 def task_for(request, task_id) -> dict:
-    """member_dataset() with a clear message instead of DRF's bare "Not found."."""
+    """member_task() with a clear message instead of DRF's bare "Not found."."""
     try:
-        return member_dataset(request.user, task_id)
+        return member_task(request.user, task_id)
     except Http404:
         raise TaskNotFound() from None
 
 
 def _task_404(task_id):
     return _error(404, "task_not_found",
-                  f"Không tìm thấy task {task_id} (không tồn tại hoặc bạn không phải thành viên)." + MEMORY_HINT)
+                  f"Không tìm thấy task {task_id} (không tồn tại hoặc bạn không phải người tạo task)." + MEMORY_HINT)
 
 
 def _filename(raw: str, default: str) -> str:
@@ -195,7 +219,9 @@ def _filename(raw: str, default: str) -> str:
 
 
 class TaskDatasetImportView(APIView):
-    """Start "Import dataset" (202 {rq_id}).
+    """Start "Import dataset" (202 {rq_id}) for a task with no images.
+
+    Non-empty tasks must use annotation-only import for existing images.
 
     Two ways to send the file, like CVAT:
       * ``?upload_id=`` - a file already sent in chunks (imports/uploads.py); any size up to
@@ -212,20 +238,27 @@ class TaskDatasetImportView(APIView):
             OpenApiParameter("upload_id", str, required=False, description="ID của file đã upload theo chunk."),
         ],
         request=TaskDatasetImportRequestSerializer,
-        responses={202: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT},
+        responses={202: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT,
+                   403: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT,
+                   409: OpenApiTypes.OBJECT, 405: OpenApiTypes.OBJECT},
     )
     def post(self, request, task_id):
         try:
-            dataset = task_for(request, task_id)
+            task = task_for(request, task_id)
         except TaskNotFound:
             return _task_404(task_id)
-        if not rq.can_import(dataset, request.user.id):
+        if not rq.can_import(task, request.user.id):
             return _error(403, "permission_denied", "Chỉ người tạo task mới được import dataset.")
+        # Fast rejection before reading files or consuming a chunked upload.
+        # The import service must repeat this check under a task row lock.
+        if repo.count_images(task["_id"]):
+            return _error(409, "task_has_images",
+                          "Task đã có ảnh, không thể import thêm ảnh mới.")
         fmt = request.query_params.get("format") or "auto"
         if fmt != "auto" and fmt not in IMPORT_FORMATS:
             return _error(405, "format_not_available", f'Format "{fmt}" không được hỗ trợ để import.')
         if request.query_params.get("upload_id"):
-            return self._from_upload(request, dataset, fmt)
+            return self._from_upload(request, task, fmt)
         upload = request.FILES.get("file")
         loose = request.FILES.getlist("files")
         if upload is None and len(loose) == 1:
@@ -243,13 +276,13 @@ class TaskDatasetImportView(APIView):
             return _error(400, "unsupported_file", "Chỉ nhận 1 file .zip hoặc 1 ảnh JPG/PNG.")
         rq.purge_expired()
         upload.seek(0)
-        doc = rq.enqueue_import(dataset, request.user.id, fmt,
+        doc = rq.enqueue_import(task, request.user.id, fmt,
                                 request.query_params.get("filename") or upload.name, fileobj=upload)
         return Response({"rq_id": doc["_id"]}, status=202)
 
-    def _from_upload(self, request, dataset, fmt):
+    def _from_upload(self, request, task, fmt):
         up = uploads.get_upload(request.user.id, request.query_params["upload_id"])
-        if up is None or str(up.task_id) != dataset["_id"]:
+        if up is None or str(up.task_id) != task["_id"]:
             return _error(404, "upload_not_found", "Không tìm thấy file đã tải lên (đã hết hạn hoặc đã import).")
         received = uploads.offset_of(up)
         if received != up.length:
@@ -266,9 +299,9 @@ class TaskDatasetImportView(APIView):
             packed, _name = zip_from_loose_files([image])
             delete_quietly([uploads.take_over(up)])
             packed.seek(0)
-            doc = rq.enqueue_import(dataset, request.user.id, FMT_LABEL_SPACE, filename, fileobj=packed)
+            doc = rq.enqueue_import(task, request.user.id, FMT_LABEL_SPACE, filename, fileobj=packed)
         else:
-            doc = rq.enqueue_import(dataset, request.user.id, fmt, filename, staged_key=uploads.take_over(up))
+            doc = rq.enqueue_import(task, request.user.id, fmt, filename, staged_key=uploads.take_over(up))
         return Response({"rq_id": doc["_id"]}, status=202)
 
 
@@ -284,21 +317,21 @@ class TaskDatasetExportView(APIView):
     )
     def post(self, request, task_id):
         try:
-            dataset = task_for(request, task_id)
+            task = task_for(request, task_id)
         except TaskNotFound:
             return _task_404(task_id)
-        if not repo.is_creator(dataset, request.user.id):
+        if not repo.is_creator(task, request.user.id):
             return _error(403, "permission_denied", "Chỉ người tạo task mới export toàn bộ task.")
         fmt = request.query_params.get("format") or FMT_LABEL_SPACE
         if fmt not in EXPORT_FORMATS:
             return _error(405, "format_not_available", f'Format "{fmt}" không được hỗ trợ để export.')
         save_images = request.query_params.get("save_images", "false").lower() in ("1", "true", "yes")
-        default = f"{dataset['name']}-{fmt.split()[0].lower()}{'-images' if save_images else ''}"
+        default = f"{task['name']}-{fmt.split()[0].lower()}{'-images' if save_images else ''}"
         filename = _filename(request.query_params.get("filename", ""), _filename(default, "dataset"))
         if not filename.lower().endswith(".zip"):
             filename += ".zip"
         rq.purge_expired()
-        doc = rq.enqueue_export(dataset, request.user.id, fmt, save_images, filename)
+        doc = rq.enqueue_export(task, request.user.id, fmt, save_images, filename)
         # a finished export of the unchanged task is reused: 200 instead of 202 (nothing to wait for)
         return Response({"rq_id": doc["_id"], "reused": bool(doc.get("reused"))}, status=200 if doc.get("reused") else 202)
 
@@ -312,7 +345,7 @@ class TaskDatasetDownloadView(APIView):
                    400: OpenApiTypes.OBJECT, 410: OpenApiTypes.OBJECT},
     )
     def get(self, request, task_id):
-        member_dataset(request.user, task_id)
+        member_task(request.user, task_id)
         doc = rq.get_request(request.user.id, request.query_params.get("rq_id", ""))
         if doc is None or doc["operation"].get("task_id") != str(task_id) \
                 or doc["operation"]["type"] != rq.EXPORT_DATASET:
@@ -375,17 +408,17 @@ class JobDatasetExportView(APIView):
     def post(self, request, job_id):
         found = repo.job_for(request.user.id, job_id)
         if found is None:
-            return _error(404, "job_not_found", f"Không tìm thấy job {job_id} (hoặc bạn không thuộc task của job).")
-        job, dataset = found
+            return _error(404, "job_not_found", f"Không tìm thấy job {job_id} (hoặc bạn không phải người tạo task của job).")
+        job, task = found
         fmt = request.query_params.get("format") or FMT_LABEL_SPACE
         if fmt not in EXPORT_FORMATS:
             return _error(405, "format_not_available", f'Format "{fmt}" không được hỗ trợ để export.')
         save_images = request.query_params.get("save_images", "false").lower() in ("1", "true", "yes")
-        default = f"{dataset['name']}-job-{job.get('seq', '')}-{fmt.split()[0].lower()}{'-images' if save_images else ''}"
+        default = f"{task['name']}-job-{job.get('seq', '')}-{fmt.split()[0].lower()}{'-images' if save_images else ''}"
         filename = _filename(request.query_params.get("filename", ""), _filename(default, "job"))
         if not filename.lower().endswith(".zip"):
             filename += ".zip"
         rq.purge_expired()
-        doc = rq.enqueue_export(dataset, request.user.id, fmt, save_images, filename, job=job)
+        doc = rq.enqueue_export(task, request.user.id, fmt, save_images, filename, job=job)
         # a finished export of the unchanged task is reused: 200 instead of 202 (nothing to wait for)
         return Response({"rq_id": doc["_id"], "reused": bool(doc.get("reused"))}, status=200 if doc.get("reused") else 202)

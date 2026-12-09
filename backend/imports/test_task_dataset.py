@@ -9,10 +9,10 @@ import json
 import zipfile
 from urllib.parse import quote
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
-
+from store import objects
 from accounts.models import User
 
 from .tests import make_zip, png_bytes
@@ -25,10 +25,19 @@ def face_zip():
         "annotations": [{"image_file_name": "images/a.png", "kind": "face", "bbox": [1, 2, 30, 20]}],
     })
 
-
+@override_settings(
+    STORAGE_BACKEND="memory",
+    REQUESTS_SYNC=True
+)
 class TaskDatasetFlowTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("owner@example.com", "pw-12345-x")
+        objects.reset()
+        self.addCleanup(objects.reset)
+
+        self.user = User.objects.create_user(
+            "owner@example.com",
+            "pw-12345-x"
+        )
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
@@ -92,7 +101,10 @@ class TaskDatasetFlowTests(TestCase):
         self.client.force_authenticate(other)
         self.assertEqual(self.client.get(reverse("request-detail", args=[rq_id])).status_code, 404)
 
-
+@override_settings(
+    STORAGE_BACKEND="memory",
+    REQUESTS_SYNC=True
+)
 
 class TaskDeleteTests(TestCase):
     """DELETE /tasks/{id}/ removes the task, its images and requests."""

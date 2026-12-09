@@ -1,21 +1,31 @@
 from django.contrib import admin
 
-from .models import Dataset, Job, Media
+from .models import Task, Job, Image
 
 
-@admin.register(Dataset)
-class DatasetAdmin(admin.ModelAdmin):
+@admin.register(Task)
+class TaskAdmin(admin.ModelAdmin):
     list_display = ("name", "created_by", "created_at", "updated_at")
     search_fields = ("name", "description")
+    readonly_fields = ("attributes",)
 
 
 @admin.register(Job)
 class JobAdmin(admin.ModelAdmin):
-    list_display = ("dataset", "seq", "assignee", "status", "quantity")
+    list_display = ("task", "seq", "status", "quantity")
     list_filter = ("status",)
 
 
-@admin.register(Media)
-class MediaAdmin(admin.ModelAdmin):
-    list_display = ("original_filename", "dataset", "order", "job")
-    search_fields = ("original_filename", "dataset__name")
+@admin.register(Image)
+class ImageAdmin(admin.ModelAdmin):
+    list_display = (
+        "original_filename",
+        "task",
+        "order",
+        "job"
+    )
+
+    search_fields = (
+        "original_filename",
+        "task__name"
+    )

@@ -13,10 +13,5 @@ class JobStatus:
     values = (IN_PROGRESS, COMPLETED)
 
 
-class BatchStatus:
-    VALIDATED = "validated"
-    FAILED = "failed"
-    IMPORTED = "imported"
-
 
 MAX_JOB_QUANTITY = 100

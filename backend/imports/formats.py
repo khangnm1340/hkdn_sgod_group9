@@ -1,58 +1,16 @@
-"""Dataset formats besides Label Space / COCO, following CVAT's own exporters.
-
-Layouts (what CVAT writes for a task with images):
-
-* **CVAT 1.1** ("CVAT for images 1.1")::
-
-      annotations.xml         <annotations><version>1.1</version><meta>…<labels>…</labels></meta>
-                              <image id name width height><box label xtl ytl xbr ybr>
-                              <attribute name="transcription">…</attribute></box></image>
-      images/<file>
-
-* **YOLO 1.1**::
-
-      obj.names               one label per line (line index = class id)
-      obj.data, train.txt     bookkeeping (ignored on import)
-      obj_train_data/<img>    + <img stem>.txt: "class x_center y_center width height" (0..1)
-
-* **Pascal VOC 1.1**::
-
-      Annotations/<stem>.xml  <annotation><filename/><size><width/><height/></size>
-                              <object><name/><bndbox><xmin/><ymin/><xmax/><ymax/></bndbox>
-                              <attributes><attribute><name/><value/></attribute></attributes></object>
-      JPEGImages/<img>, ImageSets/Main/default.txt, labelmap.txt
-
-* **ICDAR Localization 1.0** (text detection + transcription, for OCR)::
-
-      images/default/<img>
-      text_localization/default/gt_<img stem>.txt
-                              one box per line: "x1,y1,x2,y2,"text"" (ICDAR 2013)
-                              or "x1,y1,x2,y2,x3,y3,x4,y4,text" (ICDAR 2015, read as its bounding box)
-                              ICDAR boxes map to kind "ocr".
-
-* **WiderFace 1.0** (face detection)::
-
-      WIDER_<subset>/images/<img>
-      wider_face_split/wider_face_<subset>_bbx_gt.txt
-                              <image path>\n<count>\n"x y w h blur expression illumination invalid occlusion pose" × count
-                              (count 0 is followed by one line of zeros); every box is a "face".
-
-Every parser turns its files into the internal document
-``{"images": [...], "annotations": [{image_file_name, kind, bbox, transcription?}]}``
-and hands it to the same validator as Label Space, so the rules (box inside the
-image and OCR transcription) are identical for every format.
-YOLO has no attributes, so OCR text is empty after a YOLO round trip.
-"""
 
 from __future__ import annotations
 
+import json
+import math
 import posixpath
 import re
 import xml.etree.ElementTree as ET
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 from django.conf import settings
 
+from datasets.attributes import AttributeValidationError, validate_attribute_definitions
 from datasets.constants import Kind
 from store.objects import key_of
 
@@ -138,7 +96,7 @@ def _xml(zf, info, loc: str, result) -> ET.Element | None:
     if raw is None:
         result.error(loc, "xml_too_large", f"{loc} vượt giới hạn dung lượng.")
         return None
-    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:  # no DTDs: blocks entity-expansion bombs
+    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw or b"\0" in raw:  # no DTDs: blocks entity-expansion bombs
         result.error(loc, "invalid_xml", f"{loc} chứa DOCTYPE/ENTITY, không được hỗ trợ.")
         return None
     try:
@@ -169,6 +127,115 @@ def _validate(zf, doc: dict, loc: str, result) -> None:
     S._validate_annotation_doc(doc, result, resolve, 'Không tìm thấy tệp ảnh "{}" trong gói ZIP.', known=known, loc=loc)
 
 
+# The native XML attribute fields are strings. Keep our exact definitions in an
+# optional extension so that bool/number values and reserved names round-trip.
+_DEFINITIONS_TAG = "label_space_attribute_definitions"
+_NAME_PREFIX = "label_space:"
+_RESERVED_NAMES = {"transcription", "text"}
+
+
+def _wire_name(name: str) -> str:
+    if name in _RESERVED_NAMES or name.startswith(_NAME_PREFIX):
+        return _NAME_PREFIX + name
+    return name
+
+
+def _original_name(name: str) -> str:
+    return name[len(_NAME_PREFIX):] if name.startswith(_NAME_PREFIX) else name
+
+
+def _xml_text(value: str) -> str:
+    # XML 1.0 cannot represent some JSON string characters. Fail instead of
+    # silently losing their content or writing invalid XML.
+    if any(not (ord(c) in (9, 10, 13) or 0x20 <= ord(c) <= 0xD7FF
+                or 0xE000 <= ord(c) <= 0xFFFD or 0x10000 <= ord(c) <= 0x10FFFF)
+           for c in value):
+        raise ValueError("Attribute contains a character unsupported by XML 1.0.")
+    return escape(value, {"\r": "&#13;"})
+
+
+def _value_text(value) -> str:
+    return value if isinstance(value, str) else json.dumps(value, allow_nan=False)
+
+
+def _definitions_xml(definitions: dict) -> str:
+    if not definitions:
+        return ""
+    return (f"<{_DEFINITIONS_TAG}>"
+            + _xml_text(json.dumps(definitions, ensure_ascii=True, allow_nan=False))
+            + f"</{_DEFINITIONS_TAG}>")
+
+
+def _read_definitions(node, loc: str, result) -> dict | None:
+    """Read our optional extension; report invalid metadata through Analysis."""
+    if node is None:
+        return None
+    try:
+        return validate_attribute_definitions(json.loads(node.text or ""))
+    except (ValueError, AttributeValidationError) as exc:
+        result.error(loc, "invalid_attribute_definitions", str(exc))
+        return None
+
+
+def _definition_types(definitions, kind):
+    return {spec["name"]: spec["input_type"] for spec in (definitions or {}).get(kind, [])}
+
+
+def _decode_value(raw: str, input_type: str):
+    if input_type == "checkbox":
+        if raw.strip().lower() in ("true", "false"):
+            return raw.strip().lower() == "true"
+        raise ValueError("Expected a boolean (true or false).")
+    if input_type == "number":
+        value = json.loads(raw)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("Expected a number.")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("Expected a finite number.")
+        return value
+    return raw
+
+
+def _read_attributes(pairs, definitions, kind, loc, result, native_types=None):
+    """Separate OCR transcription from dynamic attributes, preserving types."""
+    raw = {}
+    for name, value in pairs:
+        if not name or name in raw:
+            result.error(loc, "invalid_attributes", f"Missing or duplicate XML attribute name: {name!r}.")
+            continue
+        raw[name] = value
+    text = raw.get("transcription", raw.get("text"))
+    types = _definition_types(definitions, kind) if definitions is not None else (native_types or {})
+    values = {}
+    for wire, value in raw.items():
+        if wire in _RESERVED_NAMES:
+            continue
+        name = _original_name(wire) if definitions is not None else wire
+        if name in values:
+            result.error(loc, "invalid_attributes", f"Duplicate attribute: {name!r}.")
+            continue
+        try:
+            values[name] = _decode_value(value, types.get(name, "text"))
+        except ValueError as exc:
+            result.error(loc, "invalid_attributes", f"Attribute {name!r}: {exc}")
+    return text, values
+
+
+def _cvat_metadata_attribute(spec: dict) -> str:
+    name = _wire_name(spec["name"])
+    input_type = spec["input_type"]
+    # Our number type has no range/step, unlike CVAT's number widget. Use
+    # text in native metadata; the extension retains the original definition.
+    values = spec.get("values", [])
+    if input_type == "number" or any("\n" in v or "\r" in v for v in values):
+        input_type, values = "text", []
+    return ("<attribute>"
+            f"<name>{_xml_text(name)}</name><mutable>False</mutable>"
+            f"<input_type>{input_type}</input_type>"
+            f"<default_value>{_xml_text(_value_text(spec['default_value']))}</default_value>"
+            f"<values>{_xml_text(chr(10).join(values))}</values></attribute>")
+
+
 def cvat_to_doc(raw: bytes | None, loc: str, result) -> dict | None:
     if not raw or b"<!DOCTYPE" in raw or b"<!ENTITY" in raw or b"\0" in raw:
         result.error(loc, "invalid_xml", "Cần annotations.xml UTF-8, không chứa DOCTYPE hoặc ENTITY.")
@@ -181,6 +248,13 @@ def cvat_to_doc(raw: bytes | None, loc: str, result) -> dict | None:
     if root.tag != "annotations" or root.find("track") is not None:
         result.error(loc, "invalid_format", "MVP dùng CVAT cho ảnh tĩnh với rectangle và polygon.")
         return None
+    definitions = _read_definitions(root.find(f"./meta/task/{_DEFINITIONS_TAG}"), loc, result)
+    # Third-party CVAT XML may declare checkbox/number types without our extension.
+    native_types = {}
+    for label in root.findall("./meta/task/labels/label"):
+        kind = S.kind_for_label(label.findtext("name") or "")
+        native_types[kind] = {a.findtext("name"): a.findtext("input_type")
+                              for a in label.findall("./attributes/attribute")}
     images, annotations = [], []
     for image in root.findall("image"):
         name = image.get("name", "")
@@ -198,18 +272,24 @@ def cvat_to_doc(raw: bytes | None, loc: str, result) -> dict | None:
             if label.strip().lower() not in (*Kind.values, "text"):
                 result.error(name, "invalid_kind", f"Không hỗ trợ loại CVAT {label!r}. Dùng face, ocr hoặc text.")
                 continue
-            attrs = {a.get("name"): a.text or "" for a in shape.findall("attribute")}
-            text = attrs.get("transcription", attrs.get("text"))
+            kind = S.kind_for_label(label)
+            text, attrs = _read_attributes(
+                ((a.get("name"), a.text or "") for a in shape.findall("attribute")),
+                definitions, kind, name, result, native_types.get(kind))
             if shape.tag == "box":
-                annotations.append(_entry(name, label, *(_num(shape.get(k)) for k in ("xtl", "ytl", "xbr", "ybr")), text))
+                entry = _entry(name, label, *(_num(shape.get(k)) for k in ("xtl", "ytl", "xbr", "ybr")), text)
             else:
-                polygon = _entry(name, label, None, None, None, None, text)
-                polygon.update(shape_type="polygon", points=[
+                entry = _entry(name, label, None, None, None, None, text)
+                entry.update(shape_type="polygon", points=[
                     [_num(value) for value in point.split(",")]
                     for point in shape.get("points", "").split(";")
                 ])
-                annotations.append(polygon)
-    return {"images": images, "annotations": annotations}
+            entry["attributes"] = attrs
+            annotations.append(entry)
+    doc = {"images": images, "annotations": annotations}
+    if definitions is not None:
+        doc["attributes"] = definitions
+    return doc
 
 
 def _parse_cvat(zf, ann_infos, result) -> None:
@@ -228,10 +308,21 @@ def _parse_voc(zf, ann_infos, result) -> None:
         result.error("archive", "missing_annotations", "Format Pascal VOC 1.1 cần thư mục Annotations/*.xml trong ZIP.")
         return
     images, anns = [], []
+    definitions_by_kind = {}
     for name, info in ann_infos:
         root = _xml(zf, info, name, result)
         if root is None:
             continue
+        definitions = _read_definitions(root.find(_DEFINITIONS_TAG), name, result)
+        for kind, specs in (definitions or {}).items():
+            by_name = definitions_by_kind.setdefault(kind, {})
+            for spec in specs:
+                previous = by_name.get(spec["name"])
+                if previous is not None and previous != spec:
+                    result.error(name, "attribute_definition_conflict",
+                                 f"Conflicting definition for {kind}.{spec['name']}.")
+                else:
+                    by_name[spec["name"]] = spec
         stem = posixpath.splitext(posixpath.basename(name))[0]
         fname = (root.findtext("filename") or "").strip() or stem
         if "/" not in fname:
@@ -248,11 +339,17 @@ def _parse_voc(zf, ann_infos, result) -> None:
             if bb is None:
                 result.error(name, "invalid_bbox", f'Object "{label}" thiếu <bndbox>.')
                 continue
-            attrs = {(a.findtext("name") or ""): (a.findtext("value") or "") for a in obj.iter("attribute")}
-            anns.append(_entry(fname, label, _num(bb.findtext("xmin")), _num(bb.findtext("ymin")),
-                               _num(bb.findtext("xmax")), _num(bb.findtext("ymax")),
-                               attrs.get("transcription", attrs.get("text"))))
-    _validate(zf, {"images": images, "annotations": anns}, "Annotations", result)
+            text, attrs = _read_attributes(
+                ((a.findtext("name"), a.findtext("value") or "") for a in obj.iter("attribute")),
+                definitions, S.kind_for_label(label), name, result)
+            entry = _entry(fname, label, _num(bb.findtext("xmin")), _num(bb.findtext("ymin")),
+                           _num(bb.findtext("xmax")), _num(bb.findtext("ymax")), text)
+            entry["attributes"] = attrs
+            anns.append(entry)
+    doc = {"images": images, "annotations": anns}
+    if definitions_by_kind:
+        doc["attributes"] = {kind: list(specs.values()) for kind, specs in definitions_by_kind.items()}
+    _validate(zf, doc, "Annotations", result)
 
 
 def _parse_yolo(zf, ann_infos, result) -> None:
@@ -403,9 +500,9 @@ def parse(fmt: str, zf, ann_infos, result) -> None:
 # ------------------------------------------------------------------ export
 
 
-def _boxes(media: list[dict]) -> dict[str, list[dict]]:
+def _boxes(images: list[dict]) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
-    for a in S.repo.annotations_for([m["_id"] for m in media]):
+    for a in S.repo.annotations_for([image["_id"] for image in images]):
         out.setdefault(a["image_id"], []).append(a)
     return out
 
@@ -414,35 +511,40 @@ def _f(v) -> str:
     return f"{round(float(v), 2):g}"
 
 
-def write(fmt: str, zf, dataset: dict, media: list[dict], save_images: bool, store, progress) -> None:
-    """Write ``media`` (and their boxes) into the open export ZIP in ``fmt``."""
-    by_media = _boxes(media)
+def write(fmt: str, zf, task: dict, images: list[dict], save_images: bool, store, progress) -> None:
+    """Write ``images`` (and their boxes) into the open export ZIP in ``fmt``."""
+    by_image = _boxes(images)
     names = list(Kind.values)
-    file_of = {m["_id"]: S._image_path(m)[len(S.IMAGES_PREFIX):] for m in media}
+    definitions = task.get("attributes", {})
+    file_of = {image["_id"]: S._image_path(image)[len(S.IMAGES_PREFIX):] for image in images}
 
-    def put_image(i: int, m: dict, path: str) -> None:
+    def put_image(i: int, image: dict, path: str) -> None:
         if save_images:
-            zf.writestr(path, store.get(key_of(m["storage"])))
+            zf.writestr(path, store.get(key_of(image["storage"])))
             if progress is not None:
-                progress(i / (len(media) or 1))
+                progress(i / (len(images) or 1))
 
     if fmt == FMT_CVAT:
         color = {Kind.OCR: "#d97706", Kind.FACE: "#2563eb"}
         out = ['<?xml version="1.0" encoding="utf-8"?>', "<annotations>", "  <version>1.1</version>",
-               "  <meta>", "    <task>", f"      <name>{escape(dataset['name'])}</name>", "      <labels>"]
+               "  <meta>", "    <task>", f"      <name>{escape(task['name'])}</name>", "      <labels>"]
         for n in names:
+            meta = ("<attribute><name>transcription</name><mutable>False</mutable>"
+                    "<input_type>text</input_type><default_value></default_value>"
+                    "<values></values></attribute>" if n == Kind.OCR else "")
+            meta += "".join(_cvat_metadata_attribute(spec) for spec in definitions.get(n, []))
             out += ["        <label>", f"          <name>{escape(n)}</name>",
                     f"          <color>{color.get(n.lower(), '#000000')}</color>", "          <type>any</type>",
-                    "          <attributes>" + ("<attribute><name>transcription</name><mutable>False</mutable>"
-                                                "<input_type>text</input_type><default_value></default_value>"
-                                                "<values></values></attribute>" if S.kind_for_label(n) == Kind.OCR else "")
-                    + "</attributes>", "        </label>"]
-        out += ["      </labels>", "    </task>", "  </meta>"]
-        for i, m in enumerate(media, start=1):
-            put_image(i, m, S.IMAGES_PREFIX + file_of[m["_id"]])
-            out.append(f'  <image id="{i - 1}" name="{escape(file_of[m["_id"]], {chr(34): "&quot;"})}" '
-                       f'width="{m["width"]}" height="{m["height"]}">')
-            for a in by_media.get(m["_id"], []):
+                    f"          <attributes>{meta}</attributes>", "        </label>"]
+        out.append("      </labels>")
+        if definitions:
+            out.append("      " + _definitions_xml(definitions))
+        out += ["    </task>", "  </meta>"]
+        for i, image in enumerate(images, start=1):
+            put_image(i, image, S.IMAGES_PREFIX + file_of[image["_id"]])
+            out.append(f'  <image id="{i - 1}" name="{escape(file_of[image["_id"]], {chr(34): "&quot;"})}" '
+                       f'width="{image["width"]}" height="{image["height"]}">')
+            for a in by_image.get(image["_id"], []):
                 if a["shape_type"] == "polygon":
                     tag = "polygon"
                     points = ";".join(f"{x!r},{y!r}" for x, y in a["points"])
@@ -454,6 +556,10 @@ def write(fmt: str, zf, dataset: dict, media: list[dict], save_images: bool, sto
                 if a["kind"] == Kind.OCR:
                     content = escape(a.get("transcription") or "", {"\r": "&#13;"})
                     out.append(f'      <attribute name="transcription">{content}</attribute>')
+                for name, value in a.get("attributes", {}).items():
+                    wire = _wire_name(name)
+                    _xml_text(wire)  # validate XML characters before quoting
+                    out.append(f"      <attribute name={quoteattr(wire)}>{_xml_text(_value_text(value))}</attribute>")
                 out.append(f"    </{tag}>")
             out.append("  </image>")
         out.append("</annotations>")
@@ -463,13 +569,13 @@ def write(fmt: str, zf, dataset: dict, media: list[dict], save_images: bool, sto
         zf.writestr("obj.names", "\n".join(names) + "\n")
         zf.writestr("obj.data", f"classes = {len(names)}\ntrain = data/train.txt\nnames = data/obj.names\nbackup = backup/\n")
         train = []
-        for i, m in enumerate(media, start=1):
-            path = f"obj_train_data/{file_of[m['_id']]}"
-            put_image(i, m, path)
+        for i, image in enumerate(images, start=1):
+            path = f"obj_train_data/{file_of[image['_id']]}"
+            put_image(i, image, path)
             train.append(f"data/{path}")
-            W, H = m["width"], m["height"]
+            W, H = image["width"], image["height"]
             lines = []
-            for a in by_media.get(m["_id"], []):
+            for a in by_image.get(image["_id"], []):
                 w, h = a["x2"] - a["x1"], a["y2"] - a["y1"]
                 lines.append(f'{idx[(a["kind"]).lower()]} {(a["x1"] + w / 2) / W:.6f} '
                              f'{(a["y1"] + h / 2) / H:.6f} {w / W:.6f} {h / H:.6f}')
@@ -485,17 +591,21 @@ def write(fmt: str, zf, dataset: dict, media: list[dict], save_images: bool, sto
         zf.writestr("labelmap.txt", "# label:color_rgb:parts:actions\nbackground:0,0,0::\n"
                     + "".join(f"{n}:{rgb(color.get(n.lower(), '#000000'))}::\n" for n in names))
         stems = []
-        for i, m in enumerate(media, start=1):
-            fname = file_of[m["_id"]]
-            put_image(i, m, f"JPEGImages/{fname}")
+        for i, image in enumerate(images, start=1):
+            fname = file_of[image["_id"]]
+            put_image(i, image, f"JPEGImages/{fname}")
             stem = posixpath.splitext(fname)[0]
             stems.append(stem)
             objs = []
-            for a in by_media.get(m["_id"], []):
-                attrs = ""
+            for a in by_image.get(image["_id"], []):
+                entries = []
                 if a["kind"] == Kind.OCR:
-                    attrs = ("<attributes><attribute><name>transcription</name><value>"
-                             f"{escape(a.get('transcription') or '')}</value></attribute></attributes>")
+                    entries.append("<attribute><name>transcription</name><value>"
+                                   f"{_xml_text(a.get('transcription') or '')}</value></attribute>")
+                for name, value in a.get("attributes", {}).items():
+                    entries.append(f"<attribute><name>{_xml_text(_wire_name(name))}</name>"
+                                   f"<value>{_xml_text(_value_text(value))}</value></attribute>")
+                attrs = "<attributes>" + "".join(entries) + "</attributes>" if entries else ""
                 objs.append(f"  <object><name>{escape(a['kind'])}</name><pose>Unspecified</pose>"
                             "<truncated>0</truncated><difficult>0</difficult><occluded>0</occluded>"
                             f"<bndbox><xmin>{_f(a['x1'])}</xmin><ymin>{_f(a['y1'])}</ymin>"
@@ -503,16 +613,17 @@ def write(fmt: str, zf, dataset: dict, media: list[dict], save_images: bool, sto
             zf.writestr(f"Annotations/{stem}.xml",
                         f"<annotation>\n  <folder></folder>\n  <filename>{escape(fname)}</filename>\n"
                         "  <source><database>Unknown</database><annotation>Unknown</annotation><image>Unknown</image></source>\n"
-                        f"  <size><width>{m['width']}</width><height>{m['height']}</height><depth>3</depth></size>\n"
-                        "  <segmented>0</segmented>\n" + "\n".join(objs) + ("\n" if objs else "") + "</annotation>\n")
+                        f"  <size><width>{image['width']}</width><height>{image['height']}</height><depth>3</depth></size>\n"
+                        "  <segmented>0</segmented>\n" + (_definitions_xml(definitions) + "\n" if definitions else "")
+                        + "\n".join(objs) + ("\n" if objs else "") + "</annotation>\n")
         zf.writestr("ImageSets/Main/default.txt", "\n".join(stems) + "\n")
     elif fmt == FMT_ICDAR:
         # OCR boxes only (ICDAR is a text format); face boxes are not written
-        for i, m in enumerate(media, start=1):
-            fname = file_of[m["_id"]]
-            put_image(i, m, f"images/default/{fname}")
+        for i, image in enumerate(images, start=1):
+            fname = file_of[image["_id"]]
+            put_image(i, image, f"images/default/{fname}")
             lines = []
-            for a in by_media.get(m["_id"], []):
+            for a in by_image.get(image["_id"], []):
                 if a["kind"] != Kind.OCR:
                     continue
                 words = (a.get("transcription") or "").replace('"', '\\"')
@@ -522,10 +633,10 @@ def write(fmt: str, zf, dataset: dict, media: list[dict], save_images: bool, sto
     elif fmt == FMT_WIDER:
         # face boxes only; "x y w h blur expression illumination invalid occlusion pose"
         out = []
-        for i, m in enumerate(media, start=1):
-            fname = file_of[m["_id"]]
-            put_image(i, m, f"WIDER_train/images/{fname}")
-            faces = [a for a in by_media.get(m["_id"], []) if a["kind"] == Kind.FACE]
+        for i, image in enumerate(images, start=1):
+            fname = file_of[image["_id"]]
+            put_image(i, image, f"WIDER_train/images/{fname}")
+            faces = [a for a in by_image.get(image["_id"], []) if a["kind"] == Kind.FACE]
             out += [fname, str(len(faces))]
             out += [f'{_f(a["x1"])} {_f(a["y1"])} {_f(a["x2"] - a["x1"])} {_f(a["y2"] - a["y1"])} 0 0 0 0 0 0'
                     for a in faces] or ["0 0 0 0 0 0 0 0 0 0"]
