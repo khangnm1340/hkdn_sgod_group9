@@ -33,10 +33,6 @@ class TaskJobAnnotationFlowTests(APITestCase):
         response = self.client.post("/api/v1/tasks/", {
             "name": name,
             "description": "MVP flow",
-            "labels": [
-                {"name": "ocr", "shape": "rectangle", "color": "#d97706"},
-                {"name": "face", "shape": "rectangle", "color": "#2563eb"},
-            ],
         }, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         return response.data
@@ -65,7 +61,6 @@ class TaskJobAnnotationFlowTests(APITestCase):
             f"/api/v1/images/{image['id']}/annotations/",
             {
                 "kind": "ocr",
-                "label": "ocr",
                 "shape_type": "rectangle",
                 "points": [[10, 12], [90, 50]],
                 "text_value": "STOP",
@@ -73,6 +68,8 @@ class TaskJobAnnotationFlowTests(APITestCase):
             format="json",
         )
         self.assertEqual(annotation_response.status_code, 201, annotation_response.data)
+        self.assertEqual(annotation_response.data["image_id"], image["id"])
+        self.assertNotIn("media_id", annotation_response.data)
         self.assertEqual(annotation_response.data["text_value"], "STOP")
         self.assertEqual(annotation_response.data["points"], [[10.0, 12.0], [90.0, 50.0]])
 
@@ -226,3 +223,48 @@ class TaskJobAnnotationFlowTests(APITestCase):
                 self.assertEqual(file_response.content, image_path.read_bytes())
             finally:
                 objects.reset()
+
+    def test_edit_annotation_without_label_or_version_and_delete(self):
+        task = self.create_task()
+        url = f"/api/v1/tasks/{task['id']}/images/"
+        image = self.client.post(url, {"files": [png_upload()]}, format="multipart").data["images"][0]
+        listing = f"/api/v1/images/{image['id']}/annotations/"
+        created = self.client.post(listing, {
+            "kind": "face", "points": [[10, 10], [40, 40]],
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        detail = f"/api/v1/annotations/{created.data['id']}/"
+        for field in ("label", "version", "updated_by"):
+            self.assertNotIn(field, created.data)
+        update = self.client.patch(detail, {
+            "kind": "ocr", "points": [[10, 10], [60, 60]], "transcription": " gán nhãn ",
+        }, format="json")
+        self.assertEqual(update.status_code, 200, update.data)
+        self.assertEqual(update.data["bbox"], [10, 10, 50, 50])
+        self.assertEqual(update.data["transcription"], " gán nhãn ")
+        update = self.client.patch(detail, {"transcription": "Nội dung mới"}, format="json")
+        self.assertEqual(update.data["transcription"], "Nội dung mới")
+        update = self.client.patch(detail, {"kind": "face"}, format="json")
+        self.assertEqual(update.status_code, 200, update.data)
+        self.assertIsNone(update.data["transcription"])
+        self.assertEqual(self.client.delete(detail).status_code, 204)
+        self.assertEqual(self.client.get(detail).status_code, 404)
+
+    def test_navigation_only_returns_assigned_images_for_worker(self):
+        task = self.create_task()
+        images = f"/api/v1/tasks/{task['id']}/images/"
+        uploaded = self.client.post(images, {"files": [png_upload(f"{n}.png") for n in range(3)]},
+                                    format="multipart")
+        self.assertEqual(uploaded.status_code, 201)
+        self.assertEqual(self.client.get(images + "0/").data["next_ordinal"], 1)
+        self.assertEqual(self.client.get(images + "2/").data["previous_ordinal"], 1)
+        self.assertEqual(self.client.get(images + "3/").status_code, 404)
+        job = self.client.post("/api/v1/jobs/", {"dataset": task["id"], "assignee": self.worker.id, "quantity": 2},
+                               format="json")
+        self.assertEqual(job.status_code, 201)
+        self.client.force_authenticate(self.worker)
+        self.assertEqual([m["ordinal"] for m in self.client.get(images).data], [0, 1])
+        self.assertEqual(self.client.get(images + "2/").status_code, 404)
+        self.assertIsNone(self.client.get(images + "1/").data["next_ordinal"])
+        export = self.client.post(f"/api/v1/tasks/{task['id']}/dataset/export/")
+        self.assertEqual(export.status_code, 403)

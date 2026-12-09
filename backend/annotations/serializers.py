@@ -7,15 +7,13 @@ from .geometry import RECTANGLE, SHAPES, GeometryError, validate_shape
 
 class AnnotationReadSerializer(serializers.Serializer):
     id = serializers.UUIDField()
-    media_id = serializers.UUIDField()
+    image_id = serializers.UUIDField()
     kind = serializers.CharField()
-    label = serializers.CharField()
     shape_type = serializers.CharField()
     points = serializers.ListField(child=serializers.ListField(child=serializers.FloatField()))
     bbox = serializers.ListField(child=serializers.FloatField(), min_length=4, max_length=4)
     text_value = serializers.CharField(allow_null=True, allow_blank=True)
     transcription = serializers.CharField(allow_null=True, allow_blank=True)
-    status = serializers.CharField()
     created_by = serializers.IntegerField(allow_null=True)
     created_at = serializers.DateTimeField()
     updated_at = serializers.DateTimeField()
@@ -45,7 +43,6 @@ class ReplaceAnnotationsSerializer(serializers.Serializer):
 
 class AnnotationWriteSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=Kind.values)
-    label = serializers.CharField(max_length=60, required=False, allow_blank=True)
     shape_type = serializers.ChoiceField(choices=SHAPES, required=False)
     shape = serializers.ChoiceField(choices=SHAPES, required=False)
     points = serializers.ListField(child=serializers.ListField(), required=False)
@@ -80,5 +77,4 @@ class AnnotationWriteSerializer(serializers.Serializer):
         attrs["shape_type"] = shape
         attrs["points"] = points
         attrs["text_value"] = text
-        attrs["label"] = (attrs.get("label") or attrs["kind"]).strip()
         return attrs

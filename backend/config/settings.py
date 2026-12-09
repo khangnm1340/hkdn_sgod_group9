@@ -145,18 +145,6 @@ USE_TZ = True
 STATIC_URL = 'static/'
 
 
-# Email
-# https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
-
-# Django 6.1 email config. Do NOT also set the old EMAIL_BACKEND / EMAIL_HOST… settings:
-# Django refuses to start when both are present. In development the console backend prints
-# each email (e.g. the Forgot Password link) in the terminal that runs `manage.py runserver`.
-MAILERS = {
-    'default': {
-        'BACKEND': env("MAILER_BACKEND", default="django.core.mail.backends.console.EmailBackend"),
-    },
-}
-
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
@@ -167,17 +155,12 @@ CORS_ALLOWED_ORIGINS = [
 
 AUTH_USER_MODEL = "accounts.User"
 
-# Password reset (Forgot Password page). The email goes through MAILERS["default"] above.
-FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173")
-DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="LABEL SPACE <no-reply@labelspace.local>")
-PASSWORD_RESET_TIMEOUT = env.int("PASSWORD_RESET_TIMEOUT", default=60 * 60 * 3)  # 3 hours
-
 # ---------------------------------------------------------------------------
 # REST framework / JWT (docs/database-and-api-spec.md section 4)
 # ---------------------------------------------------------------------------
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "rest_framework.authentication.SessionAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",

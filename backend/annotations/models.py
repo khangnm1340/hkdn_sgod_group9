@@ -15,10 +15,9 @@ from datasets.constants import Kind
 class Annotation(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     dataset = models.ForeignKey("datasets.Dataset", on_delete=models.CASCADE, related_name="annotations")
-    media = models.ForeignKey("datasets.Media", on_delete=models.CASCADE, related_name="annotations")
+    image = models.ForeignKey("datasets.Media", on_delete=models.CASCADE, related_name="annotations")
     n = models.PositiveIntegerField(default=1)  # position in the file / editor
     kind = models.CharField(max_length=10, choices=[(k, k) for k in Kind.values])
-    label = models.CharField(max_length=60)
     shape_type = models.CharField(
         max_length=20,
         choices=(("rectangle", "rectangle"), ("polygon", "polygon")),
@@ -30,11 +29,9 @@ class Annotation(models.Model):
     x2 = models.FloatField()
     y2 = models.FloatField()
     transcription = models.TextField(null=True, blank=True)  # OCR text, None for faces
-    version = models.PositiveIntegerField(default=1)
     source = models.CharField(max_length=20, default="manual")  # "import" | "manual"
     import_batch_id = models.CharField(max_length=36, null=True, blank=True, db_index=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
-    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(default=timezone.now)
 
@@ -49,5 +46,5 @@ class Annotation(models.Model):
     class Meta:
         db_table = "annotations"
         indexes = [
-            models.Index(fields=["media", "kind"], name="ann_media_kind_idx"),
+            models.Index(fields=["image", "kind"], name="ann_image_kind_idx"),
         ]

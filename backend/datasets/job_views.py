@@ -12,7 +12,9 @@ Permissions
 """
 
 import uuid
-
+from config.negotiation import FileContentNegotiation
+from rest_framework.renderers import JSONRenderer
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.http import Http404, HttpResponse
 from drf_spectacular.types import OpenApiTypes
@@ -22,15 +24,20 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models import User
 from imports.services import annotation_snapshot_key
-from store.db import now
 from store.objects import ObjectNotFound, delete_quietly, get_store, key_of
 
 from . import repo
 from .constants import MAX_JOB_QUANTITY, JobStatus, Kind
 from .job_services import NotEnoughImages, create_job, refresh_job_status
-from .views import _error, export_response, import_response, user_brief, users_brief
+from .views import (
+    AnnotationImportRequestSerializer,
+    _error,
+    export_response,
+    import_response,
+    user_brief,
+    users_brief,
+)
 
 # ---------------------------------------------------------------- helpers
 
@@ -42,14 +49,14 @@ def _member_job(user, job_id) -> tuple[dict, dict]:
     return found
 
 
-def _member_media(user, media_id) -> tuple[dict, dict, dict | None, str | None]:
-    """(media, dataset, job or None, role) for a member, 404 otherwise."""
-    found = repo.media_for(user.id, str(media_id))
+def _member_media(user, image_id) -> tuple[dict, dict, dict | None]:
+    """(media, dataset, job or None) for an authorized user, 404 otherwise."""
+    found = repo.media_for(user.id, str(image_id))
     if found is None:
         raise Http404
     media, dataset = found
     job = repo.get_job(media["job_id"]) if media.get("job_id") else None
-    return media, dataset, job, None
+    return media, dataset, job
 
 
 def _can_edit(job, dataset, user_id) -> bool:
@@ -101,7 +108,7 @@ class JobCreateSerializer(serializers.Serializer):
     dataset = serializers.UUIDField(error_messages={
         "required": "Chọn task.", "invalid": "Task không hợp lệ.", "null": "Chọn task."})
     assignee = serializers.PrimaryKeyRelatedField(
-        queryset=User.objects.filter(is_active=True),
+        queryset=get_user_model().objects.filter(is_active=True),
         error_messages={"required": "Chọn người được giao (Select User).",
                         "does_not_exist": "Người dùng không tồn tại.",
                         "incorrect_type": "Người dùng không hợp lệ.", "null": "Chọn người được giao."})
@@ -127,7 +134,7 @@ class UserListView(APIView):
     def get(self, request):
         from django.db.models import Q
 
-        qs = User.objects.filter(is_active=True).order_by("email")
+        qs = get_user_model().objects.filter(is_active=True).order_by("email")
         term = (request.query_params.get("search") or "").strip()
         if term:
             qs = qs.filter(Q(email__icontains=term) | Q(first_name__icontains=term) | Q(last_name__icontains=term))
@@ -179,7 +186,7 @@ class JobDetailView(APIView):
     def get(self, request, job_id):
         return Response(_jobs_json([_member_job(request.user, job_id)], request.user.id)[0])
 
-    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT})
+    @extend_schema(request=AnnotationImportRequestSerializer, responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT})
     def patch(self, request, job_id):
         job, dataset = _member_job(request.user, job_id)
         uid = request.user.id
@@ -196,7 +203,7 @@ class JobDetailView(APIView):
                 return _error(403, "permission_denied", "Chỉ người tạo task mới đổi được người được giao.")
             if "assignee" in request.data:
                 raw = str(request.data["assignee"])
-                user = User.objects.filter(pk=int(raw), is_active=True).first() if raw.isdigit() else None
+                user = get_user_model().objects.filter(pk=int(raw), is_active=True).first() if raw.isdigit() else None
                 if user is None:
                     return _error(400, "validation_error", "Người dùng không tồn tại.")
                 changes["assignee_id"] = user.id
@@ -249,7 +256,8 @@ class JobAnnotationsImportView(APIView):
 
 class ImageFileView(APIView):
     """GET /images/{id}/file/ - the original image from the storage folder, for members only."""
-
+    renderer_classes = [JSONRenderer]
+    content_negotiation_class = FileContentNegotiation
     @extend_schema(responses={(200, "image/jpeg"): OpenApiTypes.BINARY,
                               (200, "image/png"): OpenApiTypes.BINARY})
     def get(self, request, image_id):
@@ -268,7 +276,7 @@ class ImageDetailView(APIView):
 
     @extend_schema(responses={204: None, 403: OpenApiTypes.OBJECT})
     def delete(self, request, image_id):
-        media, dataset, _job, _role = _member_media(request.user, image_id)
+        media, dataset, _job = _member_media(request.user, image_id)
         if not repo.is_creator(dataset, request.user.id):
             return _error(403, "permission_denied", "Chỉ người tạo task mới xóa được ảnh.")
         with transaction.atomic():

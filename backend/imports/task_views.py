@@ -1,7 +1,7 @@
 """CVAT-style task dataset API (docs/database-and-api-spec.md section 13).
 
     GET  /server/annotation/formats/                 importers + exporters
-    GET  /tasks/            POST /tasks/       list / create (name, description, labels)
+    GET  /tasks/            POST /tasks/       list / create (name, description)
     GET  /tasks/{id}/
     POST /tasks/{id}/dataset/uploads/              chunked upload (imports/uploads.py)
     POST /tasks/{id}/dataset/import/?format=&filename=&upload_id=  or multipart "file" -> 202 {rq_id}
@@ -17,7 +17,8 @@ import io
 import os
 import re
 import unicodedata
-
+from config.negotiation import FileContentNegotiation
+from rest_framework.renderers import JSONRenderer
 from django.conf import settings
 from django.http import FileResponse, Http404
 from drf_spectacular.types import OpenApiTypes
@@ -56,7 +57,6 @@ FORMAT_INFO = {
 class TaskCreateRequestSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=150)
     description = serializers.CharField(required=False, allow_blank=True)
-    labels = serializers.ListField(child=serializers.DictField(), required=False)
 
 
 class TaskDatasetImportRequestSerializer(serializers.Serializer):
@@ -67,9 +67,6 @@ class TaskDatasetExportRequestSerializer(serializers.Serializer):
     pass
 
 
-class AnnotationImportRequestSerializer(serializers.Serializer):
-    file = serializers.FileField()
-    mode = serializers.ChoiceField(choices=("merge", "replace"), required=False)
 AUTO = {"name": "auto", "ext": "ZIP, JPG, PNG",
         "description": "Tự nhận diện format theo tên tệp trong ZIP; 1 ảnh lẻ → import ảnh chưa có nhãn"}
 IMAGE_EXT = (".jpg", ".jpeg", ".png")
@@ -151,13 +148,8 @@ class TaskListCreateView(DatasetListView):
         name = str(request.data.get("name") or "").strip()
         if not name or len(name) > 150:
             return _error(400, "validation_error", "Tên task là bắt buộc (tối đa 150 ký tự).", field="name")
-        raw = request.data.get("labels")
-        # Like CVAT, a task may start without labels; the first imported dataset brings them.
-        labels, problem = ([], None) if raw in (None, []) else repo.clean_labels(raw)
-        if problem:
-            return _error(400, "validation_error", problem, field="labels")
         description = str(request.data.get("description") or "")[:2000]
-        doc = repo.create_dataset(name, description, request.user.id, labels=labels)
+        doc = repo.create_dataset(name, description, request.user.id)
         return Response(dataset_json(doc, request.user.id, repo.dataset_stats([doc["_id"]])), status=201)
 
 
@@ -295,6 +287,8 @@ class TaskDatasetExportView(APIView):
             dataset = task_for(request, task_id)
         except TaskNotFound:
             return _task_404(task_id)
+        if not repo.is_creator(dataset, request.user.id):
+            return _error(403, "permission_denied", "Chỉ người tạo task mới export toàn bộ task.")
         fmt = request.query_params.get("format") or FMT_LABEL_SPACE
         if fmt not in EXPORT_FORMATS:
             return _error(405, "format_not_available", f'Format "{fmt}" không được hỗ trợ để export.')
@@ -310,6 +304,8 @@ class TaskDatasetExportView(APIView):
 
 
 class TaskDatasetDownloadView(APIView):
+    renderer_classes = [JSONRenderer]
+    content_negotiation_class = FileContentNegotiation
     @extend_schema(
         parameters=[OpenApiParameter("rq_id", str, required=True)],
         responses={(200, "application/zip"): OpenApiTypes.BINARY,

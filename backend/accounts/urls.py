@@ -1,13 +1,3 @@
-from django.urls import path
-from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+"""Account API routing is provided by the account service."""
 
-from .views import MeView, PasswordResetConfirmView, PasswordResetRequestView, RegisterView
-
-urlpatterns = [
-    path("token/", TokenObtainPairView.as_view(), name="token_obtain_pair"),
-    path("token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
-    path("register/", RegisterView.as_view(), name="register"),
-    path("me/", MeView.as_view(), name="me"),
-    path("password-reset/", PasswordResetRequestView.as_view(), name="password_reset"),
-    path("password-reset/confirm/", PasswordResetConfirmView.as_view(), name="password_reset_confirm"),
-]
+urlpatterns = []

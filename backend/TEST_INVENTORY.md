@@ -1,5 +1,5 @@
 # Danh mục kiểm thử backend bằng pytest
-Đây là bản kiểm kê chỉ đọc từ mã nguồn hiện tại. Tên hàm test, tên file, API, mã lỗi và giá trị kỹ thuật được giữ nguyên để tiện đối chiếu với code.
+Đây là bản kiểm kê của bộ 113 test trước đợt chỉnh sửa MVP. Dùng `python -m pytest --collect-only -q` để xem danh sách test hiện tại. Tên hàm test, tên file, API, mã lỗi và giá trị kỹ thuật được giữ nguyên để tiện đối chiếu với code.
 ## Cách thu thập và đối chiếu
 Lệnh dùng: `./.venv/bin/pytest --collect-only -q` (chỉ thu thập test, không thực thi test).
 **Kết quả: pytest thu thập 113 test; inventory có đúng 113 dòng và tên hàm khớp thứ tự thu thập.** Có test function trong 7 file. `tasks/tests.py` khớp pattern `python_files = tests.py test_*.py` nhưng hiện chỉ có docstring nên không đóng góp test nào.

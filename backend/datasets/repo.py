@@ -1,16 +1,16 @@
-"""Data access for tasks (datasets), members, images (media), annotations and jobs.
+"""Data access for tasks (datasets), images (media), annotations and jobs.
 
 Storage: PostgreSQL through the Django ORM (models: datasets.models, annotations.models).
 The rest of the code works with plain dicts ("documents") built by the ``*_doc``
 functions below, so views and services do not depend on the ORM:
 
-dataset     {_id, name, description, labels, created_by, created_at, updated_at,
+dataset     {_id, name, description, created_by, created_at, updated_at,
              job_seq, media_seq}
 media       {_id, dataset_id, order, original_filename, width, height, mime_type, size_bytes,
              sha256, storage:{folder, path}, job_id, uploaded_by, import_batch_id, created_at}
-annotation  {_id, dataset_id, media_id, n, kind, label, x1, y1, x2, y2, transcription,
+annotation  {_id, dataset_id, image_id, n, kind, x1, y1, x2, y2, transcription,
              version, source, import_batch_id,
-             created_by, updated_by, created_at, updated_at}
+             created_by, created_at, updated_at}
 job         {_id, dataset_id, seq, assignee_id, status, quantity, created_by, created_at, updated_at}
 
 Ids are UUID strings; user ids are the integer keys of the User table.
@@ -18,8 +18,6 @@ Coordinates are pixels with three decimals, origin at the top-left corner.
 """
 
 from __future__ import annotations
-
-import re
 
 from django.db import transaction
 from django.db.models import Count, F, Q, Sum
@@ -46,73 +44,9 @@ def r3(v) -> float:
 # ---------------------------------------------------------------- datasets
 
 
-DEFAULT_LABELS = [
-    {"name": "ocr", "shape": "rectangle", "color": "#d97706"},
-    {"name": "face", "shape": "rectangle", "color": "#2563eb"},
-]
-LABEL_SHAPES = ("any", "rectangle")
-_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
-
-
-def task_labels(dataset: dict) -> list[dict]:
-    """Labels of a task; old documents without the field get the defaults."""
-    labels = dataset.get("labels")
-    return [dict(lbl) for lbl in DEFAULT_LABELS] if labels is None else labels
-
-
-_AUTO_COLORS = ["#33ddff", "#fa3253", "#34d1b7", "#ff007c", "#ff6037", "#ddff33", "#24b353", "#b83df5",
-                "#66ff66", "#32b7fa", "#ffcc33", "#83e070", "#fafa37", "#5986b3", "#8c78f0", "#ff6a4d"]
-
-
-def labels_from_names(names, existing: list[dict] | None = None) -> list[dict]:
-    """CVAT import_labels_to_task(): new labels of type "any" with automatic colours."""
-    used = {lbl["color"] for lbl in existing or []}
-    palette = [c for c in _AUTO_COLORS if c not in used] or _AUTO_COLORS
-    return [{"name": n, "shape": "any", "color": palette[i % len(palette)]} for i, n in enumerate(names)]
-
-
-def clean_labels(raw) -> tuple[list[dict] | None, str | None]:
-    """Validate the "Label" rows of Create Task: (labels, None) or (None, error message).
-
-    Each label: name (1-60 chars, unique ignoring case), shape ("any" | "rectangle"),
-    color ("#rrggbb"). ``None`` / missing means "use the default ocr + face labels".
-    """
-    if raw is None:
-        return [dict(lbl) for lbl in DEFAULT_LABELS], None
-    if not isinstance(raw, list) or not raw:
-        return None, "Cần ít nhất một label."
-    if len(raw) > 50:
-        return None, "Tối đa 50 label."
-    out, seen = [], set()
-    for i, item in enumerate(raw, start=1):
-        if not isinstance(item, dict):
-            return None, f"Label #{i} không hợp lệ."
-        name = str(item.get("name") or "").strip()
-        if not name:
-            return None, f"Label #{i}: Please specify a name"
-        if len(name) > 60:
-            return None, f"Label #{i}: tên tối đa 60 ký tự."
-        if name.lower() in seen:
-            return None, f'Label "{name}" bị trùng tên.'
-        seen.add(name.lower())
-        shape = item.get("shape") or "any"
-        if shape not in LABEL_SHAPES:
-            return None, f'Label "{name}": hình dạng phải là "any" hoặc "rectangle".'
-        color = str(item.get("color") or "#9ca3af")
-        if not _HEX.match(color):
-            return None, f'Label "{name}": màu phải có dạng #rrggbb.'
-        out.append({"name": name, "shape": shape, "color": color.lower()})
-    return out, None
-
-
-
-# ---------------------------------------------------------------- dict <-> row
-
-
-def dataset_doc(d: Dataset, members=None) -> dict:
+def dataset_doc(d: Dataset) -> dict:
     return {
         "_id": str(d.id), "name": d.name, "description": d.description,
-        "labels": d.labels if d.labels is not None else None,
         "created_by": d.created_by_id, "created_at": d.created_at, "updated_at": d.updated_at,
         "job_seq": d.job_seq, "media_seq": d.media_seq,
     }
@@ -130,14 +64,14 @@ def media_doc(m: Media) -> dict:
 
 def annotation_doc(a: Annotation) -> dict:
     return {
-        "_id": str(a.id), "dataset_id": str(a.dataset_id), "media_id": str(a.media_id), "n": a.n,
-        "kind": a.kind, "label": a.label, "x1": a.x1, "y1": a.y1, "x2": a.x2, "y2": a.y2,
+        "_id": str(a.id), "dataset_id": str(a.dataset_id), "image_id": str(a.image_id), "n": a.n,
+        "kind": a.kind, "x1": a.x1, "y1": a.y1, "x2": a.x2, "y2": a.y2,
         "shape_type": a.shape_type,
         "points": a.points or [[a.x1, a.y1], [a.x2, a.y2]],
         "text_value": a.transcription,
         "transcription": a.transcription,
-        "version": a.version, "source": a.source, "import_batch_id": a.import_batch_id,
-        "created_by": a.created_by_id, "updated_by": a.updated_by_id,
+        "source": a.source, "import_batch_id": a.import_batch_id,
+        "created_by": a.created_by_id,
         "created_at": a.created_at, "updated_at": a.updated_at,
     }
 
@@ -163,12 +97,12 @@ def _media_row(doc: dict) -> Media:
 def _annotation_row(doc: dict) -> Annotation:
     points = doc.get("points") or [[doc["x1"], doc["y1"]], [doc["x2"], doc["y2"]]]
     return Annotation(
-        id=doc["_id"], dataset_id=doc["dataset_id"], media_id=doc["media_id"], n=doc["n"], kind=doc["kind"],
-        label=doc["label"], x1=doc["x1"], y1=doc["y1"], x2=doc["x2"], y2=doc["y2"],
+        id=doc["_id"], dataset_id=doc["dataset_id"], image_id=doc["image_id"], n=doc["n"], kind=doc["kind"],
+        x1=doc["x1"], y1=doc["y1"], x2=doc["x2"], y2=doc["y2"],
         shape_type=doc.get("shape_type", "rectangle"), points=points,
-        transcription=doc.get("transcription"), version=doc.get("version", 1),
+        transcription=doc.get("transcription"),
         source=doc.get("source", "manual"), import_batch_id=doc.get("import_batch_id"),
-        created_by_id=doc.get("created_by"), updated_by_id=doc.get("updated_by"),
+        created_by_id=doc.get("created_by"),
         created_at=doc["created_at"], updated_at=doc["updated_at"],
     )
 
@@ -176,14 +110,13 @@ def _annotation_row(doc: dict) -> Annotation:
 # ---------------------------------------------------------------- datasets
 
 
-def create_dataset(name: str, description: str, owner_id: int, labels: list[dict] | None = None,
+def create_dataset(name: str, description: str, owner_id: int,
                    media_count: int = 0, dataset_id: str | None = None) -> dict:
     """Insert a task with its creator; returns its document."""
     t = now()
     with transaction.atomic():
         d = Dataset.objects.create(
             id=dataset_id or new_id(), name=name, description=description,
-            labels=labels if labels is not None else [dict(lbl) for lbl in DEFAULT_LABELS],
             created_by_id=owner_id, created_at=t, updated_at=t, media_seq=media_count,
         )
     return dataset_doc(d)
@@ -238,16 +171,6 @@ def touch(dataset_id: str) -> None:
     Dataset.objects.filter(pk=dataset_id).update(updated_at=now())
 
 
-def set_labels_if_empty(dataset_id: str, labels: list[dict]) -> None:
-    """A task created without labels takes the labels of its first import (CVAT does the same)."""
-    with transaction.atomic():
-        d = Dataset.objects.select_for_update().filter(pk=dataset_id).first()
-        if d is not None and not d.labels:
-            d.labels = labels
-            d.updated_at = now()
-            d.save(update_fields=["labels", "updated_at"])
-
-
 def next_job_seq(dataset_id: str) -> int:
     """Next job number of a task (row lock, so two jobs never get the same number)."""
     with transaction.atomic():
@@ -264,7 +187,7 @@ def reserve_media_orders(dataset_id: str, count: int) -> int:
 
 
 def delete_dataset(dataset_id: str) -> None:
-    """Remove the task row; members, images, annotations, jobs, batches and requests follow (CASCADE)."""
+    """Remove the task row; images, annotations, jobs, batches and requests follow (CASCADE)."""
     Dataset.objects.filter(pk=dataset_id).delete()
 
 
@@ -284,15 +207,15 @@ def media_list(dataset_id: str, job_id=_UNSET, unassigned: bool = False, limit: 
     return [media_doc(m) for m in qs]
 
 
-def get_media(media_id) -> dict | None:
-    pk = as_uuid(media_id)
+def get_media(image_id) -> dict | None:
+    pk = as_uuid(image_id)
     m = Media.objects.filter(pk=pk).first() if pk else None
     return media_doc(m) if m else None
 
 
-def media_for(user_id: int, media_id) -> tuple[dict, dict] | None:
+def media_for(user_id: int, image_id) -> tuple[dict, dict] | None:
     """Return media only to its task creator or its job assignee."""
-    media = get_media(media_id)
+    media = get_media(image_id)
     if media is None:
         return None
     dataset = dataset_for(user_id, media["dataset_id"])
@@ -309,9 +232,9 @@ def insert_media(docs: list[dict]) -> None:
     Media.objects.bulk_create([_media_row(d) for d in docs])
 
 
-def delete_media(media_id: str) -> None:
+def delete_media(image_id: str) -> None:
     """Delete one image row; its annotations follow (CASCADE)."""
-    Media.objects.filter(pk=media_id).delete()
+    Media.objects.filter(pk=image_id).delete()
 
 
 def count_media(dataset_id: str, unassigned: bool = False) -> int:
@@ -322,21 +245,20 @@ def count_media(dataset_id: str, unassigned: bool = False) -> int:
 # ---------------------------------------------------------------- annotations
 
 
-def new_annotation_doc(dataset_id: str, media_id: str, n: int, kind: str, x1, y1, x2, y2,
+def new_annotation_doc(dataset_id: str, image_id: str, n: int, kind: str, x1, y1, x2, y2,
                        transcription, user_id: int, source: str, batch_id: str | None = None,
-                       t=None, label: str | None = None, shape_type: str = "rectangle",
+                       t=None, shape_type: str = "rectangle",
                        points: list[list[float]] | None = None) -> dict:
     t = t or now()
     return {
-        "_id": new_id(), "dataset_id": dataset_id, "media_id": media_id, "n": n, "kind": kind,
-        "label": label or kind,
+        "_id": new_id(), "dataset_id": dataset_id, "image_id": image_id, "n": n, "kind": kind,
         "shape_type": shape_type,
         "points": points or [[r3(x1), r3(y1)], [r3(x2), r3(y2)]],
         "text_value": transcription if kind == Kind.OCR else None,
         "x1": r3(x1), "y1": r3(y1), "x2": r3(x2), "y2": r3(y2),
         "transcription": transcription if kind == Kind.OCR else None,
-        "version": 1, "source": source,
-        "import_batch_id": batch_id, "created_by": user_id, "updated_by": user_id,
+        "source": source,
+        "import_batch_id": batch_id, "created_by": user_id,
         "created_at": t, "updated_at": t,
     }
 
@@ -345,32 +267,34 @@ def insert_annotations(docs: list[dict]) -> None:
     Annotation.objects.bulk_create([_annotation_row(d) for d in docs])
 
 
-def delete_annotations(media_ids) -> int:
+def delete_annotations(image_keys) -> int:
     """Delete every annotation of these images; returns how many were removed."""
-    return Annotation.objects.filter(media_id__in=list(media_ids)).delete()[0]
+    return Annotation.objects.filter(image_id__in=list(image_keys)).delete()[0]
 
 
-def annotations_for(media_ids) -> list[dict]:
-    ids = list(media_ids)
+def annotations_for(image_keys) -> list[dict]:
+    ids = list(image_keys)
     if not ids:
         return []
-    qs = Annotation.objects.filter(media_id__in=ids).order_by("created_at", "n", "id")
+    qs = Annotation.objects.filter(image_id__in=ids).order_by("created_at", "n", "id")
     return [annotation_doc(a) for a in qs]
 
 
-def annotation_counts(media_ids) -> dict[str, dict[str, int]]:
-    ids = list(media_ids)
+def annotation_counts(image_keys) -> dict[str, dict[str, int]]:
+    ids = list(image_keys)
     out = {m: {Kind.OCR: 0, Kind.FACE: 0} for m in ids}
     if not ids:
         return out
-    for row in Annotation.objects.filter(media_id__in=ids).values("media_id", "kind").annotate(n=Count("id")):
-        out[str(row["media_id"])][row["kind"]] = row["n"]
+    for row in Annotation.objects.filter(image_id__in=ids).values("image_id", "kind").annotate(n=Count("id")):
+        out[str(row["image_id"])][row["kind"]] = row["n"]
     return out
 
 
-def annotation_key(media_id: str, a: dict) -> tuple:
+def annotation_key(image_id: str, a: dict) -> tuple:
     """Identity used to skip exact duplicates on "merge" imports."""
-    return (str(media_id), a["kind"], r3(a["x1"]), r3(a["y1"]), r3(a["x2"]), r3(a["y2"]), a.get("transcription"))
+    return (str(image_id), a["kind"], r3(a["x1"]), r3(a["y1"]), r3(a["x2"]), r3(a["y2"]),
+            a.get("shape_type", "rectangle"), tuple(tuple(point) for point in a.get("points", [])),
+            a.get("transcription"))
 
 
 # ---------------------------------------------------------------- jobs

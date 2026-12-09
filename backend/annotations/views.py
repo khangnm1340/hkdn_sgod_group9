@@ -20,8 +20,8 @@ from .serializers import (
 )
 
 
-def _media_for(user, media_id):
-    found = repo.media_for(user.id, str(media_id))
+def _media_for(user, image_id):
+    found = repo.media_for(user.id, str(image_id))
     if found is None:
         raise Http404
     return found
@@ -36,9 +36,8 @@ def _annotation_data(a):
     width, height = a.x2 - a.x1, a.y2 - a.y1
     return {
         "id": str(a.id),
-        "media_id": str(a.media_id),
+        "image_id": str(a.image_id),
         "kind": a.kind,
-        "label": a.label,
         "shape_type": a.shape_type,
         "points": a.points or [[a.x1, a.y1], [a.x2, a.y2]],
         "bbox": [a.x1, a.y1, width, height],
@@ -59,14 +58,10 @@ def _image_summary(media, dataset, user_id):
     return _image_json(media, job, dataset, user_id, counts)
 
 
-def _validate_one(data, media, dataset):
+def _validate_one(data, media):
     serializer = AnnotationWriteSerializer(data=data, context={"media": media})
     serializer.is_valid(raise_exception=True)
     values = serializer.validated_data
-    known = {str(item.get("name", "")).casefold() for item in dataset.get("labels", [])}
-    if known and values["label"].casefold() not in known:
-        from rest_framework import serializers
-        raise serializers.ValidationError({"label": f'Label "{values["label"]}" is not defined for this task.'})
     xs, ys = zip(*values["points"])
     return values, (min(xs), min(ys), max(xs), max(ys))
 
@@ -88,7 +83,7 @@ def _validation_details(error, index):
 def _new_doc(media, dataset, values, bbox, user_id, index, timestamp):
     return repo.new_annotation_doc(
         dataset["_id"], media["_id"], index, values["kind"], *bbox,
-        values["text_value"], user_id, "manual", t=timestamp, label=values["label"],
+        values["text_value"], user_id, "manual", t=timestamp,
         shape_type=values["shape_type"], points=values["points"],
     )
 
@@ -110,7 +105,7 @@ class ImageAnnotationListCreateView(APIView):
     @extend_schema(responses=ImageAnnotationsResponseSerializer)
     def get(self, request, image_id):
         media, dataset = _media_for(request.user, image_id)
-        annotations = Annotation.objects.filter(media_id=media["_id"]).order_by("n", "created_at")
+        annotations = Annotation.objects.filter(image_id=media["_id"]).order_by("n", "created_at")
         return Response({
             "image": _image_summary(media, dataset, request.user.id),
             "annotations": [_annotation_data(a) for a in annotations],
@@ -121,9 +116,9 @@ class ImageAnnotationListCreateView(APIView):
         media, dataset = _media_for(request.user, image_id)
         if not _can_edit(media, dataset, request.user.id):
             return Response({"error": {"code": "permission_denied", "message": "You cannot annotate this image."}}, status=403)
-        values, bbox = _validate_one(request.data, media, dataset)
+        values, bbox = _validate_one(request.data, media)
         doc = _new_doc(media, dataset, values, bbox, request.user.id,
-                       Annotation.objects.filter(media_id=media["_id"]).count() + 1, now())
+                       Annotation.objects.filter(image_id=media["_id"]).count() + 1, now())
         repo.insert_annotations([doc])
         repo.touch(dataset["_id"])
         write_annotation_snapshots([media])
@@ -141,7 +136,7 @@ class ImageAnnotationListCreateView(APIView):
         validated, errors = [], []
         for index, item in enumerate(raw):
             try:
-                validated.append(_validate_one(item, media, dataset))
+                validated.append(_validate_one(item, media))
             except Exception as exc:
                 if hasattr(exc, "detail"):
                     errors.append(_validation_details(exc, index))
@@ -158,7 +153,7 @@ class ImageAnnotationListCreateView(APIView):
                 for n, (values, bbox) in enumerate(validated, start=1)]
         _persist(media, dataset, docs)
         media, dataset = _media_for(request.user, image_id)
-        annotations = Annotation.objects.filter(media_id=media["_id"]).order_by("n", "created_at")
+        annotations = Annotation.objects.filter(image_id=media["_id"]).order_by("n", "created_at")
         return Response({
             "image": _image_summary(media, dataset, request.user.id),
             "annotations": [_annotation_data(a) for a in annotations],
@@ -172,7 +167,7 @@ class AnnotationDetailView(APIView):
         annotation = Annotation.objects.filter(pk=annotation_id).first()
         if annotation is None:
             raise Http404
-        media, dataset = _media_for(request.user, annotation.media_id)
+        media, dataset = _media_for(request.user, annotation.image_id)
         return annotation, media, dataset
 
     @extend_schema(responses=AnnotationReadSerializer)
@@ -185,19 +180,28 @@ class AnnotationDetailView(APIView):
         annotation, media, dataset = self._get(request, annotation_id)
         if not _can_edit(media, dataset, request.user.id):
             return Response(status=403)
+        changes = {key: request.data[key] for key in (
+            "kind", "shape_type", "shape", "points", "bbox", "text_value", "transcription",
+        ) if key in request.data}
         current = _annotation_data(annotation)
-        payload = {**current, **request.data}
-        values, bbox = _validate_one(payload, media, dataset)
+        kind = changes.get("kind", current["kind"])
+        payload = {
+            "kind": kind,
+            "shape_type": changes.get("shape_type", changes.get("shape", current["shape_type"])),
+            **({"bbox": changes["bbox"]} if "bbox" in changes and "points" not in changes
+               else {"points": changes.get("points", current["points"])}),
+            "text_value": changes.get("text_value", changes.get("transcription",
+                current["text_value"] if kind == current["kind"] else None)),
+        }
+        values, bbox = _validate_one(payload, media)
         annotation.kind = values["kind"]
-        annotation.label = values["label"]
         annotation.shape_type = values["shape_type"]
         annotation.points = values["points"]
         annotation.x1, annotation.y1, annotation.x2, annotation.y2 = bbox
         annotation.transcription = values["text_value"]
-        annotation.updated_by_id = request.user.id
         annotation.updated_at = now()
-        annotation.save(update_fields=["kind", "label", "shape_type", "points", "x1", "y1", "x2", "y2",
-                                       "transcription", "updated_by", "updated_at"])
+        annotation.save(update_fields=["kind", "shape_type", "points", "x1", "y1", "x2", "y2",
+                                       "transcription", "updated_at"])
         repo.touch(dataset["_id"])
         write_annotation_snapshots([media])
         return Response(_annotation_data(annotation))
@@ -208,7 +212,7 @@ class AnnotationDetailView(APIView):
         if not _can_edit(media, dataset, request.user.id):
             return Response(status=403)
         annotation.delete()
-        remaining = Annotation.objects.filter(media_id=media["_id"]).exists()
+        remaining = Annotation.objects.filter(image_id=media["_id"]).exists()
         repo.touch(dataset["_id"])
         delete_quietly([annotation_snapshot_key(dataset["_id"], media["_id"])])
         if remaining:

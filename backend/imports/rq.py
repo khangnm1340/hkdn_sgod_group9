@@ -275,10 +275,6 @@ def run_import(rq_id: str) -> None:
             with zf:
                 analysis = services.analyze_archive(zf, r.format)
                 _update_running(rq_id, progress=0.25)  # also the cancel check after the long validation
-                new_labels: list[str] = []
-                if analysis.ok:
-                    services.remap_generic_labels(analysis, repo.task_labels(dataset))
-                    new_labels = services.check_labels(analysis, repo.task_labels(dataset))
                 report = analysis.report()
                 if not analysis.ok:
                     _fail(rq_id, f"Dữ liệu không hợp lệ: {analysis.errors_count} lỗi.", report)
@@ -286,8 +282,6 @@ def run_import(rq_id: str) -> None:
                 _update_running(rq_id, progress=0.3, message="Đang lưu ảnh vào thư mục storage…", report=report)
                 counts = services.import_into_dataset(zf, analysis, dataset, r.owner_id, rq_id,
                                                       progress=_progress_setter(rq_id, 0.3, 0.95))
-                if new_labels:  # task had no labels: take the file's (CVAT does the same)
-                    repo.set_labels_if_empty(dataset["_id"], repo.labels_from_names(new_labels))
         # the data is committed: report it as finished even if a cancel arrived just now
         _update(rq_id, status=FINISHED, progress=1.0, finished_date=now(), result_id=dataset["_id"],
                         message=f"Đã import {counts['images']} ảnh, {counts['annotations']} annotations "

@@ -23,7 +23,6 @@ from rest_framework.views import APIView
 
 from datasets import repo
 from datasets.constants import BatchStatus
-from datasets.repo import clean_labels
 from store import objects
 from store.db import as_uuid, new_id, now
 from store.objects import delete_quietly, get_store
@@ -50,7 +49,6 @@ class ImportValidateRequestSerializer(serializers.Serializer):
 
 class ImportConfirmRequestSerializer(serializers.Serializer):
     description = serializers.CharField(required=False, allow_blank=True)
-    labels = serializers.ListField(child=serializers.DictField(), required=False)
 
 
 def _zip_from_loose_files(files):
@@ -202,12 +200,9 @@ class ImportConfirmView(APIView):
             return _error(400, "not_validated", "Chỉ có thể xác nhận gói đã validate thành công.")
         if batch["expires_at"] < now() or not batch.get("staged_key"):
             return _error(400, "import_expired", "Bản lưu tạm đã hết hạn. Hãy upload lại.")
-        labels, problem = clean_labels(request.data.get("labels"))
-        if problem:
-            return _error(400, "validation_error", problem)
         try:
             description = str(request.data.get("description") or "")[:2000]
-            dataset = confirm_import(batch, request.user.id, description, labels)
+            dataset = confirm_import(batch, request.user.id, description)
         except ValueError as exc:
             return _error(400, "invalid_archive", str(exc))
         return Response(

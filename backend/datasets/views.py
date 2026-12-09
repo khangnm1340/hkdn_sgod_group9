@@ -7,15 +7,16 @@ Spec sections 5.2, 5.7 and 11.
 import re
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.http import FileResponse, Http404, HttpResponse
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import serializers
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models import User
 from imports.models import BackgroundRequest, ImportBatch, Upload
 from imports.services import (
     MODE_MERGE,
@@ -39,7 +40,7 @@ def user_brief(u) -> dict:
 def users_brief(ids) -> dict:
     """{user id: {id, email, name}} for display (one query for all ids)."""
     ids = {i for i in ids if i is not None}
-    found = User.objects.in_bulk(ids)
+    found = get_user_model().objects.in_bulk(ids)
     return {i: (user_brief(found[i]) if i in found else {"id": i, "email": "", "name": f"User {i}"}) for i in ids}
 
 
@@ -63,7 +64,6 @@ def dataset_json(d: dict, user_id: int, stats: dict, users: dict | None = None) 
         "unassigned_count": s.get("unassigned_count", 0),
         "job_count": s.get("job_count", 0),
         "job_seq": d.get("job_seq", 0),
-        "labels": repo.task_labels(d),
     }
 
 
@@ -161,17 +161,22 @@ def export_response(request, dataset: dict, job: dict | None = None):
     return FileResponse(fh, as_attachment=True, filename=_safe_filename(base), content_type="application/zip")
 
 
+class AnnotationImportRequestSerializer(serializers.Serializer):
+    file = serializers.FileField(help_text="Label Space JSON, CVAT XML hoặc ZIP chứa annotations.xml.")
+    mode = serializers.ChoiceField(choices=(MODE_MERGE, MODE_REPLACE), default=MODE_MERGE)
+
+
 def import_response(request, dataset: dict, job: dict | None = None):
-    """Validate then apply an uploaded annotations.json (multipart: file, mode)."""
+    """Validate then apply uploaded JSON or CVAT annotations (multipart: file, mode)."""
     mode = request.data.get("mode", MODE_MERGE)
     if mode not in (MODE_MERGE, MODE_REPLACE):
         return _error(400, "validation_error", 'mode phải là "merge" hoặc "replace".')
     upload = request.FILES.get("file")
     if upload is None:
-        return _error(400, "validation_error", "Thiếu tệp annotations.json (trường 'file').")
+        return _error(400, "validation_error", "Thiếu tệp annotation (trường 'file').")
     if upload.size > settings.IMPORT_MAX_JSON_BYTES:
         return _error(400, "json_too_large", "Tệp annotations vượt giới hạn dung lượng.")
-    result, added, skipped, deleted = import_annotations(dataset, request.user.id, upload.read(), mode, job)
+    result, added, skipped, deleted = import_annotations(dataset, request.user.id, upload.read(), mode, job, filename=upload.name)
     report = result.report()
     return Response({
         "status": "imported" if result.ok else "failed",
@@ -185,14 +190,17 @@ def import_response(request, dataset: dict, job: dict | None = None):
 
 
 class DatasetExportView(APIView):
-    """GET /datasets/{id}/export/?include_images=true|false - any member may export."""
+    """GET /datasets/{id}/export/?include_images=true|false - task creator."""
 
     @extend_schema(responses={(200, "application/zip"): OpenApiTypes.BINARY,
                               (200, "application/json"): OpenApiTypes.OBJECT,
                               413: OpenApiTypes.OBJECT},
                    parameters=[OpenApiParameter("include_images", bool, required=False)])
     def get(self, request, dataset_id):
-        return export_response(request, member_dataset(request.user, dataset_id))
+        dataset = member_dataset(request.user, dataset_id)
+        if not repo.is_creator(dataset, request.user.id):
+            return _error(403, "permission_denied", "Chỉ người tạo task mới export toàn bộ task.")
+        return export_response(request, dataset)
 
 
 class AnnotationsImportView(APIView):
@@ -200,7 +208,9 @@ class AnnotationsImportView(APIView):
 
     parser_classes = (MultiPartParser, FormParser)
 
-    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT})
+    @extend_schema(request=AnnotationImportRequestSerializer, responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT})
     def post(self, request, dataset_id):
         dataset = member_dataset(request.user, dataset_id)
+        if not repo.is_creator(dataset, request.user.id):
+            return _error(403, "permission_denied", "Chỉ người tạo task mới import annotation toàn bộ task.")
         return import_response(request, dataset)

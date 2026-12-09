@@ -1,6 +1,8 @@
 # Đặc tả Backend MVP
 
-Tập tài liệu này mô tả backend hiện tại của nhánh `wip/thu-task-anno`, theo cấu trúc mẫu Authentication: **Requirements**, **API Endpoints** và **Models**.
+Tập tài liệu này ghi lại đặc tả trước đợt chỉnh sửa MVP của nhánh `wip/thu-task-anno`, theo cấu trúc mẫu Authentication: **Requirements**, **API Endpoints** và **Models**.
+
+**Hợp đồng API hiện tại** nằm ở [Backend annotation MVP](../../readme-backend.md) và Swagger. Mục tài khoản và các trường label trong tài liệu bên dưới thuộc bản trước.
 
 ## Phạm vi và kiến trúc
 

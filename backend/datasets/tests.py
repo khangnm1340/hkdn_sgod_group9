@@ -39,18 +39,18 @@ class JobTestBase(TestCase):
     def add_image(self, order, name, w=100, h=80):
         """Put one image in the file store (memory in tests) and its row in the media table."""
         data = png_bytes(w, h)
-        media_id = new_id()
-        key = f"raw-images/{self.dataset_id}/{media_id}.png"
+        image_id = new_id()
+        key = f"raw-images/{self.dataset_id}/{image_id}.png"
         get_store().put(key, data, "image/png")
         Media.objects.create(
-            id=media_id, dataset_id=self.dataset_id, order=order, original_filename=name, width=w, height=h,
+            id=image_id, dataset_id=self.dataset_id, order=order, original_filename=name, width=w, height=h,
             mime_type="image/png", size_bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
             file_path=key, uploaded_by=self.owner,
         )
-        return media_id
+        return image_id
 
-    def media(self, media_id):
-        return repo.get_media(media_id)
+    def media(self, image_id):
+        return repo.get_media(image_id)
 
     @staticmethod
     def as_user(user):
@@ -165,7 +165,7 @@ class EditorTests(JobTestBase):
         self.assertEqual(res.json()["image"]["id"], str(self.img))
         # saving again replaces, it does not duplicate
         self.save([{"kind": "face", "bbox": [1, 1, 5, 5]}])
-        self.assertEqual(Annotation.objects.filter(media_id=self.img).count(), 1)
+        self.assertEqual(Annotation.objects.filter(image_id=self.img).count(), 1)
 
     def test_invalid_box_is_rejected_and_nothing_changes(self):
         self.save([{"kind": "face", "bbox": [1, 1, 5, 5]}])
@@ -173,7 +173,7 @@ class EditorTests(JobTestBase):
         self.assertEqual(res.status_code, 400)
         codes = [e["code"] for e in res.json()["error"]["details"]]
         self.assertEqual(codes, ["bbox_out_of_bounds", "missing_transcription"])
-        self.assertEqual(Annotation.objects.filter(media_id=self.img).count(), 1)
+        self.assertEqual(Annotation.objects.filter(image_id=self.img).count(), 1)
 
     def test_unassigned_account_cannot_edit(self):
         self.assertEqual(self.save([], client=self.as_user(self.other)).status_code, 404)

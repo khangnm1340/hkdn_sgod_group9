@@ -2,20 +2,18 @@
 
     uv run python manage.py diagnose_import <task_id> <file.zip|image.jpg> [--email you@example.com] [--format auto]
 
-It shows which storage is used, whether the task exists and who its members
-are, then validates and imports the file exactly like
+It shows which storage is used, whether the task exists and who created it, then validates and imports the file exactly like
 POST /tasks/{id}/dataset/import/ (inline, no background thread). Use it when
 the web UI answers 404 / "Not found": the output says which step fails.
 """
 
-import io
 import traceback
 from pathlib import Path
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 
-from accounts.models import User
 from datasets import repo
 from datasets.models import Dataset
 
@@ -39,19 +37,18 @@ class Command(BaseCommand):
         if doc is None:
             ids = [str(i) for i in Dataset.objects.values_list("id", flat=True)[:20]]
             raise CommandError(f"Task {task_id} KHÔNG có trong database này. Các task đang có: {ids}")
-        out(f"Task: {doc['name']!r}, labels={[l['name'] for l in repo.task_labels(doc)]}")
-        out(f"Members: {[(m['user_id'], type(m['user_id']).__name__, m['role']) for m in doc.get('members', [])]}")
+        out(f"Task: {doc['name']!r}, creator id={doc['created_by']}")
         if email:
-            user = User.objects.filter(email=email).first()
+            user = get_user_model().objects.filter(email=email).first()
             if user is None:
                 raise CommandError(f"Không có user {email}")
         else:
-            owner = next((m["user_id"] for m in doc.get("members", []) if m["role"] == "owner"), None)
-            user = User.objects.filter(pk=owner).first()
+            owner = doc['created_by']
+            user = get_user_model().objects.filter(pk=owner).first()
             if user is None:
                 raise CommandError(f"User owner id={owner} không có trong database này.")
         out(f"Act as user id={user.id} ({type(user.id).__name__}) {user.email}")
-        found = repo.dataset_for(user.id, task_id)
+        found = repo.dataset_for(user.id, task_id) if repo.is_creator(doc, user.id) else None
         out(f"dataset_for(user, task) -> {'OK' if found else 'NONE  <-- đây là lý do 404'}")
         if not found:
             return
@@ -76,4 +73,3 @@ class Command(BaseCommand):
         out(f"Request {r['_id']}: status={r['status']}  message={r['message']}")
         for e in (r.get("report") or {}).get("errors", [])[:20]:
             out(f"  ERROR [{e['location']}] {e['message']}")
-        _ = io  # keep import for SimpleUploadedFile users on old Pythons

@@ -8,15 +8,14 @@ from types import SimpleNamespace
 from unittest import mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import override_settings
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image as PILImage
 from rest_framework.test import APIClient
-from django.test import TestCase
 
 from accounts.models import User
-from datasets import repo
 from annotations.models import Annotation
+from datasets import repo
 from datasets.models import Dataset, Media
 from imports.models import ImportBatch
 from store.db import now
@@ -51,7 +50,9 @@ def make_zip(files: dict, annotations=None) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, data in files.items():
-            zf.writestr(name, data)
+            entry = zipfile.ZipInfo(name)
+            entry.filename = name  # Keep raw backslashes in fixtures, including on Windows.
+            zf.writestr(entry, data)
         if annotations is not None:
             zf.writestr(
                 "annotations.json",
@@ -461,7 +462,7 @@ class AnnotationImportTests(DatasetMaker, ImportExportBase):
         self.assertEqual((body["status"], body["added"], body["deleted"]), ("imported", 1, 2))
         left = anns_of(ds)
         self.assertEqual(len(left), 1)
-        self.assertEqual(Media.objects.get(pk=left[0]["media_id"]).original_filename, "b.png")
+        self.assertEqual(Media.objects.get(pk=left[0]["image_id"]).original_filename, "b.png")
 
     def test_invalid_file_changes_nothing(self):
         ds = self.make_dataset()
@@ -550,27 +551,3 @@ class CreateTaskFlowTests(DatasetMaker, ImportExportBase):
         row = body["results"][0]
         self.assertEqual((row["image_count"], row["annotation_count"]), (2, 2))
         self.assertGreater(row["total_size_bytes"], 0)
-
-    def test_confirm_saves_labels_and_defaults(self):
-        iid = self.validate(self.good_zip(), name="Labelled").json()["import_id"]
-        labels = [{"name": "Biển số", "shape": "rectangle", "color": "#22194D"}, {"name": "Face", "shape": "any", "color": "#2563eb"}]
-        res = self.client.post(reverse("import-confirm", args=[iid]), {"labels": labels}, format="json")
-        self.assertEqual(res.status_code, 201, res.content)
-        body = self.client.get(reverse("dataset-detail", args=[res.json()["dataset"]["id"]])).json()
-        self.assertEqual(body["labels"][0], {"name": "Biển số", "shape": "rectangle", "color": "#22194d"})
-        # no labels sent -> default ocr + face
-        iid2 = self.validate(self.good_zip(), name="Default").json()["import_id"]
-        ds2 = self.client.post(reverse("import-confirm", args=[iid2])).json()["dataset"]["id"]
-        names = [lbl["name"] for lbl in self.client.get(reverse("dataset-detail", args=[ds2])).json()["labels"]]
-        self.assertEqual(names, ["ocr", "face"])
-
-    def test_invalid_labels_are_rejected_before_anything_is_created(self):
-        iid = self.validate(self.good_zip(), name="Bad labels").json()["import_id"]
-        for labels, needle in (([{"name": " "}], "Please specify a name"), ([], "ít nhất"),
-                               ([{"name": "a"}, {"name": "A"}], "trùng"),
-                               ([{"name": "a", "color": "red"}], "#rrggbb"),
-                               ([{"name": "a", "shape": "polygon"}], "hình dạng")):
-            res = self.client.post(reverse("import-confirm", args=[iid]), {"labels": labels}, format="json")
-            self.assertEqual(res.status_code, 400, labels)
-            self.assertIn(needle, res.json()["error"]["message"])
-        self.assertIsNone(ds_named("Bad labels"))

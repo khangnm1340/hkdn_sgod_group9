@@ -17,8 +17,6 @@ from accounts.models import User
 
 from .tests import make_zip, png_bytes
 
-FACE = [{"name": "face", "shape": "rectangle", "color": "#2563eb"}]
-
 
 def face_zip():
     return make_zip({"images/a.png": png_bytes(100, 80)}, {
@@ -34,8 +32,8 @@ class TaskDatasetFlowTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
-    def create_task(self, labels=FACE, name="Faces"):
-        return self.client.post(reverse("task-list"), {"name": name, "labels": labels}, format="json")
+    def create_task(self, name="Faces"):
+        return self.client.post(reverse("task-list"), {"name": name}, format="json")
 
     def upload(self, pid, data, fmt="Label Space 1.0"):
         f = io.BytesIO(data)
@@ -52,21 +50,13 @@ class TaskDatasetFlowTests(TestCase):
                          ["auto", "Label Space 1.0", "COCO 1.0", "CVAT 1.1", "YOLO 1.1", "Pascal VOC 1.1",
                           "ICDAR Localization 1.0", "WiderFace 1.0"])
 
-    def test_create_validates_labels(self):
-        self.assertEqual(self.create_task(labels=[{"name": ""}]).status_code, 400)
+    def test_create_task_without_labels(self):
         self.assertEqual(self.create_task(name="").status_code, 400)
-        r = self.create_task()
-        self.assertEqual(r.status_code, 201)
-        self.assertEqual(r.json()["labels"][0]["name"], "face")
-        self.assertEqual(r.json()["image_count"], 0)
-        self.assertEqual(r.json()["created_by_user"]["email"], "owner@example.com")  # người tạo task
-        # like CVAT, labels are optional; the first import brings them
-        r = self.create_task(labels=[], name="No labels")
-        self.assertEqual((r.status_code, r.json()["labels"]), (201, []))
-        st = self.status(self.upload(r.json()["id"], face_zip()).json()["rq_id"])
-        self.assertEqual(st["status"], "finished", st)
-        labels = self.client.get(reverse("task-detail", args=[r.json()["id"]])).json()["labels"]
-        self.assertEqual([lbl["name"] for lbl in labels], ["face"])
+        response = self.create_task()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["image_count"], 0)
+        self.assertEqual(response.json()["created_by_user"]["email"], "owner@example.com")
+        self.assertNotIn("labels", response.json())
 
     def test_import_then_export_roundtrip(self):
         pid = self.create_task().json()["id"]
@@ -87,13 +77,6 @@ class TaskDatasetFlowTests(TestCase):
             coco = json.loads(zf.read("annotations/instances_default.json"))
         self.assertEqual(coco["annotations"][0]["bbox"], [1, 2, 30, 20])
 
-    def test_unknown_label_fails_without_writing(self):
-        pid = self.create_task(labels=[{"name": "ocr", "shape": "any", "color": "#000000"}]).json()["id"]
-        st = self.status(self.upload(pid, face_zip()).json()["rq_id"])
-        self.assertEqual(st["status"], "failed")
-        self.assertEqual(st["report"]["errors"][0]["code"], "unknown_label")
-        self.assertEqual(self.client.get(reverse("task-detail", args=[pid])).json()["image_count"], 0)
-
     def test_bad_format_and_permissions(self):
         pid = self.create_task().json()["id"]
         self.assertEqual(self.upload(pid, face_zip(), fmt="Datumaro 1.0").status_code, 405)
@@ -112,7 +95,7 @@ class TaskDatasetFlowTests(TestCase):
 
 
 class TaskDeleteTests(TestCase):
-    """DELETE /tasks/{id}/ removes the task, its images, labels and requests."""
+    """DELETE /tasks/{id}/ removes the task, its images and requests."""
 
     setUp = TaskDatasetFlowTests.setUp
     create_task = TaskDatasetFlowTests.create_task

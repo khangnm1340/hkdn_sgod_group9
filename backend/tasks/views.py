@@ -33,6 +33,15 @@ from .serializers import (
 )
 from .shapes import image_read, ordinals
 
+
+def _visible_images(task, user_id):
+    media = repo.media_list(task["_id"])
+    if repo.is_creator(task, user_id):
+        return dict(enumerate(media))
+    jobs = {job["_id"] for job, _ in repo.jobs_for(user_id, task["_id"])}
+    return {ordinal: image for ordinal, image in enumerate(media) if image.get("job_id") in jobs}
+
+
 TASK_404 = "Không tìm thấy task (không tồn tại hoặc bạn không phải thành viên)."
 
 
@@ -57,8 +66,8 @@ class TaskImageUploadView(APIView):
         task = _task(request, task_id)
         if task is None:
             return _error(404, "task_not_found", TASK_404)
-        media = repo.media_list(task["_id"])
-        return Response([image_read(m, n, request) for n, m in enumerate(media)])
+        media = _visible_images(task, request.user.id)
+        return Response([image_read(image, n, request) for n, image in media.items()])
 
     @extend_schema(request=ImageUploadSerializer, responses={201: ImageUploadResponseSerializer})
     def post(self, request, task_id):
@@ -91,12 +100,12 @@ class TaskImageUploadView(APIView):
         uploaded, media = [], []
         try:
             for i, (name, data, mime, width, height) in enumerate(prepared):
-                media_id = new_id()
-                key = services.media_key(dataset_id, media_id, mime)
+                image_id = new_id()
+                key = services.media_key(dataset_id, image_id, mime)
                 store.put(key, data, mime)
                 uploaded.append(key)
                 media.append({
-                    "_id": media_id, "dataset_id": dataset_id, "order": first + i,
+                    "_id": image_id, "dataset_id": dataset_id, "order": first + i,
                     "original_filename": name.replace("\\", "/").rsplit("/", 1)[-1][:255] or "image",
                     "width": width, "height": height, "mime_type": mime, "size_bytes": len(data),
                     "sha256": hashlib.sha256(data).hexdigest(), "storage": objects.storage_ref(key),
@@ -125,20 +134,22 @@ class TaskImageByOrdinalView(APIView):
         task = repo.dataset_for(request.user.id, str(task_id))
         if task is None:
             return _error(404, "task_not_found", TASK_404)
-        media = repo.media_list(task["_id"])
-        if ordinal < 0 or ordinal >= len(media):
+        media = _visible_images(task, request.user.id)
+        if ordinal not in media:
             return _error(404, "image_not_found", "Không tìm thấy ảnh trong task.")
         image = media[ordinal]
+        visible_ordinals = list(media)
+        position = visible_ordinals.index(ordinal)
         from annotations.models import Annotation
         from annotations.views import _annotation_data
 
-        annotations = Annotation.objects.filter(media_id=image["_id"]).order_by("n", "created_at")
+        annotations = Annotation.objects.filter(image_id=image["_id"]).order_by("n", "created_at")
         return Response({
             "task_id": task["_id"],
             "ordinal": ordinal,
             "total_images": len(media),
-            "previous_ordinal": ordinal - 1 if ordinal else None,
-            "next_ordinal": ordinal + 1 if ordinal + 1 < len(media) else None,
+            "previous_ordinal": visible_ordinals[position - 1] if position else None,
+            "next_ordinal": visible_ordinals[position + 1] if position + 1 < len(media) else None,
             "image": image_read(image, ordinal, request),
             "annotations": [_annotation_data(item) for item in annotations],
         })

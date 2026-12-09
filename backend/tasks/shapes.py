@@ -13,8 +13,8 @@ from django.urls import reverse
 from datasets.models import Media
 
 
-def file_url(media_id: str, request=None) -> str:
-    url = reverse("image-file", kwargs={"image_id": media_id})
+def file_url(image_id: str, request=None) -> str:
+    url = reverse("image-file", kwargs={"image_id": image_id})
     return request.build_absolute_uri(url) if request is not None else url
 
 

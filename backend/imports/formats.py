@@ -28,8 +28,7 @@ Layouts (what CVAT writes for a task with images):
       text_localization/default/gt_<img stem>.txt
                               one box per line: "x1,y1,x2,y2,"text"" (ICDAR 2013)
                               or "x1,y1,x2,y2,x3,y3,x4,y4,text" (ICDAR 2015, read as its bounding box)
-                              ICDAR has no label names: boxes get label "text", or the task's
-                              first OCR label (see services.remap_generic_labels).
+                              ICDAR boxes map to kind "ocr".
 
 * **WiderFace 1.0** (face detection)::
 
@@ -39,9 +38,9 @@ Layouts (what CVAT writes for a task with images):
                               (count 0 is followed by one line of zeros); every box is a "face".
 
 Every parser turns its files into the internal document
-``{"images": [...], "annotations": [{image_file_name, kind, label, bbox, transcription?}]}``
+``{"images": [...], "annotations": [{image_file_name, kind, bbox, transcription?}]}``
 and hands it to the same validator as Label Space, so the rules (box inside the
-image, label in the task, …) are identical for every format.
+image and OCR transcription) are identical for every format.
 YOLO has no attributes, so OCR text is empty after a YOLO round trip.
 """
 
@@ -87,7 +86,7 @@ _WIDER_GT = re.compile(r"(^|/)wider_face_[^/]+_bbx_gt\.txt$", re.IGNORECASE)
 _WIDER_AUX = re.compile(r"(^|/)wider_face_split/[^/]+\.(txt|mat)$", re.IGNORECASE)
 
 
-def role(fmt: str, name: str) -> str | None:
+def archive_entry_type(fmt: str, name: str) -> str | None:
     """"ann" for an annotation file of ``fmt``, "aux" for a file to skip, else None."""
     low = name.lower()
     if fmt == S.FMT_LABEL_SPACE:
@@ -159,7 +158,7 @@ def _num(text) -> float | None:
 def _entry(file_name: str, label: str, x1, y1, x2, y2, text: str | None) -> dict:
     kind = S.kind_for_label(label)
     bbox = None if None in (x1, y1, x2, y2) else [x1, y1, x2 - x1, y2 - y1]
-    e = {"image_file_name": file_name, "kind": kind, "label": label, "bbox": bbox}
+    e = {"image_file_name": file_name, "kind": kind, "bbox": bbox}
     if kind == Kind.OCR:
         e["transcription"] = text or ""
     return e
@@ -170,28 +169,58 @@ def _validate(zf, doc: dict, loc: str, result) -> None:
     S._validate_annotation_doc(doc, result, resolve, 'Không tìm thấy tệp ảnh "{}" trong gói ZIP.', known=known, loc=loc)
 
 
-def _parse_cvat(zf, ann_infos, result) -> None:
-    if not ann_infos:
-        result.error("archive", "missing_annotations", "Format CVAT 1.1 cần tệp annotations.xml trong ZIP.")
-        return
-    for name, info in ann_infos:
-        root = _xml(zf, info, name, result)
-        if root is None:
+def cvat_to_doc(raw: bytes | None, loc: str, result) -> dict | None:
+    if not raw or b"<!DOCTYPE" in raw or b"<!ENTITY" in raw or b"\0" in raw:
+        result.error(loc, "invalid_xml", "Cần annotations.xml UTF-8, không chứa DOCTYPE hoặc ENTITY.")
+        return None
+    try:
+        root = ET.fromstring(raw.decode("utf-8-sig"))
+    except (ET.ParseError, UnicodeDecodeError):
+        result.error(loc, "invalid_xml", "annotations.xml không hợp lệ.")
+        return None
+    if root.tag != "annotations" or root.find("track") is not None:
+        result.error(loc, "invalid_format", "MVP dùng CVAT cho ảnh tĩnh với rectangle và polygon.")
+        return None
+    images, annotations = [], []
+    for image in root.findall("image"):
+        name = image.get("name", "")
+        try:
+            width, height = int(image.get("width", "")), int(image.get("height", ""))
+        except ValueError:
+            result.error(loc, "invalid_image_entry", f"Kích thước ảnh {name!r} không hợp lệ.")
             continue
-        images, anns, skipped = [], [], 0
-        for img in root.iter("image"):
-            fname = img.get("name", "")
-            images.append({"file_name": fname, "width": int(_num(img.get("width")) or 0),
-                           "height": int(_num(img.get("height")) or 0)})
-            for box in img.findall("box"):
-                attrs = {a.get("name"): (a.text or "") for a in box.findall("attribute")}
-                anns.append(_entry(fname, box.get("label", ""), _num(box.get("xtl")), _num(box.get("ytl")),
-                                   _num(box.get("xbr")), _num(box.get("ybr")),
-                                   attrs.get("transcription", attrs.get("text"))))
-            skipped += sum(1 for c in img if c.tag in ("polygon", "polyline", "points", "mask", "ellipse", "cuboid"))
-        if skipped:
-            result.warn(name, "skipped_shapes", f"Bỏ qua {skipped} hình không phải box (polygon, points…).")
-        _validate(zf, {"images": images, "annotations": anns}, name, result)
+        images.append({"file_name": name, "width": width, "height": height})
+        for shape in image:
+            label = shape.get("label", "")
+            if shape.tag not in ("box", "polygon") or not label.strip():
+                result.error(name, "unsupported_shape", "MVP chỉ hỗ trợ box và polygon có loại.")
+                continue
+            if label.strip().lower() not in (*Kind.values, "text"):
+                result.error(name, "invalid_kind", f"Không hỗ trợ loại CVAT {label!r}. Dùng face, ocr hoặc text.")
+                continue
+            attrs = {a.get("name"): a.text or "" for a in shape.findall("attribute")}
+            text = attrs.get("transcription", attrs.get("text"))
+            if shape.tag == "box":
+                annotations.append(_entry(name, label, *(_num(shape.get(k)) for k in ("xtl", "ytl", "xbr", "ybr")), text))
+            else:
+                polygon = _entry(name, label, None, None, None, None, text)
+                polygon.update(shape_type="polygon", points=[
+                    [_num(value) for value in point.split(",")]
+                    for point in shape.get("points", "").split(";")
+                ])
+                annotations.append(polygon)
+    return {"images": images, "annotations": annotations}
+
+
+def _parse_cvat(zf, ann_infos, result) -> None:
+    if len(ann_infos) != 1:
+        result.error("archive", "missing_annotations", "Format CVAT 1.1 cần đúng một tệp annotations.xml.")
+        return
+    name, info = ann_infos[0]
+    data = S._read_bounded(zf, info, settings.IMPORT_MAX_JSON_BYTES)
+    doc = cvat_to_doc(data, name, result)
+    if doc is not None:
+        _validate(zf, doc, name, result)
 
 
 def _parse_voc(zf, ann_infos, result) -> None:
@@ -377,30 +406,18 @@ def parse(fmt: str, zf, ann_infos, result) -> None:
 def _boxes(media: list[dict]) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
     for a in S.repo.annotations_for([m["_id"] for m in media]):
-        out.setdefault(a["media_id"], []).append(a)
+        out.setdefault(a["image_id"], []).append(a)
     return out
-
-
-def _label_names(labels: list[dict], by_media: dict) -> list[str]:
-    names = [lbl["name"] for lbl in labels]
-    low = {n.lower() for n in names}
-    for anns in by_media.values():
-        for a in anns:
-            n = a.get("label") or a["kind"]
-            if n.lower() not in low:
-                low.add(n.lower())
-                names.append(n)
-    return names
 
 
 def _f(v) -> str:
     return f"{round(float(v), 2):g}"
 
 
-def write(fmt: str, zf, dataset: dict, media: list[dict], labels: list[dict], save_images: bool, store, progress) -> None:
+def write(fmt: str, zf, dataset: dict, media: list[dict], save_images: bool, store, progress) -> None:
     """Write ``media`` (and their boxes) into the open export ZIP in ``fmt``."""
     by_media = _boxes(media)
-    names = _label_names(labels, by_media)
+    names = list(Kind.values)
     file_of = {m["_id"]: S._image_path(m)[len(S.IMAGES_PREFIX):] for m in media}
 
     def put_image(i: int, m: dict, path: str) -> None:
@@ -410,12 +427,12 @@ def write(fmt: str, zf, dataset: dict, media: list[dict], labels: list[dict], sa
                 progress(i / (len(media) or 1))
 
     if fmt == FMT_CVAT:
-        color = {lbl["name"].lower(): lbl.get("color", "#000000") for lbl in labels}
+        color = {Kind.OCR: "#d97706", Kind.FACE: "#2563eb"}
         out = ['<?xml version="1.0" encoding="utf-8"?>', "<annotations>", "  <version>1.1</version>",
                "  <meta>", "    <task>", f"      <name>{escape(dataset['name'])}</name>", "      <labels>"]
         for n in names:
             out += ["        <label>", f"          <name>{escape(n)}</name>",
-                    f"          <color>{color.get(n.lower(), '#000000')}</color>", "          <type>rectangle</type>",
+                    f"          <color>{color.get(n.lower(), '#000000')}</color>", "          <type>any</type>",
                     "          <attributes>" + ("<attribute><name>transcription</name><mutable>False</mutable>"
                                                 "<input_type>text</input_type><default_value></default_value>"
                                                 "<values></values></attribute>" if S.kind_for_label(n) == Kind.OCR else "")
@@ -426,14 +443,18 @@ def write(fmt: str, zf, dataset: dict, media: list[dict], labels: list[dict], sa
             out.append(f'  <image id="{i - 1}" name="{escape(file_of[m["_id"]], {chr(34): "&quot;"})}" '
                        f'width="{m["width"]}" height="{m["height"]}">')
             for a in by_media.get(m["_id"], []):
-                lab = escape(a.get("label") or a["kind"], {chr(34): "&quot;"})
-                box = (f'    <box label="{lab}" source="manual" occluded="0" xtl="{_f(a["x1"])}" ytl="{_f(a["y1"])}" '
-                       f'xbr="{_f(a["x2"])}" ybr="{_f(a["y2"])}" z_order="0"')
-                if a["kind"] == Kind.OCR:
-                    out += [box + ">", f'      <attribute name="transcription">{escape(a.get("transcription") or "")}</attribute>',
-                            "    </box>"]
+                if a["shape_type"] == "polygon":
+                    tag = "polygon"
+                    points = ";".join(f"{x!r},{y!r}" for x, y in a["points"])
+                    geometry = f'points="{points}"'
                 else:
-                    out.append(box + "></box>")
+                    tag = "box"
+                    geometry = f'xtl="{a["x1"]!r}" ytl="{a["y1"]!r}" xbr="{a["x2"]!r}" ybr="{a["y2"]!r}"'
+                out.append(f'    <{tag} label="{a["kind"]}" source="manual" occluded="0" {geometry} z_order="0">')
+                if a["kind"] == Kind.OCR:
+                    content = escape(a.get("transcription") or "", {"\r": "&#13;"})
+                    out.append(f'      <attribute name="transcription">{content}</attribute>')
+                out.append(f"    </{tag}>")
             out.append("  </image>")
         out.append("</annotations>")
         zf.writestr("annotations.xml", "\n".join(out) + "\n")
@@ -450,12 +471,12 @@ def write(fmt: str, zf, dataset: dict, media: list[dict], labels: list[dict], sa
             lines = []
             for a in by_media.get(m["_id"], []):
                 w, h = a["x2"] - a["x1"], a["y2"] - a["y1"]
-                lines.append(f'{idx[(a.get("label") or a["kind"]).lower()]} {(a["x1"] + w / 2) / W:.6f} '
+                lines.append(f'{idx[(a["kind"]).lower()]} {(a["x1"] + w / 2) / W:.6f} '
                              f'{(a["y1"] + h / 2) / H:.6f} {w / W:.6f} {h / H:.6f}')
             zf.writestr(posixpath.splitext(path)[0] + ".txt", "\n".join(lines) + ("\n" if lines else ""))
         zf.writestr("train.txt", "\n".join(train) + "\n")
     elif fmt == FMT_VOC:
-        color = {lbl["name"].lower(): lbl.get("color", "#000000") for lbl in labels}
+        color = {Kind.OCR: "#d97706", Kind.FACE: "#2563eb"}
 
         def rgb(h: str) -> str:
             h = h.lstrip("#")
@@ -475,7 +496,7 @@ def write(fmt: str, zf, dataset: dict, media: list[dict], labels: list[dict], sa
                 if a["kind"] == Kind.OCR:
                     attrs = ("<attributes><attribute><name>transcription</name><value>"
                              f"{escape(a.get('transcription') or '')}</value></attribute></attributes>")
-                objs.append(f"  <object><name>{escape(a.get('label') or a['kind'])}</name><pose>Unspecified</pose>"
+                objs.append(f"  <object><name>{escape(a['kind'])}</name><pose>Unspecified</pose>"
                             "<truncated>0</truncated><difficult>0</difficult><occluded>0</occluded>"
                             f"<bndbox><xmin>{_f(a['x1'])}</xmin><ymin>{_f(a['y1'])}</ymin>"
                             f"<xmax>{_f(a['x2'])}</xmax><ymax>{_f(a['y2'])}</ymax></bndbox>{attrs}</object>")

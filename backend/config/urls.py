@@ -14,7 +14,6 @@ from imports.task_urls import (
 
 urlpatterns = [
     path("admin/", admin.site.urls),
-    path("api/v1/auth/", include("accounts.urls")),
     path("api/v1/", include("annotations.urls")),
     path("api/v1/datasets/", include("datasets.urls")),
     path("api/v1/imports/", include("imports.urls")),

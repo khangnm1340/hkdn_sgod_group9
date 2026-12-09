@@ -11,7 +11,7 @@ from datasets import repo
 from store.objects import get_store
 
 from .models import BackgroundRequest, Upload
-from .test_task_dataset import FACE, face_zip
+from .test_task_dataset import face_zip
 from .tests import png_bytes
 
 OCTET = "application/offset+octet-stream"
@@ -26,7 +26,7 @@ class ChunkedUploadTests(TestCase):
         self.user = User.objects.create_user("owner@example.com", "pw-12345-x")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
-        r = self.client.post(reverse("task-list"), {"name": "Faces", "labels": FACE}, format="json")
+        r = self.client.post(reverse("task-list"), {"name": "Faces"}, format="json")
         self.pid = r.json()["id"]
 
     def create(self, length, name="data.zip", pid=None):
@@ -145,7 +145,7 @@ class StaleRequestTests(TestCase):
         user = User.objects.create_user("owner@example.com", "pw-12345-x")
         client = APIClient()
         client.force_authenticate(user)
-        pid = client.post(reverse("task-list"), {"name": "P", "labels": FACE}, format="json").json()["id"]
+        pid = client.post(reverse("task-list"), {"name": "P"}, format="json").json()["id"]
         from datetime import timedelta
 
         from store.db import now
