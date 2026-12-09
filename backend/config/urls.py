@@ -10,11 +10,10 @@ from drf_spectacular.views import (
 
 urlpatterns = [
     path("admin/", admin.site.urls),
-    # Canonical authentication API. Child routes intentionally do not use a
-    # trailing slash so every operation has exactly one OpenAPI path.
-    path("api/auth/", include("accounts.urls")),
+    # Main authentication API powered by dj-rest-auth.
     path("api/auth/", include("dj_rest_auth.urls")),
     path("api/auth/registration/", include("dj_rest_auth.registration.urls")),
+    path("api/auth/", include("accounts.urls")),
     re_path(
         r"^api/auth/account-confirm-email/(?P<key>[-:\w]+)/$",
         ConfirmEmailView.as_view(),

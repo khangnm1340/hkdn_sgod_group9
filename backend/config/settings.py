@@ -71,9 +71,6 @@ INSTALLED_APPS = [
 
     # Your applications
     "accounts",
-    "datasets",
-    "annotations",
-    "imports",
 ]
 
 MIDDLEWARE = [
