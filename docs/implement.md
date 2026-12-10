@@ -117,7 +117,7 @@ Trước khi viết mã cho từng Unit, AI Agent cần bám sát các thành ph
   * Với mỗi item hợp lệ, gọi `datasets.repo.new_annotation_doc(..., source="auto")` (lưu `confidence` vào `attributes={"confidence": item["confidence"]}`).
   * Gọi `datasets.repo.insert_annotations(docs)`, `datasets.repo.touch(task_id)`, và `imports.services.write_annotation_snapshots(...)`.
 
-3. **Unit test (`backend/lambda_ai/tests/test_adapters.py`)**:
+1. **Unit test (`backend/lambda_ai/tests/test_adapters.py`)**:
    * Kiểm tra chuẩn hóa `ocr` (có `transcription`) và `face` (`transcription` phải là `None`/`null`).
    * Kiểm tra `rectangle` và `polygon`, kiểm tra clamp tọa độ vượt biên 1–2px, kiểm tra `confidence` nằm trong `[0.0, 1.0]`, kiểm tra lưu DB qua `save_auto_annotations` không lỗi.
 2. **Checkpoint**: `jj describe -m "feat(lambda): add sample json normalizer and annotation adapter" && jj new`.
@@ -267,5 +267,6 @@ AI Agent cập nhật trạng thái vào bảng dưới đây sau khi hoàn tấ
 | M3 | Lambda API: Functions & Inference trực tiếp | Done | 6 passed (`test_lambda_functions.py`) | `feat(m3): thêm Lambda API functions và inference trực tiếp` |
 | M4 | Lambda API: Auto-Annotation toàn tập & Metrics RAM/VRAM | Done | 2 passed (`test_lambda_requests.py`) | `feat(m4): thêm Auto-Annotation nền và giám sát RAM/VRAM` |
 | M5 | Functions API: Native Functions CRUD & Preview | Done | 2 passed (`test_functions_api.py`) | `feat(m5): thêm Functions API quản lý Native Functions` |
+| M6 | UI Demo độc lập (`demo-ui/`, không sửa `frontend/`) | Pending | - | - |
 | M6 | UI Demo độc lập (`demo-ui/`, không sửa `frontend/`) | Done | `frontend/` nguyên vẹn | `feat(m6): thêm giao diện Demo UI độc lập (Monitor & API Tester)` |
-| M7 | Tài liệu `README`, `ai-api-demo-guide.md` & Test tổng thể | Pending | - | - |
+| M7 | Tài liệu `README`, `ai-api-demo-guide.md` & Test tổng thể | Done | 160 passed, 36 subtests passed | `docs: add Nuclio runbook, model registration guide, and AI API demo guide` |

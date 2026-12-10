@@ -61,7 +61,8 @@ class NuclioClient:
                                 "status": (meta.get("status", {}) or {}).get("state", "ready"),
                             }
                         )
-                    return items
+                    if items:
+                        return items
         except Exception:
             pass
         return self._local_functions()
