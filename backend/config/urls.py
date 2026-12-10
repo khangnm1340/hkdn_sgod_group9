@@ -69,6 +69,9 @@ urlpatterns = [
     # Upload Local Image, Next, Previous, Jump
     path("api/v1/", include("tasks.urls")),
 
+    # Nuclio AI Lambda API
+    path("api/lambda/", include("lambda_ai.urls")),
+
     # OpenAPI Schema
     path(
         "api/schema/",
