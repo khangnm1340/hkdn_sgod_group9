@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Label Space — AI Auto-Annotation Demo UI</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <strong>Label Space · AI Demo UI</strong>
+      <span class="badge">No Auth / Demo Mode</span>
+    </div>
+    <div class="api-base">
+      <label for="apiBase">Backend URL:</label>
+      <input id="apiBase" type="text" value="http://127.0.0.1:8000" />
+    </div>
+    <nav class="tabs">
+      <button class="tab active" data-tab="monitor">1. Monitor &amp; Auto-Annotation</button>
+      <button class="tab" data-tab="tester">2. API Tester &amp; Native Functions</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- TAB 1: MONITOR -->
+    <section id="tab-monitor" class="tab-panel active">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Cấu hình chạy Auto-Annotation</h2>
+          <div class="form-row">
+            <label for="modelSelect">Model Nuclio</label>
+            <div class="inline">
+              <select id="modelSelect"></select>
+              <button id="btnRefreshModels" class="btn secondary" type="button">Tải lại</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label for="taskIdInput">Task ID (Dataset)</label>
+            <input id="taskIdInput" type="text" placeholder="Nhập UUID của Task (tùy chọn để chạy toàn tập)" />
+          </div>
+          <div class="form-row">
+            <label for="singleImageInput">Hoặc test nhanh 1 ảnh (POST /api/lambda/functions/{id})</label>
+            <input id="singleImageInput" type="file" accept="image/png,image/jpeg" />
+          </div>
+          <div class="actions">
+            <button id="btnTestSingle" class="btn secondary" type="button">Test 1 ảnh</button>
+            <button id="btnStartAuto" class="btn primary" type="button">&#9654; Auto-Annotate</button>
+            <button id="btnCancelAuto" class="btn danger" type="button" disabled>&#9632; Hủy</button>
+          </div>
+          <div id="monitorStatus" class="status-msg">Sẵn sàng.</div>
+        </div>
+
+        <div class="card">
+          <h2>Giám sát hiệu năng Realtime</h2>
+          <div class="progress-wrap">
+            <div class="progress-bar"><div id="progressFill" class="progress-fill" style="width: 0%"></div></div>
+            <span id="progressText">0 / 0 ảnh (0%)</span>
+          </div>
+          <div class="metrics-grid">
+            <div class="metric-box">
+              <span class="label">Tổng thời gian</span>
+              <strong id="mTotalTime">0.00 s</strong>
+            </div>
+            <div class="metric-box">
+              <span class="label">TB / ảnh</span>
+              <strong id="mAvgTime">0.00 s</strong>
+            </div>
+            <div class="metric-box">
+              <span class="label">Ước tính còn lại</span>
+              <strong id="mEta">0.00 s</strong>
+            </div>
+            <div class="metric-box">
+              <span class="label">VRAM TB / ảnh</span>
+              <strong id="mAvgVram">0.0 MB</strong>
+            </div>
+            <div class="metric-box">
+              <span class="label">VRAM Tổng</span>
+              <strong id="mTotalVram">0.0 MB</strong>
+            </div>
+            <div class="metric-box">
+              <span class="label">RAM TB / ảnh</span>
+              <strong id="mAvgRam">0.0 MB</strong>
+            </div>
+            <div class="metric-box">
+              <span class="label">RAM Tổng</span>
+              <strong id="mTotalRam">0.0 MB</strong>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2 mt-16">
+        <div class="card">
+          <h2>Canvas Preview (Bounding Box + Transcription)</h2>
+          <div class="canvas-wrap">
+            <canvas id="previewCanvas" width="600" height="400"></canvas>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>Kết quả JSON chuẩn (Mẫu json)</h2>
+            <button id="btnDownloadJson" class="btn secondary" type="button">Tải JSON chuẩn</button>
+          </div>
+          <pre id="jsonOutput" class="code-box">[]</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: API TESTER & NATIVE FUNCTIONS -->
+    <section id="tab-tester" class="tab-panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>12 AI Endpoints (7 Lambda + 5 Functions)</h2>
+          <ul id="endpointList" class="endpoint-list"></ul>
+        </div>
+        <div class="card">
+          <h2>API Inspector</h2>
+          <div class="inline mb-8">
+            <select id="reqMethod">
+              <option>GET</option>
+              <option>POST</option>
+              <option>DELETE</option>
+            </select>
+            <input id="reqPath" type="text" value="/api/lambda/functions" />
+            <button id="btnSendReq" class="btn primary" type="button">Gửi</button>
+          </div>
+          <label for="reqBody">Payload JSON</label>
+          <textarea id="reqBody" rows="6" placeholder="{}"></textarea>
+          <div class="resp-meta">
+            <span>Status: <strong id="respStatus">-</strong></span>
+            <span>Latency: <strong id="respLatency">- ms</strong></span>
+          </div>
+          <pre id="respBody" class="code-box">{}</pre>
+        </div>
+      </div>
+
+      <div class="grid-2 mt-16">
+        <div class="card">
+          <h2>Đăng ký Native Function (POST /api/functions/)</h2>
+          <div class="form-row">
+            <label for="fnName">Tên Function</label>
+            <input id="fnName" type="text" placeholder="Ví dụ: PaddleOCR + VietOCR" />
+          </div>
+          <div class="form-row">
+            <label for="fnUrl">Nuclio URL</label>
+            <input id="fnUrl" type="text" value="http://127.0.0.1:8070" />
+          </div>
+          <div class="form-row">
+            <label for="fnKind">Loại (Kind)</label>
+            <select id="fnKind">
+              <option value="ocr">ocr</option>
+              <option value="face">face</option>
+            </select>
+          </div>
+          <button id="btnCreateFn" class="btn primary" type="button">Tạo Native Function</button>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>Danh sách Native Functions</h2>
+            <button id="btnRefreshFns" class="btn secondary" type="button">Tải lại</button>
+          </div>
+          <div id="fnList"></div>
+          <div id="fnPreviewWrap" class="mt-16" style="display:none;">
+            <h3>Preview Image</h3>
+            <img id="fnPreviewImg" alt="Function preview" style="max-width: 100%; border: 1px solid #ddd;" />
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
