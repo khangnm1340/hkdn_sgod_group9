@@ -17,6 +17,7 @@ frontend/
 # Django uploads and generated files
 backend/media/
 backend/staticfiles/
+migrations/
 
 # Editor
 .idea/
