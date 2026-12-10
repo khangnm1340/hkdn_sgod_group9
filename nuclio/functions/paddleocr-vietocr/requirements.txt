@@ -1,0 +1,8 @@
+paddlepaddle>=2.6.0
+paddleocr>=2.7.3
+vietocr>=0.3.13
+opencv-python-headless>=4.9.0
+Pillow>=10.0.0
+numpy>=1.24.0
+psutil>=5.9.0
+torch>=2.1.0

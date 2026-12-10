@@ -1,0 +1,32 @@
+metadata:
+  name: paddleocr-vietocr
+  namespace: nuclio
+  annotations:
+    name: PaddleOCR + VietOCR (Vietnamese OCR)
+    type: detector
+    framework: paddleocr+vietocr
+    spec: |
+      [
+        { "id": 1, "name": "text", "type": "rectangle" }
+      ]
+
+spec:
+  description: PP-OCRv4 text detection + VietOCR vgg_transformer Vietnamese recognition
+  runtime: python:3.10
+  handler: main:handler
+  eventTimeout: 60s
+  build:
+    commands:
+      - pip install --no-cache-dir -r /opt/nuclio/requirements.txt
+  triggers:
+    myHttpTrigger:
+      maxWorkers: 1
+      kind: http
+      workerAvailabilityTimeoutMilliseconds: 10000
+      attributes:
+        maxRequestBodySize: 33554432 # 32MB
+  platform:
+    attributes:
+      restartPolicy:
+        name: always
+        maximumRetryCount: 3

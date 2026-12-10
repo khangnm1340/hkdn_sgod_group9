@@ -1,0 +1,12 @@
+services:
+  nuclio-dashboard:
+    image: quay.io/nuclio/dashboard:stable-amd64
+    container_name: nuclio-dashboard
+    restart: unless-stopped
+    ports:
+      - "8070:8070"
+    environment:
+      NUCLIO_DASHBOARD_EXTERNAL_IP_ADDRESSES: "127.0.0.1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./functions:/opt/nuclio/functions:ro
