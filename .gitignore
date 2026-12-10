@@ -7,6 +7,7 @@ __pycache__/
 # Node
 frontend/node_modules/
 frontend/dist/
+frontend/
 
 # Environment variables
 .env
@@ -23,3 +24,6 @@ backend/staticfiles/
 
 .agents/
 AGENTS.md
+
+uv.lock
+

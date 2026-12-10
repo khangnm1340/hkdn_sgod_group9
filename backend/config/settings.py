@@ -10,18 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
-import os
 from pathlib import Path
-
-# Windows PostgreSQL 17 libpq DLL configuration
-pg_bin = r"C:\Program Files\PostgreSQL\17\bin"
-if os.path.exists(pg_bin):
-    os.environ["PATH"] = pg_bin + os.pathsep + os.environ.get("PATH", "")
-    try:
-        os.add_dll_directory(pg_bin)
-    except Exception:
-        pass
-os.environ.setdefault("PSYCOPG_IMPL", "python")
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -30,9 +19,17 @@ import environ
 
 env = environ.Env()
 
-environ.Env.read_env(BASE_DIR.parent / ".env")
+# .env sits in the project root (next to backend/ and frontend/), not inside backend/.
+ENV_FILE = BASE_DIR.parent / ".env"
+if ENV_FILE.exists():
+    environ.Env.read_env(ENV_FILE)
+else:
+    import sys
+    print(f"[settings] {ENV_FILE} not found - using local dev defaults "
+          "(PostgreSQL annotation_app@127.0.0.1:5432/annotation_platform, files in backend/storage).", file=sys.stderr)
 
-SECRET_KEY = env("DJANGO_SECRET_KEY")
+# Default key is for local development only; set DJANGO_SECRET_KEY in .env for anything else.
+SECRET_KEY = env("DJANGO_SECRET_KEY", default="django-insecure-local-development-only")
 
 DEBUG = env.bool("DJANGO_DEBUG", default=True)
 
@@ -41,8 +38,14 @@ ALLOWED_HOSTS = env.list(
     default=["localhost", "127.0.0.1"]
 )
 
+# ALL data (users, tasks, images metadata, annotations, jobs, import/export requests)
+# lives in this database: PostgreSQL. Image and ZIP files live in STORAGE_DIR (below).
+# DATABASE_URL=sqlite:///db.sqlite3 also works for a quick try without PostgreSQL.
 DATABASES = {
-    "default": env.db("DATABASE_URL")
+    "default": env.db(
+        "DATABASE_URL",
+        default="postgres://annotation_app:1234@127.0.0.1:5432/annotation_platform",
+    )
 }
 
 
@@ -66,11 +69,16 @@ INSTALLED_APPS = [
     "allauth.socialaccount",
     "dj_rest_auth",
     "dj_rest_auth.registration",
+    "rest_framework_simplejwt",
     "corsheaders",
-    "drf_spectacular",
+    "drf_spectacular",          # Swagger / OpenAPI: /api/docs/ (from branch thu_create-task-local-image)
 
     # Your applications
     "accounts",
+    "datasets",
+    "annotations",
+    "imports",
+    "tasks",                    # /tasks/{id}/images/: upload local images into a task
 ]
 
 MIDDLEWARE = [
@@ -85,7 +93,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    'allauth.account.middleware.AccountMiddleware',
+    "allauth.account.middleware.AccountMiddleware",
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -93,7 +101,7 @@ ROOT_URLCONF = 'config.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [BASE_DIR / "templates"],
+        'DIRS': [],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -145,100 +153,112 @@ USE_TZ = True
 STATIC_URL = 'static/'
 
 
-# Email
-# https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
-
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
-
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:5173",
+    "http://127.0.0.1:5173",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
 
+# ---------------------------------------------------------------------------
+# REST framework / JWT (docs/database-and-api-spec.md section 4)
+# ---------------------------------------------------------------------------
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": (
+    "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",
-    ),
-    "DEFAULT_PERMISSION_CLASSES": (
-        "rest_framework.permissions.IsAuthenticated",
-    ),
+    ],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 50,
+    "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
+    # DRF reserves ?format= to pick a renderer and answers 404 ("Not found.") for any value it
+    # does not know, e.g. ?format=auto or ?format=COCO%201.0. Our import/export API uses
+    # ?format= for the dataset format (as CVAT does), so move DRF's override to ?scheme=,
+    # exactly like CVAT's settings (cvat/settings/base.py: URL_FORMAT_OVERRIDE = "scheme").
+    "URL_FORMAT_OVERRIDE": "scheme",
+    # OpenAPI schema for Swagger (drf-spectacular)
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
-
-# Session & CSRF Cookie Settings
-SESSION_COOKIE_HTTPONLY = True
-SESSION_COOKIE_SAMESITE = "Lax"
-SESSION_COOKIE_AGE = 60 * 60 * 24 * 7  # 7 days session
-SESSION_SAVE_EVERY_REQUEST = True
-
-CSRF_COOKIE_HTTPONLY = False  # Allows frontend JS / Axios to read the csrftoken cookie
-CSRF_COOKIE_SAMESITE = "Lax"
-CSRF_TRUSTED_ORIGINS = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
-
-# CORS Settings
-CORS_ALLOW_CREDENTIALS = True
-CORS_EXPOSE_HEADERS = ["Content-Type", "X-CSRFToken"]
-
-# OPA Service URL (optional; defaults to None for Local In-Memory Evaluator)
-OPA_URL = env("OPA_URL", default=None)
-
-# Frontend & Email (SMTP) Settings
-FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173")
-
-MAILERS = {
-    "default": {
-        "BACKEND": env(
-            "EMAIL_BACKEND",
-            default="django.core.mail.backends.console.EmailBackend",
-        ),
-        "HOST": env("EMAIL_HOST", default="smtp.gmail.com"),
-        "PORT": env.int("EMAIL_PORT", default=587),
-        "USE_TLS": env.bool("EMAIL_USE_TLS", default=True),
-        "USE_SSL": env.bool("EMAIL_USE_SSL", default=False),
-        "HOST_USER": env("EMAIL_HOST_USER", default=""),
-        "HOST_PASSWORD": env("EMAIL_HOST_PASSWORD", default=""),
-    }
-}
-DEFAULT_FROM_EMAIL = env(
-    "DEFAULT_FROM_EMAIL",
-    default=env("EMAIL_HOST_USER", default="") or "noreply@sgod-platform.local",
-)
-
-SPECTACULAR_SETTINGS = {
-    "TITLE": "SGOD Platform API",
-    "DESCRIPTION": "OCR & Face Annotation Platform API Documentation",
-    "VERSION": "v1.0.0",
-    "SERVE_INCLUDE_SCHEMA": False,
-    "COMPONENT_SPLIT_REQUEST": True,
-}
-
-
-
-# django-allauth & dj-rest-auth
-SITE_ID = 1
 
 AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",
     "allauth.account.auth_backends.AuthenticationBackend",
 ]
-
+SITE_ID = 1
 ACCOUNT_LOGIN_METHODS = {"email", "username"}
 ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
-# Bật/tắt xác thực email ("mandatory", "optional", hoặc "none" để bỏ qua khi dev/test)
 ACCOUNT_EMAIL_VERIFICATION = env("ACCOUNT_EMAIL_VERIFICATION", default="none")
+REST_AUTH = {"SESSION_LOGIN": True, "USE_JWT": False}
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_AGE = 60 * 60 * 24 * 7
+SESSION_SAVE_EVERY_REQUEST = True
+CSRF_COOKIE_HTTPONLY = False
+CSRF_COOKIE_SAMESITE = "Lax"
+CSRF_TRUSTED_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+CORS_ALLOW_CREDENTIALS = True
+OPA_URL = env("OPA_URL", default=None)
+FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173")
 
-REST_AUTH = {
-    "SESSION_LOGIN": True,
-    "USE_JWT": False,
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Label Space API",
+    "DESCRIPTION": "Tasks, local image upload, jobs, annotations, dataset import / export",
+    "VERSION": "1.0.0",
+    "COMPONENT_SPLIT_REQUEST": True,
+    "OPERATION_ID_METHOD_POSITION": "PRE",
+    "ENUM_NAME_OVERRIDES": {"ShapeEnum": "annotations.geometry.SHAPES"},
 }
+
+# ---------------------------------------------------------------------------
+# Import / export limits (all overridable from .env), modelled on CVAT
+# (cvat/settings/base.py: TUS_MAX_FILE_SIZE = 25 GB, import/export job timeout 4h,
+#  TMP_FILE_OR_DIR_RETENTION_DAYS = 3, no export size limit).
+# Big files are uploaded in chunks (TUS-style, resumable), see imports/uploads.py.
+# ---------------------------------------------------------------------------
+_MB = 1024 * 1024
+IMPORT_MAX_ZIP_BYTES = env.int("IMPORT_MAX_ZIP_MB", default=25 * 1024) * _MB       # 25 GB (CVAT TUS_MAX_FILE_SIZE)
+IMPORT_MAX_TOTAL_BYTES = env.int("IMPORT_MAX_TOTAL_MB", default=50 * 1024) * _MB   # unzipped total (zip bomb guard)
+IMPORT_MAX_IMAGE_BYTES = env.int("IMPORT_MAX_IMAGE_MB", default=100) * _MB         # one image
+IMPORT_MAX_JSON_BYTES = env.int("IMPORT_MAX_JSON_MB", default=512) * _MB           # annotations.json / xml
+IMPORT_MAX_FILES = env.int("IMPORT_MAX_FILES", default=100_000)                    # entries in one ZIP
+IMPORT_MAX_RATIO = env.int("IMPORT_MAX_RATIO", default=200)
+IMPORT_MAX_IMAGE_SIDE = env.int("IMPORT_MAX_IMAGE_SIDE", default=20000)
+IMPORT_EXPIRY_HOURS = env.int("IMPORT_EXPIRY_HOURS", default=24)
+EXPORT_MAX_BYTES = env.int("EXPORT_MAX_MB", default=0) * _MB                       # 0 = no limit (like CVAT)
+# Chunked uploads (TUS-style): POST create -> PATCH chunks -> import with upload_id
+UPLOAD_CHUNK_MAX_BYTES = env.int("UPLOAD_CHUNK_MAX_MB", default=100) * _MB         # one PATCH body
+UPLOAD_EXPIRY_HOURS = env.int("UPLOAD_EXPIRY_HOURS", default=72)                   # unfinished uploads (CVAT: 3 days)
+# Background import/export requests (CVAT-style /api/v1/requests/)
+REQUESTS_WORKERS = env.int("REQUESTS_WORKERS", default=2)
+REQUESTS_EXPIRY_HOURS = env.int("REQUESTS_EXPIRY_HOURS", default=24)
+REQUESTS_TIMEOUT_HOURS = env.int("REQUESTS_TIMEOUT_HOURS", default=4)              # CVAT import/export queue: 4h
+REQUESTS_SYNC = env.bool("REQUESTS_SYNC", default=False)
+# Work queued/started before the backend (re)started can never finish (the thread pool died
+# with the old process): mark it failed at once. Turn off if several processes share the DB.
+REQUESTS_FAIL_ON_RESTART = env.bool("REQUESTS_FAIL_ON_RESTART", default=True)
+# Export of an unchanged task reuses the finished ZIP (CVAT export cache)
+EXPORT_REUSE = env.bool("EXPORT_REUSE", default=True)
+
+# Allow the frontend to read the download filename.
+CORS_EXPOSE_HEADERS = ["Content-Disposition", "Location", "Upload-Offset", "Upload-Length", "Tus-Resumable"]
+# Headers of the chunked upload protocol (as in CVAT's settings)
+from corsheaders.defaults import default_headers
+
+CORS_ALLOW_HEADERS = [*default_headers, "tus-resumable", "upload-length", "upload-offset", "upload-metadata"]
+
+# ---------------------------------------------------------------------------
+# File storage: a local folder (no MinIO / S3). The database only keeps paths.
+#   storage/raw-images/<task_id>/<image_id>.jpg   ảnh gốc
+#   storage/raw-images/staging/<id>.zip              ZIP import tạm
+#   storage/raw-images/staging/uploads/<id>.upload   file đang tải lên từng phần
+#   storage/annotations/<task_id>/<image_id>.json bản JSON nhãn từng ảnh
+#   storage/exports/<rq_id>.zip                      ZIP export (24 giờ)
+# ---------------------------------------------------------------------------
+STORAGE_DIR = env("STORAGE_DIR", default=str(BASE_DIR / "storage"))
+STORAGE_BACKEND = env("STORAGE_BACKEND", default="local")  # "memory" = in-process (tests)
+STORAGE_FOLDER_IMAGES = "raw-images"
+STORAGE_FOLDER_ANNOTATIONS = "annotations"
+STORAGE_FOLDER_EXPORTS = "exports"

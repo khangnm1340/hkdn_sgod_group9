@@ -1,0 +1,1877 @@
+openapi: 3.0.3
+info:
+  title: Label Space API
+  version: 1.0.0
+  description: Tasks, local image upload, jobs, annotations, dataset import / export
+paths:
+  /api/schema/:
+    get:
+      operationId: retrieve_schema
+      description: |-
+        OpenApi3 schema for this API. Format can be selected via content negotiation.
+
+        - YAML: application/vnd.oai.openapi
+        - JSON: application/vnd.oai.openapi+json
+      parameters:
+      - in: query
+        name: lang
+        schema:
+          type: string
+          enum:
+          - af
+          - ar
+          - ar-dz
+          - ast
+          - az
+          - be
+          - bg
+          - bn
+          - br
+          - bs
+          - ca
+          - ckb
+          - cs
+          - cy
+          - da
+          - de
+          - dsb
+          - el
+          - en
+          - en-au
+          - en-gb
+          - eo
+          - es
+          - es-ar
+          - es-co
+          - es-mx
+          - es-ni
+          - es-ve
+          - et
+          - eu
+          - fa
+          - fi
+          - fr
+          - fy
+          - ga
+          - gd
+          - gl
+          - he
+          - hi
+          - hr
+          - hsb
+          - ht
+          - hu
+          - hy
+          - ia
+          - id
+          - ig
+          - io
+          - is
+          - it
+          - ja
+          - ka
+          - kab
+          - kk
+          - km
+          - kn
+          - ko
+          - ky
+          - lb
+          - lt
+          - lv
+          - mk
+          - ml
+          - mn
+          - mr
+          - ms
+          - my
+          - nb
+          - ne
+          - nl
+          - nn
+          - os
+          - pa
+          - pl
+          - pt
+          - pt-br
+          - ro
+          - ru
+          - sk
+          - sl
+          - sq
+          - sr
+          - sr-latn
+          - sv
+          - sw
+          - ta
+          - te
+          - tg
+          - th
+          - tk
+          - tr
+          - tt
+          - udm
+          - ug
+          - uk
+          - ur
+          - uz
+          - vi
+          - zh-hans
+          - zh-hant
+      - in: query
+        name: scheme
+        schema:
+          type: string
+          enum:
+          - json
+          - yaml
+      tags:
+      - schema
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/vnd.oai.openapi:
+              schema:
+                type: object
+                additionalProperties: {}
+            application/yaml:
+              schema:
+                type: object
+                additionalProperties: {}
+            application/vnd.oai.openapi+json:
+              schema:
+                type: object
+                additionalProperties: {}
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/annotations/{annotation_id}/:
+    get:
+      operationId: retrieve_v1_annotations
+      parameters:
+      - in: path
+        name: annotation_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnotationRead'
+          description: ''
+    patch:
+      operationId: partial_update_v1_annotations
+      parameters:
+      - in: path
+        name: annotation_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedAnnotationWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedAnnotationWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedAnnotationWriteRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnotationRead'
+          description: ''
+    delete:
+      operationId: destroy_v1_annotations
+      parameters:
+      - in: path
+        name: annotation_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/datasets/:
+    get:
+      operationId: list_datasets
+      description: GET /datasets/?search= - the user's datasets, newest first, paginated.
+      parameters:
+      - in: query
+        name: search
+        schema:
+          type: string
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/datasets/{dataset_id}/:
+    get:
+      operationId: retrieve_dataset
+      parameters:
+      - in: path
+        name: dataset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    delete:
+      operationId: destroy_v1_datasets
+      description: 'DELETE /tasks/{id}/ (or /datasets/{id}/): owner only, cannot be
+        undone.'
+      parameters:
+      - in: path
+        name: dataset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+        '403':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/datasets/{dataset_id}/annotations/import/:
+    post:
+      operationId: create_v1_datasets_annotations_import
+      description: 'POST /datasets/{id}/annotations/import/ (multipart: file, mode)
+        - task creator.'
+      parameters:
+      - in: path
+        name: dataset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AnnotationImportRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AnnotationImportRequestRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/datasets/{dataset_id}/export/:
+    get:
+      operationId: retrieve_v1_datasets_export
+      description: GET /datasets/{id}/export/?include_images=true|false - task creator.
+      parameters:
+      - in: path
+        name: dataset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: include_images
+        schema:
+          type: boolean
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '413':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/images/{image_id}/:
+    delete:
+      operationId: destroy_v1_images
+      description: DELETE /images/{id}/ - owner only; removes its annotations, the
+        document and the file.
+      parameters:
+      - in: path
+        name: image_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+        '403':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/images/{image_id}/annotations/:
+    get:
+      operationId: retrieve_v1_images_annotations
+      parameters:
+      - in: path
+        name: image_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageAnnotationsResponse'
+          description: ''
+    post:
+      operationId: create_v1_images_annotations
+      parameters:
+      - in: path
+        name: image_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnnotationWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AnnotationWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AnnotationWriteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnotationRead'
+          description: ''
+    put:
+      operationId: update_v1_images_annotations
+      parameters:
+      - in: path
+        name: image_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReplaceAnnotationsRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReplaceAnnotationsRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReplaceAnnotationsRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageAnnotationsResponse'
+          description: ''
+  /api/v1/images/{image_id}/file/:
+    get:
+      operationId: retrieve_v1_images_file
+      description: GET /images/{id}/file/ - the original image from the storage folder,
+        for members only.
+      parameters:
+      - in: path
+        name: image_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+          description: ''
+  /api/v1/imports/{import_id}/:
+    get:
+      operationId: retrieve_v1_imports
+      parameters:
+      - in: path
+        name: import_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/imports/{import_id}/confirm/:
+    post:
+      operationId: create_v1_imports_confirm
+      parameters:
+      - in: path
+        name: import_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportConfirmRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ImportConfirmRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImportConfirmRequestRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/imports/validate/:
+    post:
+      operationId: create_v1_imports_validate
+      tags:
+      - v1
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImportValidateRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ImportValidateRequestRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/jobs/:
+    get:
+      operationId: list_jobs
+      description: GET /jobs/?dataset=<id>   POST /jobs/ {dataset, assignee, quantity}.
+      parameters:
+      - in: query
+        name: dataset
+        schema:
+          type: string
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    post:
+      operationId: create_v1_jobs
+      description: GET /jobs/?dataset=<id>   POST /jobs/ {dataset, assignee, quantity}.
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/JobCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/JobCreateRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/jobs/{job_id}/:
+    get:
+      operationId: retrieve_job
+      description: GET /jobs/{id}/   PATCH /jobs/{id}/ {status} (creator or assignee),
+        {assignee} (creator).
+      parameters:
+      - in: path
+        name: job_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    patch:
+      operationId: partial_update_v1_jobs
+      description: GET /jobs/{id}/   PATCH /jobs/{id}/ {status} (creator or assignee),
+        {assignee} (creator).
+      parameters:
+      - in: path
+        name: job_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedAnnotationImportRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedAnnotationImportRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedAnnotationImportRequestRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/jobs/{job_id}/annotations/import/:
+    post:
+      operationId: create_v1_jobs_annotations_import
+      description: POST /jobs/{id}/annotations/import/ (file, mode) - only images
+        of this job are matched.
+      parameters:
+      - in: path
+        name: job_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: {}
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: {}
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/jobs/{job_id}/dataset/export/:
+    post:
+      operationId: create_v1_jobs_dataset_export
+      description: POST /jobs/{id}/dataset/export/?format=&save_images=&filename=
+        -> 202 {rq_id} (only the job's images).
+      parameters:
+      - in: query
+        name: filename
+        schema:
+          type: string
+      - in: query
+        name: format
+        schema:
+          type: string
+      - in: path
+        name: job_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: save_images
+        schema:
+          type: boolean
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '202':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '405':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/jobs/{job_id}/export/:
+    get:
+      operationId: retrieve_v1_jobs_export
+      description: GET /jobs/{id}/export/?include_images= - like the dataset export,
+        limited to the job's images.
+      parameters:
+      - in: query
+        name: include_images
+        schema:
+          type: boolean
+      - in: path
+        name: job_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '413':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/jobs/{job_id}/images/:
+    get:
+      operationId: retrieve_v1_jobs_images
+      description: GET /jobs/{id}/images/ - images of a job with per-kind annotation
+        counts.
+      parameters:
+      - in: path
+        name: job_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/requests/:
+    get:
+      operationId: list_requests
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/requests/{rq_id}/:
+    get:
+      operationId: retrieve_request
+      parameters:
+      - in: path
+        name: rq_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/requests/{rq_id}/cancel/:
+    post:
+      operationId: create_v1_requests_cancel
+      description: |-
+        POST /requests/{rq_id}/cancel/ - like CVAT's request cancel.
+
+        Queued: it never runs. Started: it stops at its next progress step and is rolled back.
+        Finished / failed: 409.
+      parameters:
+      - in: path
+        name: rq_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/server/about/:
+    get:
+      operationId: retrieve_v1_server_about
+      description: 'Like CVAT''s /api/server/about: which backend, database and file
+        storage answer.'
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/server/annotation/formats/:
+    get:
+      operationId: retrieve_v1_server_annotation_formats
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/tasks/:
+    get:
+      operationId: list_tasks
+      description: GET /datasets/?search= - the user's datasets, newest first, paginated.
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    post:
+      operationId: create_v1_tasks
+      description: GET /datasets/?search= - the user's datasets, newest first, paginated.
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskCreateRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TaskCreateRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TaskCreateRequestRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/tasks/{task_id}/:
+    get:
+      operationId: retrieve_task
+      description: GET / DELETE /tasks/{task_id}/ (a task is a ``datasets.Dataset``
+        row).
+      parameters:
+      - in: path
+        name: task_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    delete:
+      operationId: destroy_v1_tasks
+      description: 'DELETE /tasks/{id}/ (or /datasets/{id}/): owner only, cannot be
+        undone.'
+      parameters:
+      - in: path
+        name: task_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+        '403':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/tasks/{task_id}/dataset/download/:
+    get:
+      operationId: retrieve_v1_tasks_dataset_download
+      parameters:
+      - in: query
+        name: rq_id
+        schema:
+          type: string
+        required: true
+      - in: path
+        name: task_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '410':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/tasks/{task_id}/dataset/export/:
+    post:
+      operationId: create_v1_tasks_dataset_export
+      parameters:
+      - in: query
+        name: filename
+        schema:
+          type: string
+      - in: query
+        name: format
+        schema:
+          type: string
+      - in: query
+        name: save_images
+        schema:
+          type: boolean
+      - in: path
+        name: task_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '202':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '405':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/tasks/{task_id}/dataset/import/:
+    post:
+      operationId: create_v1_tasks_dataset_import
+      description: |-
+        Start "Import dataset" (202 {rq_id}).
+
+        Two ways to send the file, like CVAT:
+          * ``?upload_id=`` - a file already sent in chunks (imports/uploads.py); any size up to
+            IMPORT_MAX_ZIP_MB (25 GB by default). This is what the web UI uses.
+          * multipart ``file`` - one request, fine for small files and scripts.
+      parameters:
+      - in: query
+        name: filename
+        schema:
+          type: string
+      - in: query
+        name: format
+        schema:
+          type: string
+        description: Tên format hoặc auto.
+      - in: path
+        name: task_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: upload_id
+        schema:
+          type: string
+        description: ID của file đã upload theo chunk.
+      tags:
+      - v1
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TaskDatasetImportRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TaskDatasetImportRequestRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/tasks/{task_id}/dataset/uploads/:
+    post:
+      operationId: create_v1_tasks_dataset_uploads
+      description: POST /tasks/{id}/dataset/uploads/ - start a chunked upload.
+      parameters:
+      - in: header
+        name: Tus-Resumable
+        schema:
+          type: string
+        required: true
+      - in: header
+        name: Upload-Length
+        schema:
+          type: integer
+        required: true
+      - in: header
+        name: Upload-Metadata
+        schema:
+          type: string
+        required: true
+      - in: path
+        name: task_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/tasks/{task_id}/images/:
+    get:
+      operationId: list_v1_tasks_images
+      parameters:
+      - in: path
+        name: task_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ImageRead'
+          description: ''
+    post:
+      operationId: create_v1_tasks_images
+      parameters:
+      - in: path
+        name: task_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImageUploadRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ImageUploadRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageUploadResponse'
+          description: ''
+  /api/v1/tasks/{task_id}/images/{ordinal}/:
+    get:
+      operationId: retrieve_v1_tasks_images
+      description: Return an image and its saved annotations by its zero-based task
+        position.
+      parameters:
+      - in: path
+        name: ordinal
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: task_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/uploads/{upload_id}/:
+    get:
+      operationId: retrieve_v1_uploads
+      description: HEAD/GET (offset), PATCH (append a chunk), DELETE (cancel) one
+        upload.
+      parameters:
+      - in: path
+        name: upload_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    patch:
+      operationId: partial_update_v1_uploads
+      description: HEAD/GET (offset), PATCH (append a chunk), DELETE (cancel) one
+        upload.
+      parameters:
+      - in: header
+        name: Tus-Resumable
+        schema:
+          type: string
+        required: true
+      - in: header
+        name: Upload-Offset
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: upload_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: string
+              format: binary
+          application/x-www-form-urlencoded:
+            schema:
+              type: string
+              format: binary
+          multipart/form-data:
+            schema:
+              type: string
+              format: binary
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    delete:
+      operationId: destroy_v1_uploads
+      description: HEAD/GET (offset), PATCH (append a chunk), DELETE (cancel) one
+        upload.
+      parameters:
+      - in: path
+        name: upload_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/users/:
+    get:
+      operationId: list_users
+      description: GET /users/?search= - active users for the "Select User" box (max
+        200).
+      parameters:
+      - in: query
+        name: search
+        schema:
+          type: string
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+components:
+  schemas:
+    AnnotationImportRequestRequest:
+      type: object
+      properties:
+        file:
+          type: string
+          format: binary
+          description: Label Space JSON, CVAT XML hoặc ZIP chứa annotations.xml.
+        mode:
+          allOf:
+          - $ref: '#/components/schemas/ModeEnum'
+          default: merge
+      required:
+      - file
+    AnnotationRead:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        image_id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+        shape_type:
+          type: string
+        points:
+          type: array
+          items:
+            type: array
+            items:
+              type: number
+              format: double
+        bbox:
+          type: array
+          items:
+            type: number
+            format: double
+          maxItems: 4
+          minItems: 4
+        text_value:
+          type: string
+          nullable: true
+        transcription:
+          type: string
+          nullable: true
+        created_by:
+          type: integer
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - bbox
+      - created_at
+      - created_by
+      - id
+      - image_id
+      - kind
+      - points
+      - shape_type
+      - text_value
+      - transcription
+      - updated_at
+    AnnotationWriteRequest:
+      type: object
+      properties:
+        kind:
+          $ref: '#/components/schemas/KindEnum'
+        shape_type:
+          $ref: '#/components/schemas/ShapeEnum'
+        shape:
+          $ref: '#/components/schemas/ShapeEnum'
+        points:
+          type: array
+          items:
+            type: array
+            items: {}
+        bbox:
+          type: array
+          items:
+            type: number
+            format: double
+          maxItems: 4
+          minItems: 4
+        text_value:
+          type: string
+          nullable: true
+        transcription:
+          type: string
+          nullable: true
+      required:
+      - kind
+    ImageAnnotationsResponse:
+      type: object
+      properties:
+        image:
+          $ref: '#/components/schemas/ImageSummary'
+        annotations:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnnotationRead'
+      required:
+      - annotations
+      - image
+    ImageRead:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        filename:
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        ordinal:
+          type: integer
+          description: 0-based position of the image inside its task
+        size:
+          type: integer
+        checksum:
+          type: string
+        file_url:
+          type: string
+          format: uri
+      required:
+      - checksum
+      - file_url
+      - filename
+      - height
+      - id
+      - ordinal
+      - size
+      - width
+    ImageSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        original_filename:
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        size_bytes:
+          type: integer
+        ocr_count:
+          type: integer
+        face_count:
+          type: integer
+        job_id:
+          type: string
+          format: uuid
+          nullable: true
+        can_edit:
+          type: boolean
+        can_delete:
+          type: boolean
+      required:
+      - can_delete
+      - can_edit
+      - face_count
+      - height
+      - id
+      - job_id
+      - ocr_count
+      - original_filename
+      - size_bytes
+      - width
+    ImageUploadRequest:
+      type: object
+      properties:
+        files:
+          type: array
+          items:
+            type: string
+            format: binary
+      required:
+      - files
+    ImageUploadResponse:
+      type: object
+      properties:
+        images:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImageRead'
+        task_status:
+          $ref: '#/components/schemas/TaskStatusEnum'
+      required:
+      - images
+      - task_status
+    ImportConfirmRequestRequest:
+      type: object
+      properties:
+        description:
+          type: string
+    ImportValidateRequestRequest:
+      type: object
+      properties:
+        dataset_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        file:
+          type: string
+          format: binary
+        files:
+          type: array
+          items:
+            type: string
+            format: binary
+      required:
+      - dataset_name
+    JobCreateRequest:
+      type: object
+      properties:
+        dataset:
+          type: string
+          format: uuid
+        assignee:
+          type: integer
+        quantity:
+          type: integer
+          maximum: 100
+          minimum: 1
+      required:
+      - assignee
+      - dataset
+      - quantity
+    KindEnum:
+      enum:
+      - ocr
+      - face
+      type: string
+      description: |-
+        * `ocr` - ocr
+        * `face` - face
+    ModeEnum:
+      enum:
+      - merge
+      - replace
+      type: string
+      description: |-
+        * `merge` - merge
+        * `replace` - replace
+    PatchedAnnotationImportRequestRequest:
+      type: object
+      properties:
+        file:
+          type: string
+          format: binary
+          description: Label Space JSON, CVAT XML hoặc ZIP chứa annotations.xml.
+        mode:
+          allOf:
+          - $ref: '#/components/schemas/ModeEnum'
+          default: merge
+    PatchedAnnotationWriteRequest:
+      type: object
+      properties:
+        kind:
+          $ref: '#/components/schemas/KindEnum'
+        shape_type:
+          $ref: '#/components/schemas/ShapeEnum'
+        shape:
+          $ref: '#/components/schemas/ShapeEnum'
+        points:
+          type: array
+          items:
+            type: array
+            items: {}
+        bbox:
+          type: array
+          items:
+            type: number
+            format: double
+          maxItems: 4
+          minItems: 4
+        text_value:
+          type: string
+          nullable: true
+        transcription:
+          type: string
+          nullable: true
+    ReplaceAnnotationsRequest:
+      type: object
+      properties:
+        annotations:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+      required:
+      - annotations
+    ShapeEnum:
+      enum:
+      - rectangle
+      - polygon
+      type: string
+      description: |-
+        * `rectangle` - rectangle
+        * `polygon` - polygon
+    TaskCreateRequestRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        description:
+          type: string
+      required:
+      - name
+    TaskDatasetImportRequestRequest:
+      type: object
+      properties:
+        file:
+          type: string
+          format: binary
+    TaskStatusEnum:
+      enum:
+      - uploading
+      - ready
+      type: string
+      description: |-
+        * `uploading` - Uploading
+        * `ready` - Ready
+  securitySchemes:
+    jwtAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
