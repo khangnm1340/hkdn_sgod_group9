@@ -10,8 +10,18 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import os
 from pathlib import Path
 
+# Windows PostgreSQL 17 libpq DLL configuration
+pg_bin = r"C:\Program Files\PostgreSQL\17\bin"
+if os.path.exists(pg_bin):
+    os.environ["PATH"] = pg_bin + os.pathsep + os.environ.get("PATH", "")
+    try:
+        os.add_dll_directory(pg_bin)
+    except Exception:
+        pass
+os.environ.setdefault("PSYCOPG_IMPL", "python")
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -36,18 +46,6 @@ DATABASES = {
 }
 
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
-
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-#@iezlde$40*xwjrwvke9m(1qzy^^ygm9!m-svxdl)n)l5@^^p'
-
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
-
-ALLOWED_HOSTS = []
-
-
 # Application definition
 
 INSTALLED_APPS = [
@@ -58,16 +56,21 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "django.contrib.sites",
 
     # Third party
     "rest_framework",
+    "rest_framework.authtoken",
+    "allauth",
+    "allauth.account",
+    "allauth.socialaccount",
+    "dj_rest_auth",
+    "dj_rest_auth.registration",
     "corsheaders",
+    "drf_spectacular",
 
     # Your applications
     "accounts",
-    "datasets",
-    "annotations",
-    "imports",
 ]
 
 MIDDLEWARE = [
@@ -82,6 +85,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'allauth.account.middleware.AccountMiddleware',
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -89,7 +93,7 @@ ROOT_URLCONF = 'config.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
+        'DIRS': [BASE_DIR / "templates"],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -102,17 +106,6 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'config.wsgi.application'
-
-
-# Database
-# https://docs.djangoproject.com/en/6.1/ref/settings/#databases
-
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-    }
-}
 
 
 # Password validation
@@ -169,3 +162,83 @@ CORS_ALLOWED_ORIGINS = [
 ]
 
 AUTH_USER_MODEL = "accounts.User"
+
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": (
+        "rest_framework.authentication.SessionAuthentication",
+    ),
+    "DEFAULT_PERMISSION_CLASSES": (
+        "rest_framework.permissions.IsAuthenticated",
+    ),
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+# Session & CSRF Cookie Settings
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_AGE = 60 * 60 * 24 * 7  # 7 days session
+SESSION_SAVE_EVERY_REQUEST = True
+
+CSRF_COOKIE_HTTPONLY = False  # Allows frontend JS / Axios to read the csrftoken cookie
+CSRF_COOKIE_SAMESITE = "Lax"
+CSRF_TRUSTED_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+# CORS Settings
+CORS_ALLOW_CREDENTIALS = True
+CORS_EXPOSE_HEADERS = ["Content-Type", "X-CSRFToken"]
+
+# OPA Service URL (optional; defaults to None for Local In-Memory Evaluator)
+OPA_URL = env("OPA_URL", default=None)
+
+# Frontend & Email (SMTP) Settings
+FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173")
+
+MAILERS = {
+    "default": {
+        "BACKEND": env(
+            "EMAIL_BACKEND",
+            default="django.core.mail.backends.console.EmailBackend",
+        ),
+        "HOST": env("EMAIL_HOST", default="smtp.gmail.com"),
+        "PORT": env.int("EMAIL_PORT", default=587),
+        "USE_TLS": env.bool("EMAIL_USE_TLS", default=True),
+        "USE_SSL": env.bool("EMAIL_USE_SSL", default=False),
+        "HOST_USER": env("EMAIL_HOST_USER", default=""),
+        "HOST_PASSWORD": env("EMAIL_HOST_PASSWORD", default=""),
+    }
+}
+DEFAULT_FROM_EMAIL = env(
+    "DEFAULT_FROM_EMAIL",
+    default=env("EMAIL_HOST_USER", default="") or "noreply@sgod-platform.local",
+)
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "SGOD Platform API",
+    "DESCRIPTION": "OCR & Face Annotation Platform API Documentation",
+    "VERSION": "v1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+}
+
+
+
+# django-allauth & dj-rest-auth
+SITE_ID = 1
+
+AUTHENTICATION_BACKENDS = [
+    "django.contrib.auth.backends.ModelBackend",
+    "allauth.account.auth_backends.AuthenticationBackend",
+]
+
+ACCOUNT_LOGIN_METHODS = {"email", "username"}
+ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
+# Bật/tắt xác thực email ("mandatory", "optional", hoặc "none" để bỏ qua khi dev/test)
+ACCOUNT_EMAIL_VERIFICATION = env("ACCOUNT_EMAIL_VERIFICATION", default="none")
+
+REST_AUTH = {
+    "SESSION_LOGIN": True,
+    "USE_JWT": False,
+}
