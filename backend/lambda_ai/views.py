@@ -12,9 +12,11 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from datasets.repo import get_image
+from datasets.repo import get_image, get_task
 from lambda_ai.adapters import normalize_to_sample_json, save_auto_annotations
 from lambda_ai.client import NuclioClient, NuclioConnectionError, NuclioTimeoutError
+from lambda_ai.models import LambdaRequest
+from lambda_ai.runner import enqueue_auto_annotation
 from store.objects import get_store, key_of
 
 
@@ -119,3 +121,77 @@ class LambdaFunctionInvokeView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+def _serialize_request(req: LambdaRequest, include_results: bool = True) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "id": str(req.id),
+        "function_id": req.function_id,
+        "task_id": str(req.task_id),
+        "status": req.status,
+        "total_images": req.total_images,
+        "processed_images": req.processed_images,
+        "progress": req.progress,
+        "metrics": req.metrics or {},
+        "error": req.error,
+        "created_at": req.created_at.isoformat(),
+        "updated_at": req.updated_at.isoformat(),
+    }
+    if include_results:
+        data["results"] = req.results or []
+    return data
+
+
+class LambdaRequestsListCreateView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        qs = LambdaRequest.objects.all()[:50]
+        return Response([_serialize_request(r, include_results=False) for r in qs], status=status.HTTP_200_OK)
+
+    def post(self, request):
+        func_id = request.data.get("function_id") or request.data.get("function")
+        task_id = request.data.get("task_id") or request.data.get("task")
+        if not func_id or not task_id:
+            return Response(
+                {"detail": "Both 'function_id' and 'task_id' are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not NuclioClient().get_function(str(func_id)):
+            return Response({"detail": f"Function '{func_id}' not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        task = get_task(str(task_id))
+        if not task:
+            return Response({"detail": f"Task '{task_id}' not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        req = LambdaRequest.objects.create(
+            function_id=str(func_id),
+            task_id=task["_id"],
+            status=LambdaRequest.STATUS_QUEUED,
+        )
+        user_id = getattr(request.user, "id", None) or task.get("owner_id")
+        enqueue_auto_annotation(str(req.id), user_id=user_id)
+        return Response(_serialize_request(req, include_results=False), status=status.HTTP_202_ACCEPTED)
+
+
+class LambdaRequestDetailView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request, request_id: str):
+        try:
+            req = LambdaRequest.objects.get(id=request_id)
+        except LambdaRequest.DoesNotExist:
+            return Response({"detail": "Request not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(_serialize_request(req, include_results=True), status=status.HTTP_200_OK)
+
+    def delete(self, request, request_id: str):
+        try:
+            req = LambdaRequest.objects.get(id=request_id)
+        except LambdaRequest.DoesNotExist:
+            return Response({"detail": "Request not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if req.status in (LambdaRequest.STATUS_QUEUED, LambdaRequest.STATUS_STARTED):
+            req.status = LambdaRequest.STATUS_CANCELLED
+            req.save(update_fields=["status", "updated_at"])
+        return Response(status=status.HTTP_204_NO_CONTENT)

@@ -265,7 +265,7 @@ AI Agent cập nhật trạng thái vào bảng dưới đây sau khi hoàn tấ
 | M1 | Hạ tầng Nuclio & Model `paddleocr-vietocr` | Done | 3 passed (nuclio) | `feat(m1): thêm hạ tầng Nuclio và model paddleocr-vietocr` |
 | M2 | Chuẩn hóa `Mẫu json` & Annotation Adapter | Done | 3 passed (`test_adapters.py`) | `feat(m2): thêm bộ chuẩn hóa Mẫu json và adapter lưu annotation` |
 | M3 | Lambda API: Functions & Inference trực tiếp | Done | 6 passed (`test_lambda_functions.py`) | `feat(m3): thêm Lambda API functions và inference trực tiếp` |
-| M4 | Lambda API: Auto-Annotation toàn tập & Metrics RAM/VRAM | Pending | - | - |
+| M4 | Lambda API: Auto-Annotation toàn tập & Metrics RAM/VRAM | Done | 2 passed (`test_lambda_requests.py`) | `feat(m4): thêm Auto-Annotation nền và giám sát RAM/VRAM` |
 | M5 | Functions API: Native Functions CRUD & Preview | Pending | - | - |
 | M6 | UI Demo độc lập (`demo-ui/`, không sửa `frontend/`) | Pending | - | - |
 | M7 | Tài liệu `README`, `ai-api-demo-guide.md` & Test tổng thể | Pending | - | - |
