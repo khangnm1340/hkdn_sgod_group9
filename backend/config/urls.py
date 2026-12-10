@@ -1,5 +1,6 @@
 from accounts.views import UserSelfView
 from allauth.account.views import ConfirmEmailView
+from dj_rest_auth.views import PasswordResetConfirmView
 from django.contrib import admin
 from django.urls import include, path, re_path
 from drf_spectacular.views import (
@@ -12,6 +13,11 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     # Main authentication API powered by dj-rest-auth.
     path("api/auth/", include("dj_rest_auth.urls")),
+    path(
+        "api/auth/password/reset/confirm/<uidb64>/<token>/",
+        PasswordResetConfirmView.as_view(),
+        name="password_reset_confirm",
+    ),
     path("api/auth/registration/", include("dj_rest_auth.registration.urls")),
     re_path(
         r"^api/auth/account-confirm-email/(?P<key>[-:\w]+)/$",
