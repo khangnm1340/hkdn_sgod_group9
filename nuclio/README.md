@@ -1,46 +1,133 @@
-# Nuclio Serverless Runbook (`paddleocr-vietocr`)
+# Nuclio Serverless AI Runbook (`paddleocr-vietocr`)
 
-Tài liệu hướng dẫn khởi chạy hạ tầng Nuclio cục bộ, triển khai function `paddleocr-vietocr` (tiếng Việt) và đăng ký thêm model AI mới.
+Tài liệu hướng dẫn cài đặt, khởi chạy hạ tầng Nuclio AI (`paddleocr-vietocr`), Backend Django, Demo UI và danh sách API/Schema cho team.
 
-## 1. Khởi chạy Nuclio Dashboard
+---
 
-```bash
-cd nuclio
-docker compose -f docker-compose.nuclio.yml up -d
-```
+## 1. Requirements
 
-Truy cập Nuclio Dashboard tại `http://localhost:8070`.
+- **OS:** Windows 10/11 + **WSL2 (Ubuntu)**
+- **Docker:** Docker Desktop (bật WSL2 integration cho Ubuntu)
+- **Nuclio CLI:** `nuctl` **v1.18.0** (Linux amd64) cài tại `/usr/local/bin/nuctl`
+- **Python:** Python 3.12+ (đã có `backend/.venv` hoặc dùng `uv`)
 
-## 2. Triển khai `paddleocr-vietocr`
+---
 
-```bash
-nuctl deploy paddleocr-vietocr \
-  --path nuclio/functions/paddleocr-vietocr \
-  --platform local
-```
+## 2. Setup khi pull code về
 
-Nếu chưa cài `nuctl` hoặc đang chạy môi trường dev/test không có Docker, backend tự động fallback sang danh sách `NUCLIO_LOCAL_FUNCTIONS` trong `backend/config/settings.py`.
+### Bước 1: Bật Docker Desktop & cài `nuctl` (chỉ làm 1 lần trên máy mới)
 
-## 3. Hướng dẫn đăng ký thêm model AI mới
+1. Mở **Docker Desktop** trên Windows.
+2. Trong Ubuntu (WSL2), cài `nuctl` v1.18.0:
 
-1. Tạo thư mục mới trong `nuclio/functions/<ten-model>/` gồm `function.yaml`, `main.py`, `model_handler.py`, `requirements.txt`.
-2. Đảm bảo `handler(context, event)` trả về JSON đúng hợp đồng:
-   ```json
-   {
-     "annotations": [
-       {
-         "kind": "ocr",
-         "shape": "rectangle",
-         "points": [[x1, y1], [x2, y2]],
-         "transcription": "Văn bản (hoặc null nếu kind=face)",
-         "confidence": 0.95
-       }
-     ],
-     "metrics": {
-       "inference_ms": 120.5,
-       "ram_mb": 410.0,
-       "vram_mb": 0.0
-     }
-   }
+   ```bash
+   curl -fL https://github.com/nuclio/nuclio/releases/download/1.18.0/nuctl-1.18.0-linux-amd64 -o /tmp/nuctl
+   chmod +x /tmp/nuctl
+   sudo mv /tmp/nuctl /usr/local/bin/nuctl
+   nuctl version
    ```
-3. Deploy lên Nuclio bằng `nuctl deploy`, hoặc đăng ký qua API `POST /api/functions/` (hoặc tab **API Tester & Native Functions** trên `demo-ui/`).
+
+### Bước 2: Bật Nuclio Dashboard & deploy `paddleocr-vietocr`
+
+Chạy 1 lệnh duy nhất từ WSL2:
+
+```bash
+bash nuclio/deploy.sh
+```
+
+*(Lần đầu build image sẽ mất ~10–15 phút để cài thư viện và tải weights; các lần sau rất nhanh).*
+
+1. **Backend Django**:
+
+   ```bash
+   cd backend
+   uv run python manage.py runserver 127.0.0.1:8000
+   ```
+
+2. **Nuclio (tùy chọn)**:
+
+   ```bash
+   cd nuclio
+   docker compose -f docker-compose.nuclio.yml up -d
+   ```
+
+3. **Demo UI (không cần đăng nhập/JWT)**:
+   Mở trực tiếp `demo-ui/index.html` bằng trình duyệt hoặc chạy static server:
+
+   ```bash
+   cd demo-ui
+   py -m http.server 5500
+   ```
+
+---
+
+## 3. Đường dẫn truy cập
+
+| Dịch vụ | URL |
+| :--- | :--- |
+| **Swagger UI (API Docs)** | `http://127.0.0.1:8000/api/docs/` |
+| **OpenAPI Schema** | `http://127.0.0.1:8000/api/schema/` |
+| **Demo UI** | `http://127.0.0.1:5500` |
+| **Nuclio Dashboard** | `http://localhost:8070` |
+
+---
+
+## 4. Danh sách API phần AI
+
+### A. Nuclio Lambda AI (`/api/lambda/`)
+
+| Method | Endpoint | Mô tả |
+| :--- | :--- | :--- |
+| `GET` | `/api/lambda/functions` | Liệt kê các Nuclio functions đang chạy (tự fallback local nếu offline) |
+| `GET` | `/api/lambda/functions/<func_id>` | Xem chi tiết function (kèm `httpPort` / `url`) |
+| `POST` | `/api/lambda/functions/<func_id>` | Gọi trực tiếp model bằng `image_id`, multipart `image`, hoặc `image_base64` |
+| `POST` | `/api/lambda/functions/<func_id>/invoke` | Invoke model (alias chuẩn) |
+| `GET` | `/api/lambda/requests` | Danh sách lịch sử request AI |
+| `POST` | `/api/lambda/requests` | Tạo batch/async request chạy AI |
+| `GET` | `/api/lambda/requests/<request_id>` | Kiểm tra trạng thái & kết quả request AI |
+
+### B. Native Functions (`/api/functions/`)
+
+Quản lý & đăng ký model AI nội bộ (CRUD + invoke qua `/api/functions/` — xem chi tiết trong Swagger `/api/docs/`).
+
+---
+
+## 5. Model Schema (Input / Output Contract)
+
+### Request (`POST /api/lambda/functions/paddleocr-vietocr`)
+
+Gửi JSON với một trong các trường:
+
+```json
+{
+  "image_base64": "<base64_encoded_image>"
+}
+```
+
+*(Hoặc `image_id` của ảnh đã upload, hoặc `multipart/form-data` với field `image`).*
+
+### Response (`200 OK`)
+
+```json
+{
+  "function_id": "paddleocr-vietocr",
+  "image_file_name": "upload.jpg",
+  "annotations": [
+    {
+      "id": "annotation-001",
+      "image_file_name": "upload.jpg",
+      "kind": "ocr",
+      "shape": "rectangle",
+      "points": [[x1, y1], [x2, y2]],
+      "bbox": [x, y, width, height],
+      "transcription": "Văn bản tiếng Việt nhận diện được",
+      "confidence": 0.9272
+    }
+  ],
+  "metrics": {
+    "inference_ms": 3278.29,
+    "ram_mb": 1189.69,
+    "vram_mb": 0.0
+  }
+}
+```
