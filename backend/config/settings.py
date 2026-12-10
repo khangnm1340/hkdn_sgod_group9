@@ -234,3 +234,27 @@ STORAGE_BACKEND = env("STORAGE_BACKEND", default="local")  # "memory" = in-proce
 STORAGE_FOLDER_IMAGES = "raw-images"
 STORAGE_FOLDER_ANNOTATIONS = "annotations"
 STORAGE_FOLDER_EXPORTS = "exports"
+
+# ---------------------------------------------------------------------------
+# Nuclio AI Auto-Annotation & Demo UI configuration
+# ---------------------------------------------------------------------------
+NUCLIO_HOST = env("NUCLIO_HOST", default="http://127.0.0.1:8070")
+NUCLIO_FUNCTION_TIMEOUT = env.int("NUCLIO_FUNCTION_TIMEOUT", default=60)
+NUCLIO_LOCAL_FUNCTIONS = {
+    "paddleocr-vietocr": {
+        "id": "paddleocr-vietocr",
+        "name": "PaddleOCR + VietOCR (Vietnamese OCR)",
+        "kind": "ocr",
+        "framework": "paddleocr+vietocr",
+        "description": "PP-OCRv4 text detection + VietOCR vgg_transformer Vietnamese recognition",
+        "labels": [{"name": "text", "type": "rectangle"}],
+        "status": "ready",
+        "url": env("NUCLIO_PADDLEOCR_VIETOCR_URL", default="http://127.0.0.1:8070"),
+    },
+}
+
+DEMO_MODE = env.bool("DEMO_MODE", default=True)
+DEMO_DEFAULT_USER_EMAIL = env("DEMO_DEFAULT_USER_EMAIL", default="demo@labelspace.local")
+
+if DEMO_MODE:
+    CORS_ALLOW_ALL_ORIGINS = True
