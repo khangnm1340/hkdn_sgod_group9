@@ -85,34 +85,34 @@ class ModelHandler:
     def _build_detector() -> Any:
         from paddleocr import PaddleOCR
 
-        return PaddleOCR(
-            use_angle_cls=False,
-            lang="vi",
-            det=True,
-            rec=False,
-            cls=False,
-            det_db_thresh=0.25,
-            det_db_box_thresh=0.45,
-            det_db_unclip_ratio=1.8,
-            det_limit_side_len=1280,
-            show_log=False,
-        )
+        return PaddleOCR(lang="vi", enable_mkldnn=False)
 
     @staticmethod
     def _build_recognizer() -> Any:
+        import requests
         from vietocr.tool.config import Cfg
         from vietocr.tool.predictor import Predictor
 
-        config = Cfg.load_config_from_name("vgg_transformer")
-        config["cnn"]["pretrained"] = True
-        config["predictor"]["beamsearch"] = False
-        try:
-            import torch
+        orig_request = requests.Session.request
 
-            config["device"] = "cuda:0" if torch.cuda.is_available() else "cpu"
-        except Exception:
-            config["device"] = "cpu"
-        return Predictor(config)
+        def _insecure_request(self, method, url, **kwargs):
+            kwargs.setdefault("verify", False)
+            return orig_request(self, method, url, **kwargs)
+
+        requests.Session.request = _insecure_request
+        try:
+            config = Cfg.load_config_from_name("vgg_transformer")
+            config["cnn"]["pretrained"] = True
+            config["predictor"]["beamsearch"] = False
+            try:
+                import torch
+
+                config["device"] = "cuda:0" if torch.cuda.is_available() else "cpu"
+            except Exception:
+                config["device"] = "cpu"
+            return Predictor(config)
+        finally:
+            requests.Session.request = orig_request
 
     def _detect_boxes(self, image: Image.Image) -> list[list[list[float]]]:
         try:
@@ -121,13 +121,23 @@ class ModelHandler:
             img_input: Any = np.array(image)
         except ImportError:
             img_input = image
-        raw = self.detector.ocr(img_input, det=True, rec=False, cls=False)
+        raw = self.detector.ocr(img_input)
         if not raw or not raw[0]:
             return []
+        first = raw[0]
+        if isinstance(first, dict) or hasattr(first, "get"):
+            polys = first.get("dt_polys")
+            if polys is None:
+                return []
+            boxes_iter = polys
+        elif hasattr(first, "dt_polys"):
+            boxes_iter = first.dt_polys or []
+        else:
+            boxes_iter = first
         return [
             [[float(pt[0]), float(pt[1])] for pt in box]
-            for box in raw[0]
-            if box and len(box) >= 4
+            for box in boxes_iter
+            if box is not None and len(box) >= 4
         ]
 
     def infer(self, image_bytes: bytes) -> dict[str, Any]:

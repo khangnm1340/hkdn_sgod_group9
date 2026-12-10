@@ -50,17 +50,20 @@ class NuclioClient:
                     for fn_id, meta in data.items():
                         spec = meta.get("spec", {}) if isinstance(meta, dict) else {}
                         ann = (meta.get("metadata", {}) or {}).get("annotations", {}) if isinstance(meta, dict) else {}
-                        items.append(
-                            {
-                                "id": fn_id,
-                                "name": ann.get("name", fn_id),
-                                "kind": ann.get("type", "ocr"),
-                                "framework": ann.get("framework", ""),
-                                "description": spec.get("description", ""),
-                                "labels": [],
-                                "status": (meta.get("status", {}) or {}).get("state", "ready"),
-                            }
-                        )
+                        status = meta.get("status", {}) or {}
+                        http_port = status.get("httpPort")
+                        item: dict[str, Any] = {
+                            "id": fn_id,
+                            "name": ann.get("name", fn_id),
+                            "kind": ann.get("type", "ocr"),
+                            "framework": ann.get("framework", ""),
+                            "description": spec.get("description", ""),
+                            "labels": [],
+                            "status": status.get("state", "ready"),
+                        }
+                        if http_port:
+                            item["url"] = f"http://127.0.0.1:{http_port}"
+                        items.append(item)
                     if items:
                         return items
         except Exception:

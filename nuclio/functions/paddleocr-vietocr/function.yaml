@@ -16,8 +16,12 @@ spec:
   handler: main:handler
   eventTimeout: 60s
   build:
-    commands:
-      - pip install --no-cache-dir -r /opt/nuclio/requirements.txt
+    directives:
+      postCopy:
+        - kind: RUN
+          value: pip install --no-cache-dir -r /opt/nuclio/requirements.txt
+        - kind: RUN
+          value: apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*
   triggers:
     myHttpTrigger:
       maxWorkers: 1
