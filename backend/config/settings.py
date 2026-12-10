@@ -72,6 +72,7 @@ INSTALLED_APPS = [
     "annotations",
     "imports",
     "tasks",                    # /tasks/{id}/images/: upload local images into a task
+    "lambda_ai",                # Nuclio AI auto-annotation & /api/lambda/
 ]
 
 MIDDLEWARE = [
