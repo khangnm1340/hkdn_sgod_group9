@@ -1,0 +1,44 @@
+:root {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Montserrat', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --auth-bg: #141518;
+  --auth-card-bg: #ffffff;
+  --auth-text: #111317;
+  --auth-text-muted: #6b7280;
+  --auth-text-subtle: #9ca3af;
+  --auth-border: #d1d5db;
+  --auth-border-light: #e5e7eb;
+  --auth-brand: #c95b2a;
+  --auth-accent: #de8218;
+  --auth-accent-hover: #c57111;
+  --auth-cyan: #14b8d4;
+  --auth-error: #dc2626;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: #ffffff;
+  color: var(--auth-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+input {
+  font-family: inherit;
+}
