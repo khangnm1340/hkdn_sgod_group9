@@ -1,0 +1,239 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Search, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { createJobApi } from '../../api/jobs';
+import {
+  createTaskApi,
+  deleteTaskApi,
+  exportTaskZipApi,
+  getStoredTaskMode,
+  getTaskApi,
+  importTaskDatasetApi,
+  listTasksApi,
+  setStoredTaskMode,
+  uploadTaskImagesApi,
+  type BackendTask,
+} from '../../api/tasks';
+import { getApiErrorMessage } from '../../lib/api-client';
+import { useAuth } from '../../lib/auth-context';
+import { CreateTaskModal, type NewTaskInput } from './CreateTaskModal';
+import './TasksPage.css';
+
+function formatRelativeTime(isoDate: string): string {
+  const parsed = Date.parse(isoDate);
+  if (Number.isNaN(parsed)) return isoDate;
+  const diffMin = Math.max(0, Math.floor((Date.now() - parsed) / 60_000));
+  if (diffMin < 1) return 'Updated just now';
+  if (diffMin < 60) return `Updated ${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `Updated ${diffHr}h ago`;
+  return `Updated ${Math.floor(diffHr / 24)}d ago`;
+}
+
+export function TasksPage() {
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const [query, setQuery] = useState('');
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [exportingTaskId, setExportingTaskId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
+
+  const { data: tasks = [], isLoading, error } = useQuery({
+    queryKey: ['tasks', query.trim()],
+    queryFn: () => listTasksApi(query),
+  });
+
+  const handleCreateTask = async (input: NewTaskInput) => {
+    setFeedback(null);
+    const created = await createTaskApi({
+      name: input.name,
+      description: input.description,
+    });
+    setStoredTaskMode(created.id, input.labelType);
+
+    try {
+      const files = input.files;
+      if (files.length === 1 && files[0].name.toLowerCase().endsWith('.zip')) {
+        await importTaskDatasetApi(created.id, files[0]);
+      } else if (files.length > 0) {
+        const imageFiles = files.filter((file) => /\.(jpe?g|png)$/i.test(file.name));
+        if (imageFiles.length === 0) {
+          throw new Error('Please upload JPG/PNG images or a single .zip dataset archive.');
+        }
+        await uploadTaskImagesApi(created.id, imageFiles);
+      }
+
+      const refreshed = await getTaskApi(created.id);
+      const assigneeId = Number(user?.id);
+      if (refreshed.unassigned_count > 0 && Number.isInteger(assigneeId) && assigneeId > 0) {
+        await createJobApi({
+          dataset: created.id,
+          assignee: assigneeId,
+          quantity: Math.min(refreshed.unassigned_count, 100),
+        });
+      }
+    } catch (uploadError) {
+      await queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      throw uploadError;
+    }
+
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+      queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+    ]);
+  };
+
+  const handleDeleteTask = async (task: BackendTask) => {
+    if (!window.confirm(`Delete task "${task.name}"?`)) return;
+    setFeedback(null);
+    try {
+      await deleteTaskApi(task.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+        queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+      ]);
+      setFeedback({ tone: 'info', text: `Deleted task "${task.name}".` });
+    } catch (err) {
+      setFeedback({ tone: 'error', text: getApiErrorMessage(err, 'Failed to delete task.') });
+    }
+  };
+
+  const handleExportZip = async (task: BackendTask) => {
+    setFeedback(null);
+    setExportingTaskId(task.id);
+    try {
+      await exportTaskZipApi(task.id, task.name, true);
+      setFeedback({ tone: 'info', text: `Exported ZIP for "${task.name}".` });
+    } catch (err) {
+      setFeedback({ tone: 'error', text: getApiErrorMessage(err, 'Failed to export task ZIP.') });
+    } finally {
+      setExportingTaskId(null);
+    }
+  };
+
+  return (
+    <section className="tasks-page" aria-label="Tasks Dashboard">
+      <div className="tasks-page__toolbar">
+        <label className="tasks-page__search">
+          <Search size={16} className="tasks-page__search-icon" aria-hidden="true" />
+          <input
+            type="search"
+            placeholder="Search datasets by name..."
+            value={query}
+            className="tasks-page__search-input"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+
+        <button
+          type="button"
+          className="tasks-page__create-btn"
+          onClick={() => setIsCreateOpen(true)}
+        >
+          + Create Task
+        </button>
+      </div>
+
+      {feedback ? (
+        <div
+          role={feedback.tone === 'error' ? 'alert' : 'status'}
+          className="tasks-page__empty"
+          style={{
+            padding: '12px 16px',
+            textAlign: 'left',
+            color: feedback.tone === 'error' ? '#dc2626' : '#047857',
+            border: `1px solid ${feedback.tone === 'error' ? '#fca5a5' : '#86efac'}`,
+            backgroundColor: feedback.tone === 'error' ? '#fef2f2' : '#ecfdf5',
+          }}
+        >
+          {feedback.text}
+        </div>
+      ) : null}
+
+      <div className="tasks-page__list">
+        {isLoading ? (
+          <div className="tasks-page__empty">Loading tasks...</div>
+        ) : error ? (
+          <div className="tasks-page__empty" role="alert">
+            {getApiErrorMessage(error, 'Failed to load tasks from server.')}
+          </div>
+        ) : tasks.length === 0 ? (
+          <div className="tasks-page__empty">
+            No datasets yet. Click &quot;+ Create Task&quot; to upload images or a ZIP archive.
+          </div>
+        ) : (
+          tasks.map((task) => {
+            const taskMode = getStoredTaskMode(task.id, task.name);
+            return (
+              <article key={task.id} className="task-card">
+                <div className="task-card__info">
+                  <h2 className="task-card__title">
+                    {task.name}{' '}
+                    <span
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        backgroundColor: taskMode === 'face' ? '#dbeafe' : '#fef3c7',
+                        color: taskMode === 'face' ? '#1d4ed8' : '#b45309',
+                        marginLeft: '8px',
+                        verticalAlign: 'middle',
+                      }}
+                    >
+                      {taskMode.toUpperCase()}
+                    </span>
+                  </h2>
+                  <p className="task-card__desc">
+                    {task.description || 'No description provided.'}
+                  </p>
+                  <div className="task-card__stats">
+                    {task.job_count} {task.job_count === 1 ? 'job' : 'jobs'} · {task.image_count}{' '}
+                    images · {task.annotation_count} annotations
+                    {task.unassigned_count > 0 ? ` · ${task.unassigned_count} unassigned` : ''}
+                  </div>
+                  <div className="task-card__updated">{formatRelativeTime(task.updated_at)}</div>
+                </div>
+
+                <div className="task-card__actions">
+                  {task.can_manage ? (
+                    <button
+                      type="button"
+                      aria-label={`Delete ${task.name}`}
+                      className="task-card__delete-btn"
+                      onClick={() => void handleDeleteTask(task)}
+                    >
+                      <Trash2 size={20} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                  <Link
+                    to={`/tasks/${task.id}/jobs`}
+                    className="task-card__btn task-card__btn--open"
+                  >
+                    Open Jobs
+                  </Link>
+                  <button
+                    type="button"
+                    className="task-card__btn task-card__btn--export"
+                    disabled={exportingTaskId === task.id}
+                    onClick={() => void handleExportZip(task)}
+                  >
+                    {exportingTaskId === task.id ? 'Exporting...' : 'Export ZIP'}
+                  </button>
+                </div>
+              </article>
+            );
+          })
+        )}
+      </div>
+
+      {isCreateOpen ? (
+        <CreateTaskModal
+          onClose={() => setIsCreateOpen(false)}
+          onCreate={handleCreateTask}
+        />
+      ) : null}
+    </section>
+  );
+}
