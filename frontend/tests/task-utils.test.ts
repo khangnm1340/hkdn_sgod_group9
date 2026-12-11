@@ -28,7 +28,7 @@ test('parseAttributeValues and validateCreateTask validate CVAT-style label attr
 
   const invalidAttrs: LabelAttribute[] = [
     { id: 'a1', name: '  ', inputType: 'select', values: [], mutable: false },
-    { id: 'a2', name: 'Color', inputType: 'radio', values: [], mutable: true },
+    { id: 'a2', name: 'Color', inputType: 'number', values: [], mutable: true },
     { id: 'a3', name: 'color', inputType: 'text', values: [], mutable: false },
   ];
 
@@ -50,7 +50,7 @@ test('parseAttributeValues and validateCreateTask validate CVAT-style label attr
 
   const validAttrs: LabelAttribute[] = [
     { id: 'a1', name: 'Color', inputType: 'select', values: ['red', 'blue'], mutable: false },
-    { id: 'a2', name: 'Blurred', inputType: 'checkbox', values: ['false'], mutable: true },
+    { id: 'a2', name: 'Score', inputType: 'number', values: ['0;100;1'], mutable: true },
     { id: 'a3', name: 'Note', inputType: 'text', values: [], mutable: false },
   ];
   assert.deepEqual(validateCreateTask('Street OCR', 'Sign', 1, validAttrs), {});

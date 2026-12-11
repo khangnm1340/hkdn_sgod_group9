@@ -272,6 +272,8 @@
   background-color: #1e222b;
   border: 1px solid #334155;
   border-radius: 4px;
+  touch-action: none;
+  user-select: none;
 }
 
 .editor-stage--drawing {
@@ -311,6 +313,7 @@
   position: absolute;
   box-sizing: border-box;
   cursor: move;
+  touch-action: none;
 }
 
 .editor-bbox--locked {

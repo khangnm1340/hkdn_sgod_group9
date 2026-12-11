@@ -107,9 +107,7 @@ export function LoginPage() {
         </div>
 
         <div className="auth-forgot-row">
-          <Link to="/forgot-password" className="auth-forgot-link">
-            Forgot Password?
-          </Link>
+          <span className="auth-forgot-link">Forgot Password?</span>
         </div>
 
         {loginMutation.isError && (

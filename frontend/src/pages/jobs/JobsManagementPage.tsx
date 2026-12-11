@@ -4,8 +4,10 @@ import { Link, useParams } from 'react-router-dom';
 import {
   createJobApi,
   exportJobAnnotationsApi,
+  getStoredJobStage,
   importJobAnnotationsApi,
   listJobsApi,
+  setStoredJobStage,
   updateJobApi,
   type BackendJob,
   type BackendJobStage,
@@ -17,9 +19,9 @@ import { CreateJobModal } from './CreateJobModal';
 import './Jobs.css';
 
 const STAGE_LABELS: Record<BackendJobStage, string> = {
-  worker: 'Worker',
-  supervisor: 'Supervisor',
-  reviewer: 'Reviewer',
+  annotation: 'annotation',
+  validation: 'validation',
+  acceptance: 'acceptance',
 };
 
 const BACKEND_JOB_STATUS_OPTIONS: ReadonlyArray<{
@@ -76,12 +78,15 @@ export function JobsManagementPage() {
   };
 
   const handleCreateJob = async (input: {
-    dataset: string;
-    assignee: number;
+    task_id: string;
     quantity: number;
     stage: BackendJobStage;
   }) => {
-    await createJobApi(input);
+    const created = await createJobApi({
+      task_id: input.task_id,
+      quantity: input.quantity,
+    });
+    setStoredJobStage(created.id, input.stage);
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['jobs'] }),
       queryClient.invalidateQueries({ queryKey: ['tasks'] }),
@@ -98,7 +103,7 @@ export function JobsManagementPage() {
       ]);
       setFeedback({
         tone: 'info',
-        text: `Imported "${file.name}" into Job #${job.seq} (${job.dataset.name}).`,
+        text: `Imported "${file.name}" into Job #${job.seq} (${job.task.name}).`,
       });
     } catch (err) {
       setFeedback({
@@ -114,7 +119,7 @@ export function JobsManagementPage() {
       await exportJobAnnotationsApi(job.id, job.seq, false);
       setFeedback({
         tone: 'info',
-        text: `Exported annotations for Job #${job.seq} (${job.dataset.name}).`,
+        text: `Exported annotations for Job #${job.seq} (${job.task.name}).`,
       });
     } catch (err) {
       setFeedback({
@@ -208,20 +213,25 @@ export function JobsManagementPage() {
           </p>
         ) : (
           jobs.map((job) => {
-            const editorMode = getStoredTaskMode(job.dataset.id, job.dataset.name);
-            const editorPath = `/tasks/${job.dataset.id}/jobs/${job.id}?mode=${editorMode}`;
+            const editorMode = getStoredTaskMode(job.task.id, job.task.name);
+            const stage = getStoredJobStage(job.id);
+            const ordinalQuery =
+              job.resume_ordinal !== null && job.resume_ordinal > 0
+                ? `&ordinal=${job.resume_ordinal}`
+                : '';
+            const editorPath = `/tasks/${job.task.id}/jobs/${job.id}?mode=${editorMode}${ordinalQuery}`;
             return (
               <article key={job.id} className="job-card">
                 <div className="job-card__info">
                   <p className="job-card__code">
-                    Job #{job.seq} · {editorMode.toUpperCase()} ·{' '}
-                    {STAGE_LABELS[job.stage] ?? 'Worker'} · {job.image_count} images · Assignee:{' '}
-                    {job.assignee.name}
+                    Job #{job.seq} · {editorMode.toUpperCase()} · {STAGE_LABELS[stage]} ·{' '}
+                    {job.image_count} images
+                    {job.created_by ? ` · Owner: ${job.created_by.name}` : ''}
                   </p>
-                  <p className="job-card__breadcrumb">Tasks / {job.dataset.name}</p>
+                  <p className="job-card__breadcrumb">Tasks / {job.task.name}</p>
                   <h2 className="job-card__title">
                     <Link to={editorPath} className="job-card__title-link">
-                      {job.dataset.name} — Job #{job.seq}
+                      {job.task.name} — Job #{job.seq}
                     </Link>
                   </h2>
 

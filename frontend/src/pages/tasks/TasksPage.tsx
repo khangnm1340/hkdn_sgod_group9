@@ -16,7 +16,6 @@ import {
   type BackendTask,
 } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
-import { useAuth } from '../../lib/auth-context';
 import { CreateTaskModal, type NewTaskInput } from './CreateTaskModal';
 import './TasksPage.css';
 
@@ -33,7 +32,6 @@ function formatRelativeTime(isoDate: string): string {
 
 export function TasksPage() {
   const queryClient = useQueryClient();
-  const { user } = useAuth();
   const [query, setQuery] = useState('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [exportingTaskId, setExportingTaskId] = useState<string | null>(null);
@@ -65,11 +63,9 @@ export function TasksPage() {
       }
 
       const refreshed = await getTaskApi(created.id);
-      const assigneeId = Number(user?.id);
-      if (refreshed.unassigned_count > 0 && Number.isInteger(assigneeId) && assigneeId > 0) {
+      if (refreshed.unassigned_count > 0) {
         await createJobApi({
-          dataset: created.id,
-          assignee: assigneeId,
+          task_id: created.id,
           quantity: Math.min(refreshed.unassigned_count, 100),
         });
       }

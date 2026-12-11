@@ -1,10 +1,25 @@
-import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState, type FormEvent } from 'react';
-import { listUsersApi, type BackendJobStage } from '../../api/jobs';
+import { CheckCircle2, ChevronDown, Eye, PencilLine } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { BackendJobStage } from '../../api/jobs';
 import type { BackendTask } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
 import { useAuth } from '../../lib/auth-context';
 import './Jobs.css';
+
+const STAGE_OPTIONS: ReadonlyArray<{
+  value: BackendJobStage;
+  label: string;
+}> = [
+  { value: 'annotation', label: 'annotation' },
+  { value: 'validation', label: 'validation' },
+  { value: 'acceptance', label: 'acceptance' },
+];
+
+function StageIcon({ stage }: { stage: BackendJobStage }) {
+  if (stage === 'validation') return <Eye size={16} strokeWidth={1.8} aria-hidden="true" />;
+  if (stage === 'acceptance') return <CheckCircle2 size={16} strokeWidth={1.8} aria-hidden="true" />;
+  return <PencilLine size={16} strokeWidth={1.8} aria-hidden="true" />;
+}
 
 interface CreateJobModalProps {
   open: boolean;
@@ -13,8 +28,7 @@ interface CreateJobModalProps {
   defaultTaskId?: string;
   onClose: () => void;
   onCreate: (input: {
-    dataset: string;
-    assignee: number;
+    task_id: string;
     quantity: number;
     stage: BackendJobStage;
   }) => Promise<void>;
@@ -31,31 +45,37 @@ export function CreateJobModal({
   const { user } = useAuth();
   const initialTaskId = defaultTaskId ?? tasks[0]?.id ?? '';
   const [selectedTaskId, setSelectedTaskId] = useState(initialTaskId);
-  const [assigneeId, setAssigneeId] = useState(String(user?.id ?? ''));
-  const [stage, setStage] = useState<BackendJobStage>('worker');
+  const [stage, setStage] = useState<BackendJobStage>('annotation');
+  const [stageMenuOpen, setStageMenuOpen] = useState(false);
+  const stageMenuRef = useRef<HTMLDivElement | null>(null);
   const [quantity, setQuantity] = useState('10');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createdSuccess, setCreatedSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { data: users = [] } = useQuery({
-    queryKey: ['users'],
-    queryFn: () => listUsersApi(),
-    enabled: open,
-  });
-
   const resolvedTaskId = selectedTaskId || defaultTaskId || tasks[0]?.id || '';
   const selectedTask = tasks.find((t) => t.id === resolvedTaskId);
-  const resolvedAssigneeId = assigneeId || String(user?.id ?? users[0]?.id ?? '');
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') {
+        if (stageMenuOpen) setStageMenuOpen(false);
+        else onClose();
+      }
+    };
+    const onPointerDown = (event: MouseEvent) => {
+      if (stageMenuRef.current && !stageMenuRef.current.contains(event.target as Node)) {
+        setStageMenuOpen(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+    window.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [open, onClose, stageMenuOpen]);
 
   if (!open) return null;
 
@@ -65,13 +85,6 @@ export function CreateJobModal({
 
     if (!resolvedTaskId) {
       setError('Please create or select a task first.');
-      setCreatedSuccess(false);
-      return;
-    }
-
-    const parsedAssignee = Number(resolvedAssigneeId);
-    if (!Number.isInteger(parsedAssignee) || parsedAssignee < 1) {
-      setError('Please select a valid user.');
       setCreatedSuccess(false);
       return;
     }
@@ -87,8 +100,7 @@ export function CreateJobModal({
     setIsSubmitting(true);
     try {
       await onCreate({
-        dataset: resolvedTaskId,
-        assignee: parsedAssignee,
+        task_id: resolvedTaskId,
         quantity: parsedQty,
         stage,
       });
@@ -101,6 +113,10 @@ export function CreateJobModal({
       setIsSubmitting(false);
     }
   };
+
+  const ownerLabel = user
+    ? `${[user.first_name, user.last_name].filter(Boolean).join(' ') || user.email} (${user.email})`
+    : 'Task Owner';
 
   return (
     <div
@@ -159,52 +175,65 @@ export function CreateJobModal({
 
             <div className="create-job-modal__field">
               <label htmlFor="job-select-user" className="create-job-modal__label">
-                Select User:
+                Owner:
               </label>
-              <select
+              <input
                 id="job-select-user"
+                type="text"
+                readOnly
                 className="create-job-modal__input"
-                value={resolvedAssigneeId}
-                onChange={(event) => {
-                  setAssigneeId(event.target.value);
-                  setError(null);
-                  setCreatedSuccess(false);
-                }}
-              >
-                {users.length > 0 ? (
-                  users.map((u) => (
-                    <option key={u.id} value={String(u.id)}>
-                      {u.name} ({u.email})
-                    </option>
-                  ))
-                ) : user ? (
-                  <option value={String(user.id)}>
-                    {user.first_name || user.email} ({user.email})
-                  </option>
-                ) : (
-                  <option value="">Loading users...</option>
-                )}
-              </select>
+                value={ownerLabel}
+              />
             </div>
 
             <div className="create-job-modal__field">
-              <label htmlFor="job-stage" className="create-job-modal__label">
+              <label id="job-stage-label" className="create-job-modal__label">
                 Stage:
               </label>
-              <select
-                id="job-stage"
-                className="create-job-modal__input"
-                value={stage}
-                onChange={(event) => {
-                  setStage(event.target.value as BackendJobStage);
-                  setError(null);
-                  setCreatedSuccess(false);
-                }}
-              >
-                <option value="worker">Worker</option>
-                <option value="supervisor">Supervisor</option>
-                <option value="reviewer">Reviewer</option>
-              </select>
+              <div className="stage-select" ref={stageMenuRef}>
+                <button
+                  type="button"
+                  aria-labelledby="job-stage-label"
+                  aria-haspopup="listbox"
+                  aria-expanded={stageMenuOpen}
+                  className={`stage-select__trigger${stageMenuOpen ? ' stage-select__trigger--open' : ''}`}
+                  onClick={() => setStageMenuOpen((prev) => !prev)}
+                >
+                  <span className="stage-select__value">
+                    <StageIcon stage={stage} />
+                    <span>{stage}</span>
+                  </span>
+                  <ChevronDown size={15} className="stage-select__caret" aria-hidden="true" />
+                </button>
+
+                {stageMenuOpen ? (
+                  <ul
+                    className="stage-select__menu"
+                    role="listbox"
+                    aria-labelledby="job-stage-label"
+                  >
+                    {STAGE_OPTIONS.map((opt) => (
+                      <li key={opt.value} role="option" aria-selected={stage === opt.value}>
+                        <button
+                          type="button"
+                          className={`stage-select__option${
+                            stage === opt.value ? ' stage-select__option--selected' : ''
+                          }`}
+                          onClick={() => {
+                            setStage(opt.value);
+                            setStageMenuOpen(false);
+                            setError(null);
+                            setCreatedSuccess(false);
+                          }}
+                        >
+                          <StageIcon stage={opt.value} />
+                          <span>{opt.label}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
             </div>
 
             <div className="create-job-modal__field">

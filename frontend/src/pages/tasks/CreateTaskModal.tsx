@@ -180,11 +180,7 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
 
   const handleAttrTypeChange = (attr: LabelAttribute, nextType: AttributeInputType) => {
     let nextValues = attr.values;
-    if (nextType === 'checkbox') {
-      nextValues = attr.values[0] === 'true' ? ['true'] : ['false'];
-    } else if (attr.inputType === 'checkbox') {
-      nextValues = [];
-    } else if ((nextType === 'text' || nextType === 'number') && attr.values.length > 1) {
+    if ((nextType === 'text' || nextType === 'number') && attr.values.length > 1) {
       nextValues = [attr.values[0]];
     }
     setAttrDrafts((prev) => ({ ...prev, [attr.id]: '' }));
@@ -219,20 +215,13 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
     event.preventDefault();
     if (isSubmitting) return;
     const flushedAttributes: LabelAttribute[] = attributes.map((attr) => {
-      if (attr.inputType === 'select' || attr.inputType === 'radio') {
+      if (attr.inputType === 'select') {
         const extra = parseAttributeValues(attrDrafts[attr.id] ?? '');
         const merged = [...attr.values];
         for (const token of extra) {
           if (!merged.includes(token)) merged.push(token);
         }
         return { ...attr, name: attr.name.trim(), values: merged };
-      }
-      if (attr.inputType === 'checkbox') {
-        return {
-          ...attr,
-          name: attr.name.trim(),
-          values: [attr.values[0] === 'true' ? 'true' : 'false'],
-        };
       }
       const single = (attr.values[0] ?? '').trim();
       return {
@@ -560,8 +549,7 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
               <div className="task-modal__attr-list" role="group" aria-label="Label attributes">
                 {attributes.map((attr, idx) => {
                   const rowError = errors.attributes?.[attr.id];
-                  const isMultiValue =
-                    attr.inputType === 'select' || attr.inputType === 'radio';
+                  const isMultiValue = attr.inputType === 'select';
                   const draftVal = attrDrafts[attr.id] ?? '';
 
                   return (
@@ -598,8 +586,6 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
                         }
                       >
                         <option value="select">Select</option>
-                        <option value="radio">Radio</option>
-                        <option value="checkbox">Checkbox</option>
                         <option value="text">Text</option>
                         <option value="number">Number</option>
                       </select>
@@ -677,18 +663,6 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
                               onBlur={() => commitAttrDraftTokens(attr)}
                             />
                           </div>
-                        ) : attr.inputType === 'checkbox' ? (
-                          <select
-                            aria-label={`Attribute ${idx + 1} default boolean`}
-                            className="task-modal__attr-single-input"
-                            value={attr.values[0] === 'true' ? 'true' : 'false'}
-                            onChange={(event) =>
-                              updateAttribute(attr.id, { values: [event.target.value] })
-                            }
-                          >
-                            <option value="false">false</option>
-                            <option value="true">true</option>
-                          </select>
                         ) : (
                           <input
                             type="text"

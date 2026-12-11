@@ -1,23 +1,24 @@
 import { apiClient } from '../lib/api-client';
+import type { BackendAnnotation } from './annotations';
 import type { BackendUserBrief } from './tasks';
 
 export type BackendJobStatus = 'in_progress' | 'completed';
-export type BackendJobStage = 'worker' | 'supervisor' | 'reviewer';
+export type BackendJobStage = 'annotation' | 'validation' | 'acceptance';
 
 export interface BackendJob {
   id: string;
   seq: number;
-  dataset: {
+  task_id: string;
+  task: {
     id: string;
     name: string;
   };
-  assignee: BackendUserBrief;
-  worker: BackendUserBrief;
   created_by: BackendUserBrief | null;
-  stage: BackendJobStage;
   status: BackendJobStatus;
   quantity: number;
   image_count: number;
+  last_image_id: string | null;
+  resume_ordinal: number | null;
   created_at: string;
   updated_at: string;
   can_manage: boolean;
@@ -37,21 +38,63 @@ export interface BackendJobImage {
   can_delete: boolean;
 }
 
-export interface JobImagesResponse {
-  job: BackendJob;
-  results: BackendJobImage[];
+export interface BackendOrdinalImage {
+  id: string;
+  filename: string;
+  width: number;
+  height: number;
+  ordinal: number;
+  size: number;
+  checksum: string;
+  file_url: string;
 }
 
-export async function listUsersApi(search?: string): Promise<BackendUserBrief[]> {
-  const { data } = await apiClient.get<BackendUserBrief[]>('/v1/users/', {
-    params: search?.trim() ? { search: search.trim() } : undefined,
-  });
-  return data;
+export interface JobImageByOrdinalResponse {
+  task_id: string;
+  job_id: string;
+  ordinal: number;
+  total_images: number;
+  previous_ordinal: number | null;
+  next_ordinal: number | null;
+  image: BackendOrdinalImage;
+  annotations: BackendAnnotation[];
 }
 
-export async function listJobsApi(datasetId?: string): Promise<BackendJob[]> {
+const JOB_STAGES_STORAGE_KEY = 'label_space_job_stages';
+
+// shortcut: backend Job model on main has no stage column yet; persist chosen stage in localStorage
+export function getStoredJobStage(jobId: string): BackendJobStage {
+  try {
+    const raw = window.localStorage.getItem(JOB_STAGES_STORAGE_KEY);
+    if (raw) {
+      const map = JSON.parse(raw) as Record<string, BackendJobStage>;
+      const value = map[jobId];
+      if (value === 'annotation' || value === 'validation' || value === 'acceptance') {
+        return value;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'annotation';
+}
+
+export function setStoredJobStage(jobId: string, stage: BackendJobStage): void {
+  try {
+    const raw = window.localStorage.getItem(JOB_STAGES_STORAGE_KEY);
+    const map: Record<string, BackendJobStage> = raw
+      ? (JSON.parse(raw) as Record<string, BackendJobStage>)
+      : {};
+    map[jobId] = stage;
+    window.localStorage.setItem(JOB_STAGES_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function listJobsApi(taskId?: string): Promise<BackendJob[]> {
   const { data } = await apiClient.get<BackendJob[]>('/v1/jobs/', {
-    params: datasetId ? { dataset: datasetId } : undefined,
+    params: taskId ? { task_id: taskId } : undefined,
   });
   return data;
 }
@@ -62,10 +105,8 @@ export async function getJobApi(jobId: string): Promise<BackendJob> {
 }
 
 export async function createJobApi(payload: {
-  dataset: string;
-  assignee: number;
+  task_id: string;
   quantity: number;
-  stage?: BackendJobStage;
 }): Promise<BackendJob> {
   const { data } = await apiClient.post<BackendJob>('/v1/jobs/', payload);
   return data;
@@ -73,14 +114,19 @@ export async function createJobApi(payload: {
 
 export async function updateJobApi(
   jobId: string,
-  payload: { status?: BackendJobStatus; assignee?: number; stage?: BackendJobStage },
+  payload: { status?: BackendJobStatus; last_image_id?: string },
 ): Promise<BackendJob> {
   const { data } = await apiClient.patch<BackendJob>(`/v1/jobs/${jobId}/`, payload);
   return data;
 }
 
-export async function listJobImagesApi(jobId: string): Promise<JobImagesResponse> {
-  const { data } = await apiClient.get<JobImagesResponse>(`/v1/jobs/${jobId}/images/`);
+export async function getJobImageByOrdinalApi(
+  jobId: string,
+  ordinal: number,
+): Promise<JobImageByOrdinalResponse> {
+  const { data } = await apiClient.get<JobImageByOrdinalResponse>(
+    `/v1/jobs/${jobId}/images/${ordinal}/`,
+  );
   return data;
 }
 

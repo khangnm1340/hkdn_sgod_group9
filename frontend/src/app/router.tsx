@@ -4,7 +4,6 @@ import { EditorLayout } from '../layouts/EditorLayout';
 import { MainLayout } from '../layouts/MainLayout';
 import { PublicLayout } from '../layouts/PublicLayout';
 import { CreateAccountPage } from '../pages/auth/CreateAccountPage';
-import { ForgotPasswordPage } from '../pages/auth/ForgotPasswordPage';
 import { LoginPage } from '../pages/auth/LoginPage';
 import { ProfileSettingsPage } from '../pages/auth/ProfileSettingsPage';
 import { AnnotatorEditorPage } from '../pages/editor/AnnotatorEditorPage';
@@ -30,7 +29,6 @@ export const router = createBrowserRouter([
         children: [
           { path: '/login', element: <LoginPage /> },
           { path: '/register', element: <CreateAccountPage /> },
-          { path: '/forgot-password', element: <ForgotPasswordPage /> },
         ],
       },
     ],

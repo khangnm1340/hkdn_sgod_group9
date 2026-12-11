@@ -11,13 +11,12 @@ import {
 } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  getImageAnnotationsApi,
   getImageFileUrl,
   replaceImageAnnotationsApi,
   type BackendAnnotation,
   type SaveAnnotationInput,
 } from '../../api/annotations';
-import { listJobImagesApi } from '../../api/jobs';
+import { getJobApi, getJobImageByOrdinalApi, updateJobApi } from '../../api/jobs';
 import { getStoredTaskMode } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
 import {
@@ -127,39 +126,55 @@ function toPercentStyle(box: BoundingBox, imageWidth: number, imageHeight: numbe
 }
 
 export function AnnotatorEditorPage() {
-  const { taskId = '', jobId = '', imageId = '' } = useParams();
+  const { taskId = '', jobId = '' } = useParams();
   const [searchParams] = useSearchParams();
 
   const {
-    data: jobImagesData,
+    data: jobData,
     isLoading: isJobLoading,
     error: jobError,
   } = useQuery({
-    queryKey: ['job-images', jobId],
-    queryFn: () => listJobImagesApi(jobId),
+    queryKey: ['job', jobId],
+    queryFn: () => getJobApi(jobId),
     enabled: Boolean(jobId),
   });
 
-  const jobImages = jobImagesData?.results ?? [];
-  const activeBackendImage =
-    (imageId ? jobImages.find((item) => item.id === imageId) : undefined) ??
-    jobImages[0] ??
-    null;
+  const rawOrdinal = searchParams.get('ordinal');
+  const parsedOrdinal = rawOrdinal !== null ? Number.parseInt(rawOrdinal, 10) : Number.NaN;
+  const activeOrdinal =
+    Number.isInteger(parsedOrdinal) && parsedOrdinal >= 0
+      ? parsedOrdinal
+      : (jobData?.resume_ordinal ?? 0);
 
-  const resolvedTaskId = taskId || jobImagesData?.job.dataset.id || '';
-  const taskName = jobImagesData?.job.dataset.name;
+  const hasJobImages = (jobData?.image_count ?? 0) > 0;
+
+  const {
+    data: ordinalData,
+    isLoading: isImageLoading,
+    error: imageError,
+  } = useQuery({
+    queryKey: ['job-image-ordinal', jobId, activeOrdinal],
+    queryFn: () => getJobImageByOrdinalApi(jobId, activeOrdinal),
+    enabled: Boolean(jobId) && Boolean(jobData) && hasJobImages,
+  });
+
+  const resolvedTaskId = taskId || jobData?.task.id || ordinalData?.task_id || '';
+  const taskName = jobData?.task.name;
   const mode = resolveEditorMode(
     searchParams.get('mode') ?? searchParams.get('type'),
     getStoredTaskMode(resolvedTaskId, taskName),
   );
 
-  const { data: annotationsData, isLoading: isAnnotationsLoading } = useQuery({
-    queryKey: ['image-annotations', activeBackendImage?.id],
-    queryFn: () => getImageAnnotationsApi(activeBackendImage!.id),
-    enabled: Boolean(activeBackendImage?.id),
-  });
+  // Persist last opened image for backend resume_ordinal support
+  useEffect(() => {
+    const openedImageId = ordinalData?.image.id;
+    if (!jobId || !openedImageId || jobData?.last_image_id === openedImageId) return;
+    void updateJobApi(jobId, { last_image_id: openedImageId }).catch(() => {
+      // non-fatal if resume position update fails
+    });
+  }, [jobId, jobData?.last_image_id, ordinalData?.image.id]);
 
-  if (isJobLoading) {
+  if (isJobLoading || (hasJobImages && isImageLoading)) {
     return (
       <div className="annotator-editor" style={{ padding: '32px', color: '#e2e8f0' }}>
         Loading job images...
@@ -167,10 +182,11 @@ export function AnnotatorEditorPage() {
     );
   }
 
-  if (jobError) {
+  const loadError = jobError ?? imageError;
+  if (loadError) {
     return (
       <div className="annotator-editor" style={{ padding: '32px', color: '#fca5a5' }}>
-        <p>{getApiErrorMessage(jobError, 'Failed to load job images.')}</p>
+        <p>{getApiErrorMessage(loadError, 'Failed to load job images.')}</p>
         <Link to={resolvedTaskId ? `/tasks/${resolvedTaskId}/jobs` : '/jobs'} className="editor-btn">
           ← Back to Jobs
         </Link>
@@ -178,27 +194,26 @@ export function AnnotatorEditorPage() {
     );
   }
 
-  const initialImageMeta: EditorImageMeta | null = activeBackendImage
+  const activeImage = ordinalData?.image ?? null;
+  const initialImageMeta: EditorImageMeta | null = activeImage
     ? {
-        id: activeBackendImage.id,
-        fileName: activeBackendImage.original_filename,
-        width: activeBackendImage.width,
-        height: activeBackendImage.height,
-        url: getImageFileUrl(activeBackendImage.id),
+        id: activeImage.id,
+        fileName: activeImage.filename,
+        width: activeImage.width,
+        height: activeImage.height,
+        url: getImageFileUrl(activeImage.id),
       }
     : null;
 
-  const initialAnnotations = annotationsData
-    ? mapBackendAnnotations(annotationsData.annotations, mode)
+  const initialAnnotations = ordinalData
+    ? mapBackendAnnotations(ordinalData.annotations, mode)
     : [];
 
-  const jobTitle = jobImagesData
-    ? `${jobImagesData.job.dataset.name} — Job #${jobImagesData.job.seq}`
+  const jobTitle = jobData
+    ? `${jobData.task.name} — Job #${jobData.seq}`
     : null;
 
-  const workspaceKey = `${resolvedTaskId}-${jobId}-${activeBackendImage?.id ?? 'none'}-${mode}-${
-    isAnnotationsLoading ? 'loading' : 'ready'
-  }`;
+  const workspaceKey = `${resolvedTaskId}-${jobId}-${activeImage?.id ?? 'none'}-${activeOrdinal}-${mode}`;
 
   return (
     <AnnotatorEditorWorkspace
@@ -207,8 +222,10 @@ export function AnnotatorEditorPage() {
       taskId={resolvedTaskId}
       jobId={jobId}
       initialJobTitle={jobTitle}
-      imageId={activeBackendImage?.id ?? ''}
-      imageIds={jobImages.map((item) => item.id)}
+      ordinal={ordinalData?.ordinal ?? 0}
+      totalImages={ordinalData?.total_images ?? 0}
+      previousOrdinal={ordinalData?.previous_ordinal ?? null}
+      nextOrdinal={ordinalData?.next_ordinal ?? null}
       initialImageMeta={initialImageMeta}
       initialAnnotations={initialAnnotations}
     />
@@ -220,8 +237,10 @@ interface AnnotatorEditorWorkspaceProps {
   taskId: string;
   jobId: string;
   initialJobTitle: string | null;
-  imageId: string;
-  imageIds: string[];
+  ordinal: number;
+  totalImages: number;
+  previousOrdinal: number | null;
+  nextOrdinal: number | null;
   initialImageMeta: EditorImageMeta | null;
   initialAnnotations: AnnotationItem[];
 }
@@ -231,8 +250,10 @@ function AnnotatorEditorWorkspace({
   taskId,
   jobId,
   initialJobTitle,
-  imageId,
-  imageIds,
+  ordinal,
+  totalImages,
+  previousOrdinal,
+  nextOrdinal,
   initialImageMeta,
   initialAnnotations,
 }: AnnotatorEditorWorkspaceProps) {
@@ -282,14 +303,7 @@ function AnnotatorEditorWorkspace({
   const imageHeight = imageMeta?.height ?? 0;
   const hasImage = Boolean(imageMeta?.url && imageWidth > 0 && imageHeight > 0);
 
-  const currentImageIdx = imageIds.indexOf(imageId);
-  const totalImages = imageIds.length;
-  const displayIndex = currentImageIdx >= 0 ? currentImageIdx + 1 : 0;
-  const prevImageId = currentImageIdx > 0 ? imageIds[currentImageIdx - 1] : null;
-  const nextImageId =
-    currentImageIdx >= 0 && currentImageIdx < totalImages - 1
-      ? imageIds[currentImageIdx + 1]
-      : null;
+  const displayIndex = totalImages > 0 ? ordinal + 1 : 0;
 
   // Keep the canvas fitted inside the fullscreen viewport without causing page scroll
   useEffect(() => {
@@ -494,8 +508,9 @@ function AnnotatorEditorWorkspace({
       await replaceImageAnnotationsApi(imageMeta.id, payload);
       setIsSaved(true);
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['image-annotations', imageMeta.id] }),
-        queryClient.invalidateQueries({ queryKey: ['job-images', jobId] }),
+        queryClient.invalidateQueries({ queryKey: ['job-image-ordinal', jobId] }),
+        queryClient.invalidateQueries({ queryKey: ['job', jobId] }),
+        queryClient.invalidateQueries({ queryKey: ['jobs'] }),
         queryClient.invalidateQueries({ queryKey: ['tasks'] }),
       ]);
     } catch (err) {
@@ -824,10 +839,11 @@ function AnnotatorEditorWorkspace({
     setIsSaved(false);
   };
 
-  const navigateToImage = (targetImageId: string | null) => {
-    if (!targetImageId) return;
-    const suffix = searchParams.toString() ? `?${searchParams.toString()}` : '';
-    navigate(`/tasks/${taskId}/jobs/${jobId}/images/${targetImageId}/annotate${suffix}`);
+  const navigateToOrdinal = (targetOrdinal: number | null) => {
+    if (targetOrdinal === null || targetOrdinal < 0) return;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('ordinal', String(targetOrdinal));
+    navigate(`/tasks/${taskId}/jobs/${jobId}?${nextParams.toString()}`);
   };
 
   const stageStyle = {
@@ -866,16 +882,16 @@ function AnnotatorEditorWorkspace({
             type="button"
             className="editor-btn editor-btn--icon"
             title="Jump to first image"
-            disabled={totalImages === 0}
-            onClick={() => navigateToImage(imageIds[0] ?? null)}
+            disabled={totalImages === 0 || ordinal === 0}
+            onClick={() => navigateToOrdinal(0)}
           >
             {displayIndex}
           </button>
           <button
             type="button"
             className="editor-btn"
-            disabled={!prevImageId}
-            onClick={() => navigateToImage(prevImageId)}
+            disabled={previousOrdinal === null}
+            onClick={() => navigateToOrdinal(previousOrdinal)}
           >
             ‹ Prev
           </button>
@@ -885,8 +901,8 @@ function AnnotatorEditorWorkspace({
           <button
             type="button"
             className="editor-btn"
-            disabled={!nextImageId}
-            onClick={() => navigateToImage(nextImageId)}
+            disabled={nextOrdinal === null}
+            onClick={() => navigateToOrdinal(nextOrdinal)}
           >
             Next ›
           </button>
