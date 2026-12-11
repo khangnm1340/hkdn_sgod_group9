@@ -1,8 +1,12 @@
 # Python
 backend/.venv/
+ai-service/.venv/
 __pycache__/
 *.py[cod]
 *.sqlite3
+*.pt
+*.pth
+.EasyOCR/
 
 # Node
 frontend/node_modules/
