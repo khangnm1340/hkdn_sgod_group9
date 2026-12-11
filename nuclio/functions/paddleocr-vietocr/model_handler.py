@@ -7,7 +7,7 @@ import os
 import time
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 
 def _get_ram_mb() -> float:
@@ -85,7 +85,18 @@ class ModelHandler:
     def _build_detector() -> Any:
         from paddleocr import PaddleOCR
 
-        return PaddleOCR(lang="vi", enable_mkldnn=False)
+        return PaddleOCR(
+            lang="vi",
+            enable_mkldnn=False,
+            use_doc_orientation_classify=False,
+            use_doc_unwarping=False,
+            use_textline_orientation=False,
+            text_det_thresh=0.25,
+            text_det_box_thresh=0.45,
+            text_det_unclip_ratio=1.4,
+            text_det_limit_side_len=1280,
+            text_det_limit_type="max",
+        )
 
     @staticmethod
     def _build_recognizer() -> Any:
@@ -143,7 +154,7 @@ class ModelHandler:
     def infer(self, image_bytes: bytes) -> dict[str, Any]:
         """Run detection + recognition and return standardized annotations + metrics."""
         t0 = time.perf_counter()
-        image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        image = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
         boxes = sort_boxes_reading_order(self._detect_boxes(image))
 
         annotations: list[dict[str, Any]] = []

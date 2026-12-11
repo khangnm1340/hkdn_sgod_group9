@@ -52,11 +52,10 @@ bash nuclio/deploy.sh
    ```
 
 3. **Demo UI (không cần đăng nhập/JWT)**:
-   Mở trực tiếp `demo-ui/index.html` bằng trình duyệt hoặc chạy static server:
+   Mở trực tiếp `demo-ui/index.html` bằng trình duyệt hoặc chạy static server (Windows PowerShell):
 
-   ```bash
-   cd demo-ui
-   py -m http.server 5500
+   ```powershell
+   backend\.venv\Scripts\python.exe -m http.server 5500 -d demo-ui
    ```
 
 ---

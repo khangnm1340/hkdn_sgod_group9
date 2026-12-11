@@ -6,7 +6,7 @@ import base64
 import io
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageOps
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -91,6 +91,7 @@ class LambdaFunctionInvokeView(APIView):
         if width <= 0 or height <= 0:
             try:
                 with Image.open(io.BytesIO(image_bytes)) as im:
+                    im = ImageOps.exif_transpose(im)
                     width, height = im.size
             except Exception:
                 return Response({"detail": "Invalid image bytes."}, status=status.HTTP_400_BAD_REQUEST)

@@ -33,42 +33,122 @@
     }
   }
 
-  function drawAnnotationsOnCanvas(imageSrc, annotations) {
+  let previewImage = null;
+  let previewAnnotations = [];
+  let hoveredAnnIndex = -1;
+
+  function pointInAnnotation(mx, my, ann) {
+    const pts = ann.points || [];
+    if (pts.length < 2) return false;
+    if (ann.shape === "rectangle" && pts.length === 2) {
+      const x1 = Math.min(pts[0][0], pts[1][0]);
+      const y1 = Math.min(pts[0][1], pts[1][1]);
+      const x2 = Math.max(pts[0][0], pts[1][0]);
+      const y2 = Math.max(pts[0][1], pts[1][1]);
+      return mx >= x1 && mx <= x2 && my >= y1 && my <= y2;
+    }
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    return mx >= Math.min(...xs) && mx <= Math.max(...xs) && my >= Math.min(...ys) && my <= Math.max(...ys);
+  }
+
+  function annotationArea(ann) {
+    const pts = ann.points || [];
+    if (pts.length < 2) return Infinity;
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    return (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys));
+  }
+
+  function renderPreviewCanvas() {
     const canvas = $("previewCanvas");
     const ctx = canvas.getContext("2d");
+    if (!previewImage) return;
+    canvas.width = previewImage.width;
+    canvas.height = previewImage.height;
+    ctx.drawImage(previewImage, 0, 0);
+
+    previewAnnotations.forEach((ann, idx) => {
+      const pts = ann.points || [];
+      if (pts.length < 2) return;
+      const isHovered = idx === hoveredAnnIndex;
+      ctx.lineWidth = isHovered ? 2.5 : 1.5;
+      ctx.strokeStyle = isHovered ? "#f59e0b" : (ann.kind === "face" ? "#38bdf8" : "#22c55e");
+      if (ann.shape === "rectangle" && pts.length === 2) {
+        const [x1, y1] = pts[0];
+        const [x2, y2] = pts[1];
+        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        pts.slice(1).forEach(([x, y]) => ctx.lineTo(x, y));
+        ctx.closePath();
+        ctx.stroke();
+      }
+    });
+
+    if (hoveredAnnIndex >= 0 && hoveredAnnIndex < previewAnnotations.length) {
+      const ann = previewAnnotations[hoveredAnnIndex];
+      const pts = ann.points || [];
+      if (pts.length >= 2) {
+        const label = ann.transcription ? `${ann.transcription} (${ann.confidence})` : `${ann.kind} (${ann.confidence})`;
+        ctx.font = "11px sans-serif";
+        const padX = 6;
+        const boxH = 16;
+        const boxW = ctx.measureText(label).width + padX * 2;
+        const anchorX = Math.min(...pts.map((p) => p[0]));
+        const anchorY = Math.min(...pts.map((p) => p[1]));
+        const lx = Math.max(0, Math.min(canvas.width - boxW, anchorX));
+        const ly = anchorY >= boxH + 2 ? anchorY - boxH - 2 : Math.min(canvas.height - boxH, Math.max(...pts.map((p) => p[1])) + 2);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+        ctx.fillRect(lx, ly, boxW, boxH);
+        ctx.fillStyle = "#fff";
+        ctx.fillText(label, lx + padX, ly + 12);
+      }
+    }
+  }
+
+  function drawAnnotationsOnCanvas(imageSrc, annotations) {
+    previewAnnotations = annotations || [];
+    hoveredAnnIndex = -1;
     const img = new Image();
     img.onload = () => {
-      canvas.width = img.width;
-      canvas.height = img.height;
-      ctx.drawImage(img, 0, 0);
-      ctx.lineWidth = 2;
-      ctx.font = "14px sans-serif";
-
-      (annotations || []).forEach((ann) => {
-        const pts = ann.points || [];
-        if (pts.length >= 2) {
-          ctx.strokeStyle = ann.kind === "face" ? "#38bdf8" : "#22c55e";
-          if (ann.shape === "rectangle" && pts.length === 2) {
-            const [x1, y1] = pts[0];
-            const [x2, y2] = pts[1];
-            ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
-          } else {
-            ctx.beginPath();
-            ctx.moveTo(pts[0][0], pts[0][1]);
-            pts.slice(1).forEach(([x, y]) => ctx.lineTo(x, y));
-            ctx.closePath();
-            ctx.stroke();
-          }
-          const label = ann.transcription ? `${ann.transcription} (${ann.confidence})` : `${ann.kind} (${ann.confidence})`;
-          ctx.fillStyle = "rgba(15, 23, 42, 0.75)";
-          ctx.fillRect(pts[0][0], Math.max(0, pts[0][1] - 18), ctx.measureText(label).width + 8, 18);
-          ctx.fillStyle = "#fff";
-          ctx.fillText(label, pts[0][0] + 4, Math.max(13, pts[0][1] - 4));
-        }
-      });
+      previewImage = img;
+      renderPreviewCanvas();
     };
     img.src = imageSrc;
   }
+
+  const previewCanvas = $("previewCanvas");
+  previewCanvas.addEventListener("mousemove", (e) => {
+    if (!previewImage || !previewAnnotations.length) return;
+    const rect = previewCanvas.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) * (previewCanvas.width / rect.width);
+    const my = (e.clientY - rect.top) * (previewCanvas.height / rect.height);
+    let bestIdx = -1;
+    let bestArea = Infinity;
+    previewAnnotations.forEach((ann, idx) => {
+      if (pointInAnnotation(mx, my, ann)) {
+        const area = annotationArea(ann);
+        if (area < bestArea) {
+          bestArea = area;
+          bestIdx = idx;
+        }
+      }
+    });
+    if (bestIdx !== hoveredAnnIndex) {
+      hoveredAnnIndex = bestIdx;
+      previewCanvas.style.cursor = bestIdx >= 0 ? "pointer" : "default";
+      renderPreviewCanvas();
+    }
+  });
+  previewCanvas.addEventListener("mouseleave", () => {
+    if (hoveredAnnIndex !== -1) {
+      hoveredAnnIndex = -1;
+      previewCanvas.style.cursor = "default";
+      renderPreviewCanvas();
+    }
+  });
 
   function updateMetricsUI(m, processed, total) {
     const pct = total > 0 ? Math.round((processed / total) * 100) : 0;
