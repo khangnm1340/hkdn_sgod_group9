@@ -9,8 +9,9 @@ class Kind:
 
 class JobStatus:
     IN_PROGRESS = "in_progress"
+    REJECTED = "rejected"
     COMPLETED = "completed"
-    values = (IN_PROGRESS, COMPLETED)
+    values = (IN_PROGRESS, REJECTED, COMPLETED)
 
 
 

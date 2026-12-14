@@ -29,6 +29,7 @@ const BACKEND_JOB_STATUS_OPTIONS: ReadonlyArray<{
   label: string;
 }> = [
   { value: 'in_progress', label: 'In Progress' },
+  { value: 'rejected', label: 'Rejected' },
   { value: 'completed', label: 'Completed' },
 ];
 
@@ -36,7 +37,9 @@ function statusClassName(status: BackendJobStatus, selected: BackendJobStatus): 
   const tone =
     status === 'in_progress'
       ? 'job-status-option--in-progress'
-      : 'job-status-option--completed';
+      : status === 'rejected'
+        ? 'job-status-option--rejected'
+        : 'job-status-option--completed';
   return `job-status-option ${tone}${status === selected ? ' job-status-option--selected' : ''}`;
 }
 

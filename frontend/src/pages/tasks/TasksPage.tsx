@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Search, Trash2 } from 'lucide-react';
+import { BarChart3, Search, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { createJobApi } from '../../api/jobs';
@@ -203,6 +203,13 @@ export function TasksPage() {
                       <Trash2 size={20} strokeWidth={1.8} aria-hidden="true" />
                     </button>
                   ) : null}
+                  <Link
+                    to={`/tasks/${task.id}/dashboard`}
+                    className="task-card__btn task-card__btn--dashboard"
+                  >
+                    <BarChart3 size={15} aria-hidden="true" />
+                    Dashboard
+                  </Link>
                   <Link
                     to={`/tasks/${task.id}/jobs`}
                     className="task-card__btn task-card__btn--open"

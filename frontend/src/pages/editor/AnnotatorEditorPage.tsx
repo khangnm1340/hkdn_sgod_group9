@@ -303,6 +303,7 @@ function AnnotatorEditorWorkspace({
   const imageHeight = imageMeta?.height ?? 0;
   const hasImage = Boolean(imageMeta?.url && imageWidth > 0 && imageHeight > 0);
 
+  const [draftJump, setDraftJump] = useState<string | null>(null);
   const displayIndex = totalImages > 0 ? ordinal + 1 : 0;
 
   // Keep the canvas fitted inside the fullscreen viewport without causing page scroll
@@ -846,6 +847,19 @@ function AnnotatorEditorWorkspace({
     navigate(`/tasks/${taskId}/jobs/${jobId}?${nextParams.toString()}`);
   };
 
+  const commitJump = () => {
+    if (draftJump === null) return;
+    const raw = draftJump.trim();
+    setDraftJump(null);
+    if (!raw || totalImages <= 0) return;
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isInteger(parsed)) return;
+    const targetOrdinal = clamp(parsed, 1, totalImages) - 1;
+    if (targetOrdinal !== ordinal) {
+      navigateToOrdinal(targetOrdinal);
+    }
+  };
+
   const stageStyle = {
     width: `${Math.round((fitSize.width * zoom) / 100)}px`,
     height: `${Math.round((fitSize.height * zoom) / 100)}px`,
@@ -878,15 +892,37 @@ function AnnotatorEditorWorkspace({
         </div>
 
         <div className="editor-topbar__center">
-          <button
-            type="button"
-            className="editor-btn editor-btn--icon"
-            title="Jump to first image"
-            disabled={totalImages === 0 || ordinal === 0}
-            onClick={() => navigateToOrdinal(0)}
-          >
-            {displayIndex}
-          </button>
+          <input
+            type="text"
+            inputMode="numeric"
+            aria-label="Jump to image number"
+            title={
+              totalImages > 0
+                ? `Enter image number (1–${totalImages}) and press Enter`
+                : 'No images'
+            }
+            className="editor-jump-input"
+            disabled={totalImages === 0}
+            value={draftJump ?? String(displayIndex)}
+            onFocus={(event) => {
+              setDraftJump(String(displayIndex));
+              event.currentTarget.select();
+            }}
+            onChange={(event) => {
+              setDraftJump(event.target.value.replace(/[^0-9]/g, ''));
+            }}
+            onBlur={commitJump}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                commitJump();
+                event.currentTarget.blur();
+              } else if (event.key === 'Escape') {
+                setDraftJump(null);
+                event.currentTarget.blur();
+              }
+            }}
+          />
           <button
             type="button"
             className="editor-btn"

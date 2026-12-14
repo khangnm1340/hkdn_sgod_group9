@@ -178,6 +178,18 @@
   border-color: #cbd5e1;
 }
 
+.task-card__btn--dashboard {
+  gap: 6px;
+  background-color: #0f172a;
+  border: 1px solid #0f172a;
+  color: #ffffff;
+}
+
+.task-card__btn--dashboard:hover {
+  background-color: #1e293b;
+  border-color: #1e293b;
+}
+
 .task-card__btn--export {
   background-color: #c2c6ce;
   border: none;

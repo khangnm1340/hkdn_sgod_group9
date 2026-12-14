@@ -2,7 +2,7 @@ import { apiClient } from '../lib/api-client';
 import type { BackendAnnotation } from './annotations';
 import type { BackendUserBrief } from './tasks';
 
-export type BackendJobStatus = 'in_progress' | 'completed';
+export type BackendJobStatus = 'in_progress' | 'rejected' | 'completed';
 export type BackendJobStage = 'annotation' | 'validation' | 'acceptance';
 
 export interface BackendJob {

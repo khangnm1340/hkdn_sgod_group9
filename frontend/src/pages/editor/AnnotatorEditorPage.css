@@ -84,6 +84,32 @@
   padding: 0 10px;
 }
 
+.editor-jump-input {
+  width: 46px;
+  height: 33px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: 1px solid #2b303c;
+  background-color: #1c202a;
+  color: #f1f5f9;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  outline: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.editor-jump-input:focus {
+  border-color: #d97706;
+  background-color: #131720;
+}
+
+.editor-jump-input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .editor-topbar__filename {
   font-family: var(--font-mono);
   font-size: 13px;

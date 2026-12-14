@@ -10,6 +10,7 @@ import { AnnotatorEditorPage } from '../pages/editor/AnnotatorEditorPage';
 import { JobsManagementPage } from '../pages/jobs/JobsManagementPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { OverviewPage } from '../pages/overview/OverviewPage';
+import { TaskDashboardPage } from '../pages/tasks/TaskDashboardPage';
 import { TasksPage } from '../pages/tasks/TasksPage';
 import { ProtectedRoute, PublicOnlyRoute } from './guards';
 
@@ -42,6 +43,7 @@ export const router = createBrowserRouter([
         element: <MainLayout />,
         children: [
           { path: '/tasks', element: <TasksPage /> },
+          { path: '/tasks/:taskId/dashboard', element: <TaskDashboardPage /> },
           { path: '/jobs', element: <JobsManagementPage /> },
           { path: '/tasks/:taskId/jobs', element: <JobsManagementPage /> },
           { path: '/profile', element: <ProfileSettingsPage /> },
