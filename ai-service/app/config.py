@@ -12,8 +12,6 @@ class Settings(BaseSettings):
 
     ai_service_host: str = "0.0.0.0"
     ai_service_port: int = 8100
-    backend_base_url: str = "http://127.0.0.1:8000"
-    backend_auth_token: str = ""
     easyocr_langs: str = "en,vi"
     cors_origins: str = (
         "http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8100"

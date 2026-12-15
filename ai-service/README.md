@@ -1,39 +1,43 @@
-# AI Labeling Service (EasyOCR)
+# AI service (EasyOCR)
 
-Service **riêng** khỏi Django `backend/`. Chỉ OCR. Port **8100**, liên kết API annotation tại `http://127.0.0.1:8000`.
+Service **riêng** khỏi `backend/`. Port **8100**. FE Auto-Label gọi qua proxy `/ai`.
 
-## Endpoints
+Swagger: http://127.0.0.1:8100/docs
+
+## API
 
 | Method | Path | Mô tả |
 |--------|------|--------|
 | `GET` | `/health` | Health check |
-| `POST` | `/api/v1/detect/ocr` | Detect OCR bằng EasyOCR (upload ảnh, đồng bộ) |
-| `POST` | `/api/v1/detect/ocr/document` | OCR + bọc document annotation-platform |
-| `GET` | `/api/lambda/functions` | Danh sách hàm AI (`easyocr`) |
-| `POST` | `/api/lambda/requests` | Tạo job (JSON: `image_id` / `image_url` từ backend) |
-| `POST` | `/api/lambda/requests/upload` | Tạo job (multipart upload file) |
-| `GET` | `/api/lambda/requests/{request_id}` | Trạng thái + annotation JSON |
-| `DELETE` | `/api/lambda/requests/{request_id}` | Hủy job |
+| `POST` | `/api/v1/detect/ocr` | Upload ảnh → box OCR (`kind=ocr`) |
 
-Swagger: http://127.0.0.1:8100/docs
+### `POST /api/v1/detect/ocr`
 
-## Format JSON
+Form: `file`, optional `min_confidence` (mặc định 0.3), `image_file_name`.
+
+Trả về:
 
 ```json
 {
-  "id": "annotation-002",
-  "image_file_name": "test_ocr.png",
-  "kind": "ocr",
-  "shape": "rectangle",
-  "points": [[40.0, 50.0], [320.0, 110.0]],
-  "bbox": [40.0, 50.0, 280.0, 60.0],
-  "transcription": "HELLO OCR",
-  "confidence": 0.939
+  "image_file_name": "photo.png",
+  "count": 1,
+  "annotations": [
+    {
+      "id": "annotation-...",
+      "image_file_name": "photo.png",
+      "kind": "ocr",
+      "shape_type": "rectangle",
+      "points": [[40, 50], [320, 110]],
+      "bbox": [40, 50, 280, 60],
+      "text_value": "HELLO",
+      "transcription": "HELLO",
+      "confidence": 0.94
+    }
+  ]
 }
 ```
 
-- `bbox` = `[x, y, width, height]`
-- `kind` luôn là `ocr`
+`bbox` = `[x, y, width, height]` — khớp backend / FE.
 
 ## Chạy
 
@@ -48,39 +52,10 @@ cp .env.example .env
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8100
 ```
 
-## Liên kết với backend
+Model EasyOCR tải về `~/.EasyOCR/model/` lần đầu (không commit lên Git).
 
-```bash
-curl -X POST http://127.0.0.1:8100/api/lambda/requests \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "function": "easyocr",
-    "image_id": "<UUID_ANH>",
-    "image_file_name": "photo.png",
-    "push_to_backend": true,
-    "auth_token": "<token_neu_can>"
-  }'
-```
+## Liên kết FE
 
-Upload local:
-
-```bash
-curl -X POST http://127.0.0.1:8100/api/lambda/requests/upload \
-  -F function=easyocr \
-  -F file=@./photo.png \
-  -F image_file_name=photo.png
-```
-
-Detect OCR đồng bộ:
-
-```bash
-curl -X POST http://127.0.0.1:8100/api/v1/detect/ocr \
-  -F file=@./photo.png \
-  -F image_file_name=photo.png
-```
-
-## Lambda functions
-
-| id | Output |
-|----|--------|
-| `easyocr` | boxes `kind=ocr` + `transcription` + `confidence` |
+1. Vite proxy `/ai` → `http://127.0.0.1:8100` (`frontend/vite.config.ts`)
+2. `frontend/src/api/ai.ts` gọi `POST /ai/api/v1/detect/ocr`
+3. Nút Auto-Label trên Jobs ghi annotation về Django

@@ -1,4 +1,4 @@
-"""Text detection / recognition with EasyOCR."""
+"""Nhận dạng chữ bằng EasyOCR."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 
 from app.config import get_settings
-from app.schemas import AnnotationOut, Kind
+from app.schemas import AnnotationOut
 
 _READER: Any = None
 _LOCK = threading.Lock()
@@ -23,8 +23,7 @@ def _reader():
             return _READER
         import easyocr
 
-        langs = get_settings().easyocr_lang_list
-        _READER = easyocr.Reader(langs, gpu=False)
+        _READER = easyocr.Reader(get_settings().easyocr_lang_list, gpu=False)
         return _READER
 
 
@@ -34,9 +33,8 @@ def detect_text(
     image_file_name: str,
     min_confidence: float = 0.3,
 ) -> list[AnnotationOut]:
-    """Run EasyOCR; return OCR annotations in Label Space JSON shape."""
+    """Chạy EasyOCR; trả annotation kind=ocr."""
     reader = _reader()
-    # EasyOCR expects RGB
     rgb = image_bgr[:, :, ::-1]
     results = reader.readtext(rgb)
 
@@ -47,17 +45,15 @@ def detect_text(
             continue
         xs = [float(p[0]) for p in bbox_pts]
         ys = [float(p[1]) for p in bbox_pts]
-        x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
         out.append(
             AnnotationOut.from_xyxy(
                 image_file_name=image_file_name,
-                kind=Kind.ocr,
-                x1=x1,
-                y1=y1,
-                x2=x2,
-                y2=y2,
+                x1=min(xs),
+                y1=min(ys),
+                x2=max(xs),
+                y2=max(ys),
                 confidence=conf_f,
-                transcription=str(text),
+                text=str(text),
             )
         )
     return out

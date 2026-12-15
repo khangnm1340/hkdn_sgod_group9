@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { autoLabelJobApi } from '../../api/ai';
 import {
   createJobApi,
   exportJobAnnotationsApi,
@@ -45,6 +46,7 @@ export function JobsManagementPage() {
   const queryClient = useQueryClient();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
+  const [autoLabelJobId, setAutoLabelJobId] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const importTargetJobRef = useRef<BackendJob | null>(null);
 
@@ -126,6 +128,53 @@ export function JobsManagementPage() {
         tone: 'error',
         text: getApiErrorMessage(err, 'Failed to export job annotations.'),
       });
+    }
+  };
+
+  const handleAutoLabel = async (job: BackendJob) => {
+    if (autoLabelJobId) return;
+    setFeedback({
+      tone: 'info',
+      text: `Auto-Label (EasyOCR) running on Job #${job.seq}…`,
+    });
+    setAutoLabelJobId(job.id);
+    try {
+      const result = await autoLabelJobApi(job.id, job.image_count, (done, total) => {
+        setFeedback({
+          tone: 'info',
+          text: `Auto-Label Job #${job.seq}: ${done}/${total} images…`,
+        });
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+        queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+      ]);
+      if (result.errors.length > 0 && result.boxesAdded === 0) {
+        setFeedback({
+          tone: 'error',
+          text: `Auto-Label failed for Job #${job.seq}. ${result.errors[0] ?? ''} (Is AI service on :8100 running?)`,
+        });
+      } else if (result.errors.length > 0) {
+        setFeedback({
+          tone: 'info',
+          text: `Auto-Label Job #${job.seq}: added ${result.boxesAdded} boxes; ${result.errors.length} image(s) failed.`,
+        });
+      } else {
+        setFeedback({
+          tone: 'info',
+          text: `Auto-Label done for Job #${job.seq}: ${result.boxesAdded} OCR boxes on ${result.imagesProcessed} images.`,
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: getApiErrorMessage(
+          err,
+          `Auto-Label failed for Job #${job.seq}. Start ai-service on port 8100.`,
+        ),
+      });
+    } finally {
+      setAutoLabelJobId(null);
     }
   };
 
@@ -259,14 +308,10 @@ export function JobsManagementPage() {
                     <button
                       type="button"
                       className="job-btn job-btn--dark"
-                      onClick={() =>
-                        setFeedback({
-                          tone: 'info',
-                          text: `Auto-Label is not enabled on backend yet (Job #${job.seq}).`,
-                        })
-                      }
+                      disabled={autoLabelJobId !== null}
+                      onClick={() => void handleAutoLabel(job)}
                     >
-                      Auto-Label
+                      {autoLabelJobId === job.id ? 'Auto-Label…' : 'Auto-Label'}
                     </button>
                   </div>
                 </div>
