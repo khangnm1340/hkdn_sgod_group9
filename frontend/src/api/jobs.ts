@@ -4,6 +4,15 @@ import type { BackendUserBrief } from './tasks';
 
 export type BackendJobStatus = 'in_progress' | 'rejected' | 'completed';
 export type BackendJobStage = 'annotation' | 'validation' | 'acceptance';
+export type JobType = 'ground_truth';
+export type FrameSelectionMethod = 'random' | 'random_per_job' | 'manual';
+
+export interface JobCreationMeta {
+  jobType: JobType;
+  frameSelectionMethod: FrameSelectionMethod;
+  frameCount: number;
+  seed?: string;
+}
 
 export interface BackendJob {
   id: string;
@@ -92,6 +101,48 @@ export function setStoredJobStage(jobId: string, stage: BackendJobStage): void {
   }
 }
 
+const JOB_ASSIGNEES_STORAGE_KEY = 'label_space_job_assignees';
+const JOB_META_STORAGE_KEY = 'label_space_job_meta';
+
+// shortcut: backend Job model on main has no assignee column yet; persist edited assignee in localStorage
+export function getStoredJobAssignee(jobId: string, fallback = ''): string {
+  try {
+    const raw = window.localStorage.getItem(JOB_ASSIGNEES_STORAGE_KEY);
+    if (raw) {
+      const map = JSON.parse(raw) as Record<string, string>;
+      if (typeof map[jobId] === 'string') return map[jobId];
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+export function setStoredJobAssignee(jobId: string, assignee: string): void {
+  try {
+    const raw = window.localStorage.getItem(JOB_ASSIGNEES_STORAGE_KEY);
+    const map: Record<string, string> = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[jobId] = assignee;
+    window.localStorage.setItem(JOB_ASSIGNEES_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+// shortcut: backend POST /api/v1/jobs/ only accepts task_id and quantity; store CVAT job options locally
+export function setStoredJobMeta(jobId: string, meta: JobCreationMeta): void {
+  try {
+    const raw = window.localStorage.getItem(JOB_META_STORAGE_KEY);
+    const map: Record<string, JobCreationMeta> = raw
+      ? (JSON.parse(raw) as Record<string, JobCreationMeta>)
+      : {};
+    map[jobId] = meta;
+    window.localStorage.setItem(JOB_META_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export async function listJobsApi(taskId?: string): Promise<BackendJob[]> {
   const { data } = await apiClient.get<BackendJob[]>('/v1/jobs/', {
     params: taskId ? { task_id: taskId } : undefined,
@@ -118,6 +169,10 @@ export async function updateJobApi(
 ): Promise<BackendJob> {
   const { data } = await apiClient.patch<BackendJob>(`/v1/jobs/${jobId}/`, payload);
   return data;
+}
+
+export async function deleteJobApi(jobId: string): Promise<void> {
+  await apiClient.delete(`/v1/jobs/${jobId}/`);
 }
 
 export async function getJobImageByOrdinalApi(
