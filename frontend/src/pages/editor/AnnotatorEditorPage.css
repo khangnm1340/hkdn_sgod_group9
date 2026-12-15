@@ -546,6 +546,10 @@
   background-color: #10b981;
 }
 
+.editor-dot--rose {
+  background-color: #ef4444;
+}
+
 /* Selected Annotation Card */
 .editor-selected-card {
   background-color: #222631;
@@ -596,9 +600,26 @@
   color: #fbbf24;
 }
 
-.editor-status-badge--completed {
+.editor-status-badge--approved {
   background-color: #064e3b;
   color: #34d399;
+}
+
+.editor-status-badge--rejected {
+  background-color: #450a0a;
+  color: #f87171;
+}
+
+.editor-status-select {
+  border: none;
+  outline: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.editor-status-select option {
+  background-color: #1e222b;
+  color: #e2e8f0;
 }
 
 .editor-relabel-field {

@@ -40,7 +40,28 @@ import {
 } from '../../lib/editor-utils';
 import './AnnotatorEditorPage.css';
 
-export type AnnotationStatus = 'in-progress' | 'completed';
+export type AnnotationStatus = 'in-progress' | 'approved' | 'rejected';
+
+const ANNOTATION_STATUS_META: Record<
+  AnnotationStatus,
+  { label: string; badgeClass: string; dotClass: string }
+> = {
+  'in-progress': {
+    label: 'In progress',
+    badgeClass: 'editor-status-badge--progress',
+    dotClass: 'editor-dot--amber',
+  },
+  approved: {
+    label: 'Approved',
+    badgeClass: 'editor-status-badge--approved',
+    dotClass: 'editor-dot--emerald',
+  },
+  rejected: {
+    label: 'Rejected',
+    badgeClass: 'editor-status-badge--rejected',
+    dotClass: 'editor-dot--rose',
+  },
+};
 
 export interface AnnotationItem extends BoundingBox {
   id: string;
@@ -553,23 +574,26 @@ function AnnotatorEditorWorkspace({
     [annotations, applyAnnotationsChange, selectedId],
   );
 
-  const handleToggleLock = (targetId: string) => {
+  const handleStatusChange = (targetId: string, nextStatus: AnnotationStatus) => {
+    const nextLocked = nextStatus === 'approved';
     applyAnnotationsChange(
-      annotations.map((item) => {
-        if (item.id !== targetId) return item;
-        const nextLocked = !item.locked;
-        return {
-          ...item,
-          locked: nextLocked,
-          status: nextLocked ? 'completed' : 'in-progress',
-        };
-      }),
+      annotations.map((item) =>
+        item.id === targetId
+          ? { ...item, status: nextStatus, locked: nextLocked }
+          : item,
+      ),
     );
     if (selectedId === targetId) {
       setDraftCoords(null);
       setDraftLabel(null);
       setDraftText(null);
     }
+  };
+
+  const handleToggleLock = (targetId: string) => {
+    const target = annotations.find((item) => item.id === targetId);
+    if (!target) return;
+    handleStatusChange(targetId, target.locked ? 'in-progress' : 'approved');
   };
 
   useEffect(() => {
@@ -1095,7 +1119,7 @@ function AnnotatorEditorWorkspace({
                       ? clampBox(draftCoords, imageWidth, imageHeight)
                       : item;
                   const tagPrefix = `${item.label} #${item.index}`;
-                  const tagStatus = item.locked ? 'Completed (Locked)' : 'In progress';
+                  const tagStatus = `${ANNOTATION_STATUS_META[item.status].label}${item.locked ? ' (Locked)' : ''}`;
                   const liveText = isSelected && draftText !== null ? draftText : item.text;
                   const tagPreview = !isFace ? formatOcrTagPreview(liveText) : '';
 
@@ -1198,21 +1222,15 @@ function AnnotatorEditorWorkspace({
                     Selected: {selectedAnnotation.label} #{selectedAnnotation.index}
                   </h2>
                   <span
-                    className={`editor-status-badge ${selectedAnnotation.locked
-                      ? 'editor-status-badge--completed'
-                      : 'editor-status-badge--progress'
-                      }`}
+                    className={`editor-status-badge ${ANNOTATION_STATUS_META[selectedAnnotation.status].badgeClass}`}
                   >
                     <span
-                      className={`editor-dot ${selectedAnnotation.locked
-                        ? 'editor-dot--emerald'
-                        : 'editor-dot--amber'
-                        }`}
+                      className={`editor-dot ${ANNOTATION_STATUS_META[selectedAnnotation.status].dotClass}`}
                       aria-hidden="true"
                     />
-                    {selectedAnnotation.locked
-                      ? 'Completed'
-                      : `In Progress · v${selectedAnnotation.version}`}
+                    {selectedAnnotation.status === 'in-progress'
+                      ? `In progress · v${selectedAnnotation.version}`
+                      : ANNOTATION_STATUS_META[selectedAnnotation.status].label}
                   </span>
                 </div>
 
@@ -1365,7 +1383,7 @@ function AnnotatorEditorWorkspace({
                             ? `Unlock ${item.label} #${item.index}`
                             : `Lock ${item.label} #${item.index}`
                         }
-                        title={item.locked ? 'Unlock annotation' : 'Mark completed & lock'}
+                        title={item.locked ? 'Unlock annotation' : 'Approve & lock'}
                         onClick={(event) => {
                           event.stopPropagation();
                           handleToggleLock(item.id);
@@ -1396,14 +1414,20 @@ function AnnotatorEditorWorkspace({
                         <Trash2 size={14} aria-hidden="true" />
                       </button>
 
-                      <span
-                        className={`editor-status-badge ${item.locked
-                          ? 'editor-status-badge--completed'
-                          : 'editor-status-badge--progress'
-                          }`}
+                      <select
+                        aria-label={`Status for ${item.label} #${item.index}`}
+                        className={`editor-status-badge editor-status-select ${ANNOTATION_STATUS_META[item.status].badgeClass}`}
+                        value={item.status}
+                        onClick={(event) => event.stopPropagation()}
+                        onKeyDown={(event) => event.stopPropagation()}
+                        onChange={(event) =>
+                          handleStatusChange(item.id, event.target.value as AnnotationStatus)
+                        }
                       >
-                        {item.locked ? 'Completed' : 'In progress'}
-                      </span>
+                        <option value="in-progress">In progress</option>
+                        <option value="approved">Approved</option>
+                        <option value="rejected">Rejected</option>
+                      </select>
                     </div>
                   </div>
                 );

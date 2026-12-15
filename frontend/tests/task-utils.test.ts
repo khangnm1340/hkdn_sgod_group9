@@ -65,3 +65,38 @@ test('hex and HSV/RGB conversions parse and round-trip Figma default #22194D', (
   const roundTrip = hsvToRgb(rgbToHsv(parsed!));
   assert.equal(rgbToHex(roundTrip), '22194D');
 });
+
+test('validateCreateTask validates image quality, overlap size, and segment size', () => {
+  assert.deepEqual(
+    validateCreateTask('OCR Task', 'Plate', 1, [], {
+      imageQuality: '70',
+      overlapSize: '',
+      segmentSize: '',
+    }),
+    {},
+  );
+
+  assert.deepEqual(
+    validateCreateTask('OCR Task', 'Plate', 1, [], {
+      imageQuality: '101',
+      overlapSize: '-1',
+      segmentSize: '0',
+    }),
+    {
+      imageQuality: 'Image quality must be an integer between 1 and 100.',
+      overlapSize: 'Overlap size must be a non-negative integer.',
+      segmentSize: 'Segment size must be a positive integer.',
+    },
+  );
+
+  assert.deepEqual(
+    validateCreateTask('OCR Task', 'Plate', 1, [], {
+      imageQuality: '70',
+      overlapSize: '10',
+      segmentSize: '10',
+    }),
+    {
+      overlapSize: 'Overlap size must be less than segment size.',
+    },
+  );
+});
