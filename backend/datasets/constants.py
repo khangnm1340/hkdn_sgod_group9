@@ -7,6 +7,18 @@ class Kind:
     values = (OCR, FACE)
 
 
+class JobType:
+    ANNOTATION = "annotation"
+    GROUND_TRUTH = "ground_truth"
+    values = (ANNOTATION, GROUND_TRUTH)
+
+
+class FrameSelectionMethod:
+    RANDOM = "random"
+    MANUAL = "manual"
+    values = (RANDOM, MANUAL)
+
+
 class JobStatus:
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"

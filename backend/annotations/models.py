@@ -27,6 +27,18 @@ class Annotation(models.Model):
         related_name="annotations",
     )
 
+    # Non-null only for Ground Truth annotations; CASCADE deletes GT annotations
+    # when the GT Job is deleted without affecting regular annotations (job=None).
+    job = models.ForeignKey(
+        "datasets.Job",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="ground_truth_annotations",
+    )
+
+    is_ground_truth = models.BooleanField(default=False, db_index=True)
+
     n = models.PositiveIntegerField(default=1)  # position in the file / editor
 
     kind = models.CharField(
@@ -75,6 +87,23 @@ class Annotation(models.Model):
 
     class Meta:
         db_table = "annotations"
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(is_ground_truth=False, job__isnull=True)
+                    | models.Q(is_ground_truth=True, job__isnull=False)
+                ),
+                name="annotation_gt_job_consistency",
+            ),
+        ]
         indexes = [
             models.Index(fields=["image", "kind"], name="ann_image_kind_idx"),
+            models.Index(
+                fields=["image", "is_ground_truth", "kind"],
+                name="ann_img_gt_kind_idx",
+            ),
+            models.Index(
+                fields=["job", "image"],
+                name="ann_job_image_idx",
+            ),
         ]

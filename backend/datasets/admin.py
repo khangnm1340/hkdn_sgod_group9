@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Task, Job, Image
+from .models import GroundTruthImage, Image, Job, Task
 
 
 @admin.register(Task)
@@ -12,8 +12,13 @@ class TaskAdmin(admin.ModelAdmin):
 
 @admin.register(Job)
 class JobAdmin(admin.ModelAdmin):
-    list_display = ("task", "seq", "status", "quantity")
-    list_filter = ("status",)
+    list_display = ("task", "seq", "job_type", "status", "is_validated", "quantity")
+    list_filter = ("job_type", "status", "is_validated")
+
+
+@admin.register(GroundTruthImage)
+class GroundTruthImageAdmin(admin.ModelAdmin):
+    list_display = ("job", "image", "created_at")
 
 
 @admin.register(Image)
