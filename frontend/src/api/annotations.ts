@@ -51,3 +51,24 @@ export async function replaceImageAnnotationsApi(
   );
   return data;
 }
+
+export interface FaceDetectResponse {
+  request_id: string;
+  status: string;
+  faces_detected: number;
+  annotations: BackendAnnotation[];
+}
+
+export async function autoDetectFacesApi(
+  imageId: string,
+  options: { threshold?: number; mode?: 'merge' | 'replace' } = {},
+): Promise<FaceDetectResponse> {
+  const { data } = await apiClient.post<FaceDetectResponse>(
+    `/v1/images/${imageId}/face-detect/`,
+    {
+      threshold: options.threshold ?? 0.5,
+      mode: options.mode ?? 'replace',
+    },
+  );
+  return data;
+}

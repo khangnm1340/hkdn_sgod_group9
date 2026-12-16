@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
+  autoDetectFacesApi,
   getImageFileUrl,
   replaceImageAnnotationsApi,
   type BackendAnnotation,
@@ -287,6 +288,36 @@ function AnnotatorEditorWorkspace({
   const [zoom, setZoom] = useState(100);
   const [isSaved, setIsSaved] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isDetecting, setIsDetecting] = useState(false);
+
+  const handleAutoDetectFace = async () => {
+  if (!isFace || !imageMeta || isDetecting) return;
+  setIsDetecting(true);
+  setSaveError(null);
+  try {
+    const res = await autoDetectFacesApi(imageMeta.id, {
+      threshold: 0.5,
+      mode: 'replace',
+    });
+    const nextItems = mapBackendAnnotations(res.annotations, mode);
+    setHistory(createHistory(nextItems));
+    setSelectedId(nextItems[0]?.id ?? null);
+    setDraftCoords(null);
+    setDraftLabel(null);
+    setDraftText(null);
+    setIsSaved(true);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['job-image-ordinal', jobId] }),
+      queryClient.invalidateQueries({ queryKey: ['job', jobId] }),
+      queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+      queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+    ]);
+  } catch (err) {
+    setSaveError(getApiErrorMessage(err, 'Face AI detection failed.'));
+  } finally {
+    setIsDetecting(false);
+  }
+};
   const [saveError, setSaveError] = useState<string | null>(null);
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [interaction, setInteraction] = useState<DragInteraction | null>(null);
@@ -974,6 +1005,17 @@ function AnnotatorEditorWorkspace({
               {saveError}
             </span>
           ) : null}
+          {isFace ? (
+            <button
+              type="button"
+              className="editor-btn"
+              disabled={!hasImage || isDetecting || isSaving}
+              onClick={() => void handleAutoDetectFace()}
+              title="Run YOLOv8n Face Auto-Detection"
+            >
+              {isDetecting ? 'Detecting...' : 'Auto Detect Face'}
+            </button>
+          ) : null}  
           <button
             type="button"
             className="editor-btn"
