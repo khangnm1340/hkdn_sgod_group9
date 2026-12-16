@@ -92,9 +92,6 @@ export function MainLayout() {
               >
                 Jobs
               </NavLink>
-              <NavLink to="/profile" className={navLinkClass}>
-                Profile Setting
-              </NavLink>
             </div>
           </div>
 

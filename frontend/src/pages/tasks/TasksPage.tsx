@@ -67,11 +67,19 @@ export function TasksPage() {
       }
 
       const refreshed = await getTaskApi(created.id);
-      if (refreshed.unassigned_count > 0) {
+      // shortcut: split jobs via sequential POST /jobs calls (max 100/job); replace with backend segment_size when BE supports it
+      let remaining = refreshed.unassigned_count;
+      const chunkSize =
+        input.segmentSize && input.segmentSize >= 1
+          ? Math.min(input.segmentSize, 100)
+          : 100;
+      while (remaining > 0) {
+        const quantity = Math.min(remaining, chunkSize);
         await createJobApi({
           task_id: created.id,
-          quantity: Math.min(refreshed.unassigned_count, 100),
+          quantity,
         });
+        remaining -= quantity;
       }
     } catch (uploadError) {
       await queryClient.invalidateQueries({ queryKey: ['tasks'] });
