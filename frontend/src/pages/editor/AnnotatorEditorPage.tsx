@@ -16,9 +16,22 @@ import {
   type BackendAnnotation,
   type SaveAnnotationInput,
 } from '../../api/annotations';
-import { getJobApi, getJobImageByOrdinalApi, updateJobApi } from '../../api/jobs';
+import {
+  getJobApi,
+  getJobImageByOrdinalApi,
+  getStoredJobStage,
+  setStoredJobStage,
+  updateJobApi,
+} from '../../api/jobs';
 import { getStoredTaskMode } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
+import { useAuth } from '../../lib/auth-context';
+import {
+  getJobOrgMeta,
+  recordImageQc,
+  saveJobOrgMeta,
+  type JobOrgMeta,
+} from '../../lib/org-store';
 import {
   MIN_BOX_SIZE,
   clamp,
@@ -281,6 +294,39 @@ function AnnotatorEditorWorkspace({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
+  const { user } = useAuth();
+
+  const [jobStage, setJobStage] = useState(() =>
+    jobId ? getStoredJobStage(jobId) : 'annotation',
+  );
+  const [jobOrgMeta, setJobOrgMeta] = useState<JobOrgMeta>(() => getJobOrgMeta(jobId));
+  const currentQc = initialImageMeta
+    ? jobOrgMeta.qcByImage[initialImageMeta.id] ?? null
+    : null;
+  const [qcComment, setQcComment] = useState(currentQc?.comment ?? '');
+  const [qcError, setQcError] = useState<string | null>(null);
+
+  const handleImageQc = (decision: 'accepted' | 'rejected') => {
+    if (!imageMeta) return;
+    setQcError(null);
+    try {
+      const updated = recordImageQc(jobOrgMeta, {
+        imageId: imageMeta.id,
+        ordinal,
+        status: decision,
+        comment: qcComment,
+        reviewer: user?.email ?? 'reviewer',
+      });
+      saveJobOrgMeta(jobId, updated);
+      setJobOrgMeta(updated);
+      if (decision === 'rejected' && jobStage === 'validation') {
+        setStoredJobStage(jobId, 'annotation');
+        setJobStage('annotation');
+      }
+    } catch (err) {
+      setQcError(err instanceof Error ? err.message : 'Failed to save QC decision.');
+    }
+  };
 
   const isFace = mode === 'face';
   const modeTitle = isFace ? 'Face' : 'OCR';
@@ -1187,6 +1233,53 @@ function AnnotatorEditorWorkspace({
 
         {/* Right Inspector Panel */}
         <aside className="editor-inspector" aria-label="Annotation Inspector">
+          {jobStage === 'validation' ? (
+            <section className="editor-qc-bar" aria-label="Image Quality Control">
+              <div className="editor-qc-bar__head">
+                <span>Validation QC</span>
+                <span className="editor-qc-bar__state">
+                  {currentQc ? currentQc.status : 'pending'}
+                </span>
+              </div>
+              {qcError ? (
+                <p className="editor-qc-bar__err" role="alert">
+                  {qcError}
+                </p>
+              ) : null}
+              <textarea
+                rows={2}
+                className="editor-relabel-field__input editor-ocr-textarea"
+                placeholder="Comment (required if rejecting)..."
+                aria-label="QC comment"
+                value={qcComment}
+                onChange={(event) => setQcComment(event.target.value)}
+              />
+              <div className="editor-qc-bar__actions">
+                <button
+                  type="button"
+                  className="editor-qc-bar__btn editor-qc-bar__btn--accept"
+                  disabled={!hasImage}
+                  onClick={() => handleImageQc('accepted')}
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  className="editor-qc-bar__btn editor-qc-bar__btn--reject"
+                  disabled={!hasImage}
+                  onClick={() => handleImageQc('rejected')}
+                >
+                  Reject
+                </button>
+              </div>
+            </section>
+          ) : currentQc?.status === 'rejected' ? (
+            <div className="editor-qc-bar editor-qc-bar--rejected" role="alert">
+              <strong>Rejected in QC</strong>
+              <p>{currentQc.comment}</p>
+            </div>
+          ) : null}
+
           <div className="editor-filters">
             <button
               type="button"

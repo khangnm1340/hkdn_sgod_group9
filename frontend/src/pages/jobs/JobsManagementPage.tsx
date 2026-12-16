@@ -31,6 +31,13 @@ import {
 } from '../../api/jobs';
 import { getStoredTaskMode, listTasksApi } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
+import { useOrg } from '../../lib/org-context';
+import {
+  canManageTasksAndJobs,
+  checkValidatorDistinct,
+  getJobOrgMeta,
+  saveJobOrgMeta,
+} from '../../lib/org-store';
 import { CreateJobModal } from './CreateJobModal';
 import './Jobs.css';
 
@@ -88,6 +95,10 @@ function formatJobTimestamp(isoDate: string): string {
 export function JobsManagementPage() {
   const { taskId } = useParams();
   const queryClient = useQueryClient();
+  const { activeOrg, activeRole } = useOrg();
+  const canManage = canManageTasksAndJobs(activeRole);
+  const orgWorkers = (activeOrg?.members ?? []).filter((m) => m.role === 'worker');
+
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [pendingDeleteJob, setPendingDeleteJob] = useState<BackendJob | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -162,7 +173,21 @@ export function JobsManagementPage() {
     setOpenMenuKey(null);
   };
 
-  const handleAssigneeChange = (jobId: string, value: string) => {
+  const handleAssigneeChange = (jobId: string, value: string, stage: BackendJobStage) => {
+    if (activeOrg) {
+      const meta = getJobOrgMeta(jobId);
+      if (stage === 'validation') {
+        const distinctErr = checkValidatorDistinct(meta.annotatorEmail, value);
+        if (distinctErr) {
+          setFeedback({ tone: 'error', text: distinctErr });
+          return;
+        }
+        saveJobOrgMeta(jobId, { ...meta, validatorEmail: value });
+      } else if (stage === 'annotation') {
+        saveJobOrgMeta(jobId, { ...meta, annotatorEmail: value });
+      }
+      setFeedback(null);
+    }
     setAssigneeOverrides((prev) => ({ ...prev, [jobId]: value }));
     setStoredJobAssignee(jobId, value);
   };
@@ -275,13 +300,15 @@ export function JobsManagementPage() {
             </span>
           )}
         </div>
-        <button
-          type="button"
-          className="jobs-primary-btn"
-          onClick={() => setIsCreateOpen(true)}
-        >
-          + Create Job
-        </button>
+        {canManage ? (
+          <button
+            type="button"
+            className="jobs-primary-btn"
+            onClick={() => setIsCreateOpen(true)}
+          >
+            + Create Job
+          </button>
+        ) : null}
       </div>
 
       {feedback ? (
@@ -407,15 +434,17 @@ export function JobsManagementPage() {
                     >
                       Auto-Label
                     </button>
-                    <button
-                      type="button"
-                      className="job-delete-icon-btn"
-                      aria-label={`Delete Job #${job.seq}`}
-                      title={`Delete Job #${job.seq}`}
-                      onClick={() => setPendingDeleteJob(job)}
-                    >
-                      <Trash2 size={20} strokeWidth={1.8} aria-hidden="true" />
-                    </button>
+                    {canManage ? (
+                      <button
+                        type="button"
+                        className="job-delete-icon-btn"
+                        aria-label={`Delete Job #${job.seq}`}
+                        title={`Delete Job #${job.seq}`}
+                        onClick={() => setPendingDeleteJob(job)}
+                      >
+                        <Trash2 size={20} strokeWidth={1.8} aria-hidden="true" />
+                      </button>
+                    ) : null}
                   </div>
                 </div>
 
@@ -425,14 +454,35 @@ export function JobsManagementPage() {
                     <label htmlFor={`job-assignee-${job.id}`} className="job-control-label">
                       Assignee:
                     </label>
-                    <input
-                      id={`job-assignee-${job.id}`}
-                      type="text"
-                      className="job-assignee-input"
-                      placeholder="Select a user"
-                      value={assignee}
-                      onChange={(event) => handleAssigneeChange(job.id, event.target.value)}
-                    />
+                    {activeOrg ? (
+                      <select
+                        id={`job-assignee-${job.id}`}
+                        className="job-assignee-input"
+                        disabled={!canManage}
+                        value={assignee}
+                        onChange={(event) =>
+                          handleAssigneeChange(job.id, event.target.value, stage)
+                        }
+                      >
+                        <option value="">Select a worker</option>
+                        {orgWorkers.map((member) => (
+                          <option key={member.id} value={member.email}>
+                            {member.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        id={`job-assignee-${job.id}`}
+                        type="text"
+                        className="job-assignee-input"
+                        placeholder="Select a user"
+                        value={assignee}
+                        onChange={(event) =>
+                          handleAssigneeChange(job.id, event.target.value, stage)
+                        }
+                      />
+                    )}
                   </div>
 
                   {/* Stage */}

@@ -19,7 +19,7 @@ test('validateCreateTask requires task name, label name, and at least one file',
   assert.deepEqual(validateCreateTask('License Plate OCR v2', 'Plate', 2), {});
 });
 
-test('parseAttributeValues and validateCreateTask validate CVAT-style label attributes', () => {
+test('parseAttributeValues and validateCreateTask validate label attributes', () => {
   assert.deepEqual(parseAttributeValues(' red, blue , red ,, green '), [
     'red',
     'blue',

@@ -9,6 +9,9 @@ import { ProfileSettingsPage } from '../pages/auth/ProfileSettingsPage';
 import { AnnotatorEditorPage } from '../pages/editor/AnnotatorEditorPage';
 import { JobsManagementPage } from '../pages/jobs/JobsManagementPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
+import { CreateOrganizationPage } from '../pages/organization/CreateOrganizationPage';
+import { InvitationsPage } from '../pages/organization/InvitationsPage';
+import { OrganizationPage } from '../pages/organization/OrganizationPage';
 import { OverviewPage } from '../pages/overview/OverviewPage';
 import { TaskDashboardPage } from '../pages/tasks/TaskDashboardPage';
 import { TasksPage } from '../pages/tasks/TasksPage';
@@ -42,6 +45,9 @@ export const router = createBrowserRouter([
       {
         element: <MainLayout />,
         children: [
+          { path: '/organization', element: <OrganizationPage /> },
+          { path: '/organizations/create', element: <CreateOrganizationPage /> },
+          { path: '/invitations', element: <InvitationsPage /> },
           { path: '/tasks', element: <TasksPage /> },
           { path: '/tasks/:taskId/dashboard', element: <TaskDashboardPage /> },
           { path: '/jobs', element: <JobsManagementPage /> },

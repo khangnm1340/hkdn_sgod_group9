@@ -129,7 +129,7 @@ export function setStoredJobAssignee(jobId: string, assignee: string): void {
   }
 }
 
-// shortcut: backend POST /api/v1/jobs/ only accepts task_id and quantity; store CVAT job options locally
+// shortcut: backend POST /api/v1/jobs/ only accepts task_id and quantity; store extra job options locally
 export function setStoredJobMeta(jobId: string, meta: JobCreationMeta): void {
   try {
     const raw = window.localStorage.getItem(JOB_META_STORAGE_KEY);

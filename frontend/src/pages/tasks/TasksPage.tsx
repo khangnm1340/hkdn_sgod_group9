@@ -16,6 +16,8 @@ import {
   type BackendTask,
 } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
+import { useOrg } from '../../lib/org-context';
+import { canManageTasksAndJobs } from '../../lib/org-store';
 import { CreateTaskModal, type NewTaskInput } from './CreateTaskModal';
 import './TasksPage.css';
 
@@ -32,6 +34,8 @@ function formatRelativeTime(isoDate: string): string {
 
 export function TasksPage() {
   const queryClient = useQueryClient();
+  const { activeRole } = useOrg();
+  const canManage = canManageTasksAndJobs(activeRole);
   const [query, setQuery] = useState('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [exportingTaskId, setExportingTaskId] = useState<string | null>(null);
@@ -122,13 +126,15 @@ export function TasksPage() {
           />
         </label>
 
-        <button
-          type="button"
-          className="tasks-page__create-btn"
-          onClick={() => setIsCreateOpen(true)}
-        >
-          + Create Task
-        </button>
+        {canManage ? (
+          <button
+            type="button"
+            className="tasks-page__create-btn"
+            onClick={() => setIsCreateOpen(true)}
+          >
+            + Create Task
+          </button>
+        ) : null}
       </div>
 
       {feedback ? (
@@ -193,7 +199,7 @@ export function TasksPage() {
                 </div>
 
                 <div className="task-card__actions">
-                  {task.can_manage ? (
+                  {task.can_manage && canManage ? (
                     <button
                       type="button"
                       aria-label={`Delete ${task.name}`}
