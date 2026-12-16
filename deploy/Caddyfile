@@ -1,0 +1,29 @@
+# SITE_DOMAIN comes from .env (e.g. lablespace.eastasia.cloudapp.azure.com).
+# Caddy gets and renews a free HTTPS certificate for it automatically.
+{$SITE_DOMAIN} {
+	encode zstd gzip
+
+	# API, Swagger (/api/docs/) and Django admin -> backend
+	@backend path /api /api/* /admin /admin/*
+	handle @backend {
+		reverse_proxy backend:8000 {
+			transport http {
+				read_timeout 300s
+				write_timeout 300s
+			}
+		}
+	}
+
+	# Django static files (admin, Swagger) collected by `collectstatic`
+	handle_path /static/* {
+		root * /srv/static
+		file_server
+	}
+
+	# React app; unknown paths fall back to index.html (React Router)
+	handle {
+		root * /srv/frontend
+		try_files {path} /index.html
+		file_server
+	}
+}
