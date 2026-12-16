@@ -15,7 +15,7 @@ dependencies = [
     "drf-spectacular>=0.30.0",
     "pillow>=13.0.0",
     "pip>=26.3",
-    "psycopg[binary]==3.3.9",
+    "psycopg[binary]>=3.3.9",
     "pytest>=9.2.0",
     "pytest-django>=4.14.0",
     "ruff>=0.17.5",
