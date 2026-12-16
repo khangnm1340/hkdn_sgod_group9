@@ -40,7 +40,7 @@ urlpatterns = [
 
     # Annotation
     path("api/v1/", include("annotations.urls")),
-
+    path("api/v1/", include("face_ai.urls")),
     # Task
     path("api/v1/tasks/", include(task_urlpatterns)),
 

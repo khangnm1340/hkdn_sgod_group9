@@ -78,7 +78,8 @@ INSTALLED_APPS = [
     "datasets",
     "annotations",
     "imports",
-    "tasks",                    # /tasks/{id}/images/: upload local images into a task
+    "tasks",
+    "face_ai",                    # /tasks/{id}/images/: upload local images into a task
 ]
 
 MIDDLEWARE = [
@@ -262,3 +263,6 @@ STORAGE_BACKEND = env("STORAGE_BACKEND", default="local")  # "memory" = in-proce
 STORAGE_FOLDER_IMAGES = "raw-images"
 STORAGE_FOLDER_ANNOTATIONS = "annotations"
 STORAGE_FOLDER_EXPORTS = "exports"
+
+FACE_AI_URL = env("FACE_AI_URL", default="http://127.0.0.1:8001")
+FACE_AI_TIMEOUT = env.int("FACE_AI_TIMEOUT", default=30)
