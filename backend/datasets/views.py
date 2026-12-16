@@ -101,6 +101,8 @@ def task_json(
         "unassigned_count": s.get("unassigned_count", 0),
         "job_count": s.get("job_count", 0),
         "job_seq": d.get("job_seq", 0),
+        "ground_truth_job_id": s.get("ground_truth_job_id"),
+        "ground_truth_ready": s.get("ground_truth_ready", False),
     }
 
 

@@ -12,6 +12,8 @@ from .geometry import RECTANGLE, SHAPES, GeometryError, validate_shape
 class AnnotationReadSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     image_id = serializers.UUIDField()
+    job_id = serializers.UUIDField(allow_null=True)
+    is_ground_truth = serializers.BooleanField()
     kind = serializers.CharField()
     shape_type = serializers.CharField()
     points = serializers.ListField(child=serializers.ListField(child=serializers.FloatField()))

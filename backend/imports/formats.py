@@ -500,9 +500,10 @@ def parse(fmt: str, zf, ann_infos, result) -> None:
 # ------------------------------------------------------------------ export
 
 
-def _boxes(images: list[dict]) -> dict[str, list[dict]]:
+def _boxes(images: list[dict], *, is_ground_truth: bool = False, job_id: str | None = None) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
-    for a in S.repo.annotations_for([image["_id"] for image in images]):
+    for a in S.repo.annotations_for([image["_id"] for image in images],
+                                    is_ground_truth=is_ground_truth, job_id=job_id):
         out.setdefault(a["image_id"], []).append(a)
     return out
 
@@ -511,9 +512,10 @@ def _f(v) -> str:
     return f"{round(float(v), 2):g}"
 
 
-def write(fmt: str, zf, task: dict, images: list[dict], save_images: bool, store, progress) -> None:
+def write(fmt: str, zf, task: dict, images: list[dict], save_images: bool, store, progress,
+          *, is_ground_truth: bool = False, job_id: str | None = None) -> None:
     """Write ``images`` (and their boxes) into the open export ZIP in ``fmt``."""
-    by_image = _boxes(images)
+    by_image = _boxes(images, is_ground_truth=is_ground_truth, job_id=job_id)
     names = list(Kind.values)
     definitions = task.get("attributes", {})
     file_of = {image["_id"]: S._image_path(image)[len(S.IMAGES_PREFIX):] for image in images}

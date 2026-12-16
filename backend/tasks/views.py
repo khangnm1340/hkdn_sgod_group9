@@ -272,14 +272,25 @@ class JobImageByOrdinalView(APIView):
 
         image = images[ordinal]
 
-        # 5. Get saved annotations
+        # 5. Get saved annotations strictly isolated by job type (annotation vs ground_truth)
 
         from annotations.models import Annotation
         from annotations.views import _annotation_data
+        from datasets.constants import JobType
 
-        annotations = Annotation.objects.filter(
-            image_id=image["_id"]
-        ).order_by("n", "created_at")
+        is_gt = job.get("job_type") == JobType.GROUND_TRUTH
+        if is_gt:
+            annotations = Annotation.objects.filter(
+                image_id=image["_id"],
+                is_ground_truth=True,
+                job_id=job["_id"],
+            ).order_by("n", "created_at")
+        else:
+            annotations = Annotation.objects.filter(
+                image_id=image["_id"],
+                is_ground_truth=False,
+                job__isnull=True,
+            ).order_by("n", "created_at")
 
         # 6. Return image and navigation information
 
@@ -288,6 +299,8 @@ class JobImageByOrdinalView(APIView):
             "task_id": task["_id"],
 
             "job_id": job["_id"],
+
+            "job_type": job.get("job_type", JobType.ANNOTATION),
 
             "ordinal": ordinal,
 
