@@ -257,12 +257,14 @@ def analyze_archive(zf: zipfile.ZipFile, fmt: str = FMT_LABEL_SPACE) -> Analysis
             image_infos[name] = info
         else:
             other = F.detect([name])
-            hint = ""
             if F.role(other, name) == "ann" and other != fmt:
-                hint = f' Tệp này giống format "{other}": hãy chọn Import format = {other} (hoặc Auto).'
-            result.error(name, "wrong_format" if hint else "unsupported_file",
-                         f'Tệp không được hỗ trợ trong gói ZIP: "{name}" (format {fmt}: ảnh JPG/PNG và '
-                         f'{F.EXPECTED[fmt]}).' + hint)
+                result.error(
+                    name,
+                    "wrong_format",
+                    f'Tệp này giống format "{other}": hãy chọn Import format = {other} (hoặc Auto).',
+                )
+            else:
+                result.warn(name, "unsupported_file_skipped", f'Bỏ qua mục không phải ảnh: "{name}".')
 
     # ---- pass 2: decode images with bounded reads ------------------------
     total = 0
@@ -270,7 +272,11 @@ def analyze_archive(zf: zipfile.ZipFile, fmt: str = FMT_LABEL_SPACE) -> Analysis
         if info.compress_size and info.file_size / info.compress_size > settings.IMPORT_MAX_RATIO:
             result.error(name, "suspicious_ratio", f'Tỉ lệ nén bất thường ở "{name}" (nghi ngờ zip bomb).')
             continue
-        data = _read_bounded(zf, info, settings.IMPORT_MAX_IMAGE_BYTES)
+        try:
+            data = _read_bounded(zf, info, settings.IMPORT_MAX_IMAGE_BYTES)
+        except (OSError, zipfile.BadZipFile) as exc:
+            result.warn(name, "invalid_image_skipped", f'Bỏ qua ảnh không đọc được "{name}": {exc}')
+            continue
         if data is None:
             result.error(name, "image_too_large", f'Ảnh "{name}" vượt giới hạn dung lượng.')
             continue
@@ -281,7 +287,7 @@ def analyze_archive(zf: zipfile.ZipFile, fmt: str = FMT_LABEL_SPACE) -> Analysis
         try:
             mime, width, height = _decode_image(data)
         except ValueError as exc:
-            result.error(name, "invalid_image", f'"{name}": {exc}')
+            result.warn(name, "invalid_image_skipped", f'Bỏ qua ảnh không đọc được "{name}": {exc}')
             continue
         result.images.append(
             ImagePlan(
@@ -296,7 +302,7 @@ def analyze_archive(zf: zipfile.ZipFile, fmt: str = FMT_LABEL_SPACE) -> Analysis
             )
         )
 
-    if not image_infos:
+    if not result.images:
         result.error("archive", "no_images", "Gói ZIP không chứa ảnh JPG/PNG nào.")
 
     # ---- pass 3: annotation files of the chosen format --------------------

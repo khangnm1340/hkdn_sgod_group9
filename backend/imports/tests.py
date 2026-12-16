@@ -158,11 +158,21 @@ class ValidateTests(ImportExportBase):
         z = make_zip({"images/a.png": png_bytes()}, "{not json")
         self.assertEqual(self.validate(z).json()["errors"][0]["code"], "invalid_json")
 
-    def test_text_file_renamed_to_jpg_rejected(self):
+    def test_corrupt_image_is_skipped_when_valid_images_are_present(self):
+        files = {f"images/image_{i:03}.png": png_bytes() for i in range(99)}
+        files["images/broken.jpg"] = b"this is not an image"
+        body = self.validate(make_zip(files)).json()
+        self.assertEqual(body["status"], "validated", body["errors"])
+        self.assertEqual(body["summary"]["images_found"], 99)
+        self.assertEqual(body["errors"], [])
+        self.assertEqual(body["warnings"][0]["code"], "invalid_image_skipped")
+
+    def test_text_file_renamed_to_jpg_skipped_and_empty_zip_fails(self):
         res = self.validate(make_zip({"images/fake.jpg": b"this is not an image"}))
         body = res.json()
         self.assertEqual(body["status"], "failed")
-        self.assertEqual(body["errors"][0]["code"], "invalid_image")
+        self.assertIn("no_images", [e["code"] for e in body["errors"]])
+        self.assertEqual(body["warnings"][0]["code"], "invalid_image_skipped")
 
     def test_zip_of_a_folder_is_accepted(self):
         # Zipping the folder itself ("dataset/...") instead of its contents.
@@ -183,9 +193,11 @@ class ValidateTests(ImportExportBase):
         self.assertEqual(body["status"], "validated", body["errors"])
         self.assertEqual(body["summary"]["annotations_found"], 2)
 
-    def test_unsupported_file_and_missing_images_dir(self):
+    def test_unrelated_zip_files_are_skipped_and_image_less_zip_fails(self):
         body = self.validate(make_zip({"images/a.png": png_bytes(), "notes.txt": b"x"})).json()
-        self.assertEqual(body["errors"][0]["code"], "unsupported_file")
+        self.assertEqual(body["status"], "validated")
+        self.assertEqual(body["summary"]["images_found"], 1)
+        self.assertEqual(body["warnings"][0]["code"], "unsupported_file_skipped")
         body = self.validate(make_zip({"readme.txt": b"x"})).json()
         self.assertIn("no_images", [e["code"] for e in body["errors"]])
 
