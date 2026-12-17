@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Lock, LockOpen, Redo2, Trash2, Undo2 } from 'lucide-react';
+import { Lock, LockOpen, Redo2, Trash2, Undo2, Wand2, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -16,6 +16,11 @@ import {
   type BackendAnnotation,
   type SaveAnnotationInput,
 } from '../../api/annotations';
+import {
+  invokeLambdaFunctionApi,
+  listLambdaFunctionsApi,
+  type LambdaInferenceMetrics,
+} from '../../api/ai';
 import { getJobApi, getJobImageByOrdinalApi, updateJobApi } from '../../api/jobs';
 import { getStoredTaskMode } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
@@ -24,7 +29,6 @@ import {
   clamp,
   clampBox,
   createHistory,
-  formatOcrTagPreview,
   moveBox,
   normalizeAnnotationLabel,
   normalizeDrawnBox,
@@ -288,6 +292,22 @@ function AnnotatorEditorWorkspace({
   const [isSaved, setIsSaved] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [isAiPopoverOpen, setIsAiPopoverOpen] = useState(false);
+  const [isRunningAi, setIsRunningAi] = useState(false);
+  const [aiModelId, setAiModelId] = useState('');
+  const [saveAiToDb, setSaveAiToDb] = useState(false);
+  const [aiMetrics, setAiMetrics] = useState<LambdaInferenceMetrics | null>(null);
+
+  const { data: lambdaModels = [] } = useQuery({
+    queryKey: ['lambda-functions'],
+    queryFn: listLambdaFunctionsApi,
+  });
+
+  useEffect(() => {
+    if (!aiModelId && lambdaModels.length > 0) {
+      setAiModelId(lambdaModels[0].id);
+    }
+  }, [lambdaModels, aiModelId]);
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [interaction, setInteraction] = useState<DragInteraction | null>(null);
   const [fitSize, setFitSize] = useState({
@@ -443,6 +463,79 @@ function AnnotatorEditorWorkspace({
     },
     [annotations, applyAnnotationsChange, draftText, selectedAnnotation],
   );
+
+  const handleRunAiOnImage = useCallback(async () => {
+    if (!imageMeta?.id || !aiModelId) return;
+    setIsRunningAi(true);
+    setSaveError(null);
+    try {
+      const res = await invokeLambdaFunctionApi(aiModelId, {
+        imageId: imageMeta.id,
+        saveToDb: saveAiToDb,
+      });
+      setAiMetrics(res.metrics ?? null);
+
+      const newItems: AnnotationItem[] = [];
+      res.annotations.forEach((d, idx) => {
+        let x1 = 0;
+        let y1 = 0;
+        let x2 = 0;
+        let y2 = 0;
+
+        if (Array.isArray(d.bbox) && d.bbox.length >= 4) {
+          x1 = d.bbox[0];
+          y1 = d.bbox[1];
+          x2 = d.bbox[0] + d.bbox[2];
+          y2 = d.bbox[1] + d.bbox[3];
+        } else if (Array.isArray(d.points) && d.points.length >= 2 && Array.isArray(d.points[0])) {
+          const pts = d.points as number[][];
+          const xs = pts.map((p) => p[0]);
+          const ys = pts.map((p) => p[1]);
+          x1 = Math.min(...xs);
+          y1 = Math.min(...ys);
+          x2 = Math.max(...xs);
+          y2 = Math.max(...ys);
+        } else {
+          return;
+        }
+
+        const w = Math.max(MIN_BOX_SIZE, x2 - x1);
+        const h = Math.max(MIN_BOX_SIZE, y2 - y1);
+        const text = d.transcription ?? d.text ?? '';
+        const itemKind = d.kind === 'face' ? 'face' : 'ocr';
+
+        newItems.push({
+          id: d.id || `ai-${Date.now()}-${idx}`,
+          index: (saveAiToDb ? 0 : annotations.length) + newItems.length + 1,
+          label: d.label || itemKind,
+          text,
+          status: 'in-progress',
+          version: 1,
+          x1,
+          y1,
+          x2: x1 + w,
+          y2: y1 + h,
+          locked: false,
+        });
+      });
+
+      if (saveAiToDb) {
+        applyAnnotationsChange(newItems);
+        setIsSaved(true);
+        await queryClient.invalidateQueries({ queryKey: ['job-image'] });
+      } else if (newItems.length > 0) {
+        applyAnnotationsChange([...annotations, ...newItems]);
+      }
+
+      if (newItems.length > 0) {
+        setSelectedId(newItems[0].id);
+      }
+    } catch (err) {
+      setSaveError(getApiErrorMessage(err, 'AI auto-annotate failed.'));
+    } finally {
+      setIsRunningAi(false);
+    }
+  }, [aiModelId, annotations, applyAnnotationsChange, imageMeta?.id, queryClient, saveAiToDb]);
 
   const commitSave = useCallback(async () => {
     let toPersist = annotations;
@@ -1021,7 +1114,103 @@ function AnnotatorEditorWorkspace({
             <span className="editor-tool-btn__rect-icon" aria-hidden="true" />
             <span className="editor-tool-btn__label">Rectangle</span>
           </button>
+
+          <button
+            type="button"
+            className={`editor-tool-btn${isAiPopoverOpen ? ' editor-tool-btn--active-draw' : ''}`}
+            aria-pressed={isAiPopoverOpen}
+            disabled={!hasImage}
+            title="AI Auto-Annotate current image"
+            onClick={() => setIsAiPopoverOpen((prev) => !prev)}
+          >
+            <Wand2 size={16} aria-hidden="true" />
+            <span className="editor-tool-btn__label">AI</span>
+          </button>
         </aside>
+
+        {isAiPopoverOpen ? (
+          <div
+            style={{
+              position: 'fixed',
+              left: '84px',
+              top: '132px',
+              zIndex: 40,
+              width: '300px',
+              padding: '14px',
+              borderRadius: '10px',
+              backgroundColor: '#181b22',
+              border: '1px solid #2a2f3a',
+              boxShadow: '0 12px 32px rgba(0, 0, 0, 0.45)',
+              color: '#f1f5f9',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: '13px' }}>AI Auto-Annotate</strong>
+              <button
+                type="button"
+                className="editor-btn editor-btn--icon"
+                style={{ height: '26px', minWidth: '26px', padding: 0 }}
+                onClick={() => setIsAiPopoverOpen(false)}
+                aria-label="Close AI panel"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <label style={{ fontSize: '12px', color: '#cbd5e1', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              Model
+              <select
+                className="editor-btn"
+                style={{ width: '100%', justifyContent: 'flex-start' }}
+                value={aiModelId}
+                onChange={(e) => setAiModelId(e.target.value)}
+                disabled={isRunningAi || lambdaModels.length === 0}
+              >
+                {lambdaModels.length === 0 ? <option value="">No Nuclio models</option> : null}
+                {lambdaModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name || m.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label style={{ fontSize: '12px', color: '#cbd5e1', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={saveAiToDb}
+                onChange={(e) => setSaveAiToDb(e.target.checked)}
+                disabled={isRunningAi}
+              />
+              Lưu thẳng vào DB (save_to_db)
+            </label>
+
+            <button
+              type="button"
+              className="editor-btn"
+              style={{
+                backgroundColor: '#d97706',
+                borderColor: '#d97706',
+                color: '#ffffff',
+                width: '100%',
+              }}
+              disabled={isRunningAi || !hasImage || !aiModelId}
+              onClick={() => void handleRunAiOnImage()}
+            >
+              {isRunningAi ? 'Running AI...' : 'Run on This Image'}
+            </button>
+
+            {aiMetrics ? (
+              <div style={{ fontSize: '11px', color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
+                {Math.round(aiMetrics.inference_ms ?? 0)} ms · RAM{' '}
+                {Math.round(aiMetrics.ram_mb ?? 0)} MB · VRAM {Math.round(aiMetrics.vram_mb ?? 0)} MB
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* Dark Canvas Viewport */}
         <main className="editor-viewport" ref={viewportRef}>
@@ -1058,10 +1247,8 @@ function AnnotatorEditorWorkspace({
                     isSelected && draftCoords
                       ? clampBox(draftCoords, imageWidth, imageHeight)
                       : item;
-                  const tagPrefix = `${item.label} #${item.index}`;
-                  const tagStatus = item.locked ? 'Completed (Locked)' : 'In progress';
                   const liveText = isSelected && draftText !== null ? draftText : item.text;
-                  const tagPreview = !isFace ? formatOcrTagPreview(liveText) : '';
+                  const fullDetail = liveText ? `${item.label}: ${liveText}` : item.label;
 
                   return (
                     <div
@@ -1079,8 +1266,11 @@ function AnnotatorEditorWorkspace({
                       onPointerUp={finishInteraction}
                     >
                       <span className={`editor-bbox__tag editor-bbox__tag--${mode}`}>
-                        {tagPrefix} · {tagStatus}
-                        {tagPreview ? ` · ${tagPreview}` : ''}
+                        <span className="editor-bbox__tag-index">
+                          #{item.index}
+                          {item.locked ? ' 🔒' : ''}
+                        </span>
+                        <span className="editor-bbox__tag-detail"> · {fullDetail}</span>
                       </span>
 
                       {isSelected && !item.locked

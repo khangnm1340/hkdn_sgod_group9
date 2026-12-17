@@ -367,6 +367,19 @@
   pointer-events: auto;
 }
 
+.editor-bbox:hover {
+  z-index: 20;
+}
+
+.editor-bbox__tag-detail {
+  display: none;
+}
+
+.editor-bbox:hover .editor-bbox__tag-detail,
+.editor-bbox__tag:hover .editor-bbox__tag-detail {
+  display: inline;
+}
+
 .editor-bbox__tag--ocr {
   background-color: #1e3a8a;
 }

@@ -16,6 +16,7 @@ import {
   type BackendTask,
 } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
+import { AutoAnnotateModal } from './AutoAnnotateModal';
 import { CreateTaskModal, type NewTaskInput } from './CreateTaskModal';
 import './TasksPage.css';
 
@@ -35,6 +36,7 @@ export function TasksPage() {
   const [query, setQuery] = useState('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [exportingTaskId, setExportingTaskId] = useState<string | null>(null);
+  const [autoAnnotateTask, setAutoAnnotateTask] = useState<BackendTask | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
 
   const { data: tasks = [], isLoading, error } = useQuery({
@@ -217,6 +219,13 @@ export function TasksPage() {
                   >
                     {exportingTaskId === task.id ? 'Exporting...' : 'Export ZIP'}
                   </button>
+                  <button
+                    type="button"
+                    className="task-card__btn task-card__btn--export"
+                    onClick={() => setAutoAnnotateTask(task)}
+                  >
+                    Auto-Annotate
+                  </button>
                 </div>
               </article>
             );
@@ -228,6 +237,17 @@ export function TasksPage() {
         <CreateTaskModal
           onClose={() => setIsCreateOpen(false)}
           onCreate={handleCreateTask}
+        />
+      ) : null}
+
+      {autoAnnotateTask ? (
+        <AutoAnnotateModal
+          taskId={autoAnnotateTask.id}
+          taskName={autoAnnotateTask.name}
+          onClose={() => setAutoAnnotateTask(null)}
+          onCompleted={() => {
+            void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+          }}
         />
       ) : null}
     </section>

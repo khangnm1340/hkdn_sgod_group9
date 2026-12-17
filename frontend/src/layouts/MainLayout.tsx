@@ -46,6 +46,12 @@ export function MainLayout() {
               >
                 Jobs
               </NavLink>
+              <NavLink to="/models" className={navLinkClass}>
+                Models
+              </NavLink>
+              <NavLink to="/requests" className={navLinkClass}>
+                Requests
+              </NavLink>
               <NavLink to="/profile" className={navLinkClass}>
                 Profile Setting
               </NavLink>

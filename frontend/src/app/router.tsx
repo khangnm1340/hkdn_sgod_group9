@@ -8,8 +8,10 @@ import { LoginPage } from '../pages/auth/LoginPage';
 import { ProfileSettingsPage } from '../pages/auth/ProfileSettingsPage';
 import { AnnotatorEditorPage } from '../pages/editor/AnnotatorEditorPage';
 import { JobsManagementPage } from '../pages/jobs/JobsManagementPage';
+import { ModelsPage } from '../pages/models/ModelsPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { OverviewPage } from '../pages/overview/OverviewPage';
+import { RequestsPage } from '../pages/requests/RequestsPage';
 import { TasksPage } from '../pages/tasks/TasksPage';
 import { ProtectedRoute, PublicOnlyRoute } from './guards';
 
@@ -44,6 +46,8 @@ export const router = createBrowserRouter([
           { path: '/tasks', element: <TasksPage /> },
           { path: '/jobs', element: <JobsManagementPage /> },
           { path: '/tasks/:taskId/jobs', element: <JobsManagementPage /> },
+          { path: '/models', element: <ModelsPage /> },
+          { path: '/requests', element: <RequestsPage /> },
           { path: '/profile', element: <ProfileSettingsPage /> },
         ],
       },
