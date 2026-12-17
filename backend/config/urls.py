@@ -61,6 +61,12 @@ urlpatterns = [
     # Job
     path("api/v1/jobs/", include(job_urlpatterns)),
 
+    # Automated Quality Control
+    path(
+        "api/v1/quality/",
+        include("quality_control.urls"),
+    ),
+
     # Image
     path("api/v1/images/", include(image_urlpatterns)),
 

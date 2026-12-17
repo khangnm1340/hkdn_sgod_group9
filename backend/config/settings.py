@@ -78,7 +78,8 @@ INSTALLED_APPS = [
     "datasets",
     "annotations",
     "imports",
-    "tasks",                    # /tasks/{id}/images/: upload local images into a task
+    "tasks",
+    "quality_control.apps.QualityControlConfig",                    # /tasks/{id}/images/: upload local images into a task
 ]
 
 MIDDLEWARE = [
