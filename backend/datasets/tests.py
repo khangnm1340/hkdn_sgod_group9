@@ -85,13 +85,13 @@ class CreateJobTests(JobTestBase):
         self.assertEqual(Image.objects.filter(job__isnull=True).count(), 0)
         self.assertEqual(len(set(Image.objects.values_list("job_id", flat=True))), 2)
 
-    def test_job_has_no_user_assignment_fields(self):
+    def test_personal_job_keeps_its_unassigned_api_contract(self):
         res = self.create_job(2)
         self.assertEqual(res.status_code, 201, res.content)
         body = res.json()
         self.assertNotIn("assignee", body)
         self.assertNotIn("worker", body)
-        self.assertNotIn("assignee", {field.name for field in Job._meta.get_fields()})
+        self.assertIsNone(Job.objects.get(pk=body["id"]).assignee_id)
         self.assertTrue(body["can_manage"])
         self.assertTrue(body["can_edit"])
         self.assertEqual(body["task_id"], self.task_id)

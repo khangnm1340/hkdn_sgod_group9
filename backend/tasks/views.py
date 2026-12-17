@@ -70,7 +70,7 @@ class TaskImageUploadView(APIView):
                 TASK_404
             )
 
-        if not repo.is_creator(task, request.user.id):
+        if not repo.manages_task(task, request.user.id):
             return _error(
                 403,
                 "permission_denied",
@@ -143,6 +143,9 @@ class TaskImageUploadView(APIView):
             # Lock the same Task row used by dataset import and job creation.
             # Keep the lock until image rows and order counters are committed.
             with transaction.atomic():
+                from datasets.workflow import assert_bulk_annotation_write
+
+                assert_bulk_annotation_write(task, request.user.id, ())
                 repo.lock_empty_task(task_id)
 
                 first = repo.reserve_image_orders(task_id, len(prepared))
@@ -311,6 +314,7 @@ class JobImageByOrdinalView(APIView):
                 request
             ),
 
+            "qc_status": image["qc_status"],
             "annotations": [
                 _annotation_data(item)
                 for item in annotations

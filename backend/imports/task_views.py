@@ -20,6 +20,7 @@ import unicodedata
 from config.negotiation import FileContentNegotiation
 from rest_framework.renderers import JSONRenderer
 from django.conf import settings
+from django.db import transaction
 from django.http import FileResponse, Http404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -37,6 +38,9 @@ from datasets.views import (
     member_task,
 )
 from store.objects import ObjectNotFound, delete_quietly, get_store
+
+from organizations.access import MANAGERS
+from organizations.views import organization_for
 
 from . import rq, uploads
 from .services import EXPORT_FORMATS, FMT_COCO, FMT_LABEL_SPACE, IMPORT_FORMATS
@@ -56,6 +60,7 @@ FORMAT_INFO = {
 
 
 class TaskCreateRequestSerializer(serializers.Serializer):
+    organization_id = serializers.UUIDField(required=False, allow_null=True)
     name = serializers.CharField(max_length=150)
     description = serializers.CharField(required=False, allow_blank=True)
     attributes = serializers.DictField(
@@ -148,7 +153,7 @@ class FormatsView(APIView):
 
 class TaskListCreateView(TaskListView):
     @extend_schema(operation_id="list_tasks", responses=OpenApiTypes.OBJECT,
-                   parameters=[OpenApiParameter("search", str, required=False)])
+                   parameters=[OpenApiParameter("search", str), OpenApiParameter("organization_id", OpenApiTypes.UUID)])
     def get(self, request):
         return super().get(request)
 
@@ -156,6 +161,7 @@ class TaskListCreateView(TaskListView):
         request=TaskCreateRequestSerializer,
         responses={201: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT},
     )
+    @transaction.atomic
     def post(self, request):
         name = str(request.data.get("name") or "").strip()
         if not name or len(name) > 150:
@@ -168,11 +174,16 @@ class TaskListCreateView(TaskListView):
         except AttributeValidationError as exc:
             return _error(400, "validation_error", str(exc), field="attributes")
 
+        organization_id = serializers.UUIDField(allow_null=True).run_validation(request.data.get("organization_id"))
+        if organization_id is not None:
+            _, membership = organization_for(request.user, organization_id, lock=True)
+            if membership.role not in MANAGERS:
+                return _error(403, "permission_denied", "Only organization managers can create tasks.")
         doc = repo.create_task(
             name,
             description,
             request.user.id,
-            attributes=attributes,
+            attributes=attributes, organization_id=organization_id,
         )
         return Response(task_json(doc, request.user.id, repo.task_stats([doc["_id"]])), status=201)
 
@@ -320,7 +331,7 @@ class TaskDatasetExportView(APIView):
             task = task_for(request, task_id)
         except TaskNotFound:
             return _task_404(task_id)
-        if not repo.is_creator(task, request.user.id):
+        if not repo.manages_task(task, request.user.id):
             return _error(403, "permission_denied", "Chỉ người tạo task mới export toàn bộ task.")
         fmt = request.query_params.get("format") or FMT_LABEL_SPACE
         if fmt not in EXPORT_FORMATS:
@@ -410,6 +421,8 @@ class JobDatasetExportView(APIView):
         if found is None:
             return _error(404, "job_not_found", f"Không tìm thấy job {job_id} (hoặc bạn không phải người tạo task của job).")
         job, task = found
+        if not repo.manages_task(task, request.user.id):
+            return _error(403, "permission_denied", "Only managers can export this job.")
         fmt = request.query_params.get("format") or FMT_LABEL_SPACE
         if fmt not in EXPORT_FORMATS:
             return _error(405, "format_not_available", f'Format "{fmt}" không được hỗ trợ để export.')

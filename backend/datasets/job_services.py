@@ -1,12 +1,16 @@
 """Business rules for jobs: creating one and keeping its status in sync (PostgreSQL)."""
 
 from django.db import transaction
+from rest_framework.exceptions import PermissionDenied
+
+from organizations.models import Organization
 
 from store.db import now
 
 from . import repo
 from .constants import JobStatus
-from .models import Task, Job, Image
+from .models import Image, Job, Task
+from .workflow import assign_locked
 
 
 class NotEnoughImages(Exception):
@@ -20,7 +24,8 @@ class NotEnoughImages(Exception):
 def create_job(
     task: dict,
     creator_id: int,
-    quantity: int
+    quantity: int,
+    assignee_id: int | None = None,
 ) -> dict:
     """Create a job and allocate the oldest quantity unassigned images to it.
 
@@ -31,6 +36,10 @@ def create_job(
     task_id = task["_id"]
 
     with transaction.atomic():
+        if task.get("organization_id"):
+            Organization.objects.select_for_update().get(pk=task["organization_id"])
+            if not repo.manages_task(task, creator_id):
+                raise PermissionDenied("Only organization managers can create jobs.")
 
         task_obj = Task.objects.select_for_update().get(
             pk=task_id
@@ -78,6 +87,10 @@ def create_job(
         Image.objects.filter(
             pk__in=free_ids
         ).update(job=job)
+
+        if assignee_id is not None:
+            assign_locked(job, assignee_id, creator_id)
+            job.save(update_fields=["assignee"])
 
     return repo.job_doc(job)
 

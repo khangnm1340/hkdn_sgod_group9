@@ -25,6 +25,7 @@ class AnnotationReadSerializer(serializers.Serializer):
 
 
 class ImageSummarySerializer(serializers.Serializer):
+    qc_status = serializers.CharField()
     id = serializers.UUIDField()
     original_filename = serializers.CharField()
     width = serializers.IntegerField()

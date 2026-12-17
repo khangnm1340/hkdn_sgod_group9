@@ -11,7 +11,14 @@ from .job_views import (
     JobListCreateView,
 )
 
+from .workflow_views import JobAssignView, JobHistoryView, JobQCImageView, JobQCListView, JobWorkflowView
+
 job_urlpatterns = [
+    path("<uuid:job_id>/assign/", JobAssignView.as_view(), name="job-assign"),
+    path("<uuid:job_id>/workflow/", JobWorkflowView.as_view(), name="job-workflow"),
+    path("<uuid:job_id>/history/", JobHistoryView.as_view(), name="job-history"),
+    path("<uuid:job_id>/qc/", JobQCListView.as_view(), name="job-qc-list"),
+    path("<uuid:job_id>/images/<uuid:image_id>/qc/", JobQCImageView.as_view(), name="job-qc-image"),
     path("", JobListCreateView.as_view(), name="job-list"),
 
     path("<uuid:job_id>/", JobDetailView.as_view(), name="job-detail"),
