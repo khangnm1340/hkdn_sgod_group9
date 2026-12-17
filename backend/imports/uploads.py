@@ -44,6 +44,8 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from organizations.access import manager_filter
+
 from datasets import repo
 from datasets.views import member_task
 from store import objects
@@ -101,7 +103,7 @@ def upload_json(up: Upload) -> dict:
 
 def get_upload(user_id: int, upload_id) -> Upload | None:
     pk = as_uuid(upload_id)
-    return Upload.objects.filter(pk=pk, owner_id=user_id).first() if pk else None
+    return Upload.objects.filter(manager_filter(user_id, "task__"), pk=pk, owner_id=user_id).first() if pk else None
 
 
 def is_complete(up: Upload) -> bool:

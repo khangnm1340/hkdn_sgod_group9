@@ -1,19 +1,15 @@
 """Task jobs and annotation endpoints (PostgreSQL + local file storage).
 
-A job is a slice (1 to 100 images) of one task.
-Only the task creator can access its jobs and images through these endpoints;
-unrelated accounts receive 404.
-
-Permissions
------------
-* create jobs, upload/delete images: task creator
-* change job status, edit annotations, import annotations into a job: task creator
+A personal job belongs to the task creator. Organization managers can manage jobs;
+assigned organization members can read their own jobs. Workflow and QC rules
+govern changes to the annotations of organization jobs.
 """
 
 import uuid
 from config.negotiation import FileContentNegotiation
 from rest_framework.renderers import JSONRenderer
 from django.db import transaction
+from django.db.models import Count
 from django.http import Http404, HttpResponse
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -28,6 +24,8 @@ from store.objects import ObjectNotFound, delete_quietly, get_store, key_of
 from . import repo
 from .constants import MAX_JOB_QUANTITY, JobStatus, Kind
 from .job_services import NotEnoughImages, create_job, refresh_job_status
+from .models import Image, JobStage, QCStatus
+from .workflow import EDITABLE_STATES, WorkflowConflict, can_annotate
 from .views import (
     _error,
     export_response,
@@ -56,7 +54,10 @@ def _member_image(user, image_id) -> tuple[dict, dict, dict | None]:
 
 
 def _can_edit(job, task, user_id) -> bool:
-    return repo.is_creator(task, user_id)
+    if not task.get("organization_id"):
+        return repo.manages_task(task, user_id)
+    return (job is not None and job["assignee_id"] == user_id and
+            job["stage"] == JobStage.ANNOTATION and job["state"] in EDITABLE_STATES)
 
 
 def job_json(job, task, user_id, progress, users) -> dict:
@@ -67,18 +68,28 @@ def job_json(job, task, user_id, progress, users) -> dict:
         "task": {"id": task["_id"], "name": task["name"]},
         "created_by": users.get(job["created_by"]),  # người tạo job
         "status": job["status"], "quantity": job["quantity"],
+        **({
+            "organization_id": task["organization_id"],
+            "assignee_id": job["assignee_id"], "assignee": users.get(job["assignee_id"]),
+            "stage": job["stage"], "state": job["state"], "qc_progress": p["qc_progress"],
+        } if task.get("organization_id") else {}),
         "image_count": p["image_count"],
         "last_image_id": job.get("last_image_id"),
         "resume_ordinal": p["resume_ordinal"],
         "created_at": job["created_at"], "updated_at": job["updated_at"],
-        "can_manage": repo.is_creator(task, user_id),
+        "can_manage": repo.manages_task(task, user_id),
         "can_edit": _can_edit(job, task, user_id),
     }
 
 
 def _jobs_json(pairs, user_id) -> list[dict]:
     progress = repo.job_progress([j["_id"] for j, _ in pairs])
-    user_ids = {j["created_by"] for j, _ in pairs}
+    org_jobs = [j["_id"] for j, t in pairs if t.get("organization_id")]
+    for job_id in org_jobs:
+        progress[job_id]["qc_progress"] = dict.fromkeys(QCStatus.values, 0)
+    for row in Image.objects.filter(job_id__in=org_jobs).values("job_id", "qc_status").annotate(count=Count("pk")):
+        progress[str(row["job_id"])]["qc_progress"][row["qc_status"]] = row["count"]
+    user_ids = {uid for j, _ in pairs for uid in (j["created_by"], j.get("assignee_id"))}
     user_ids.discard(None)
     users = users_brief(user_ids)
     return [job_json(job, task, user_id, progress, users) for job, task in pairs]
@@ -95,8 +106,9 @@ def _image_json(image, job, task, user_id, counts) -> dict:
         "ocr_count": c.get(Kind.OCR, 0),
         "face_count": c.get(Kind.FACE, 0),
         "job_id": image.get("job_id"),
-        "can_edit": _can_edit(job, task, user_id),
-        "can_delete": repo.is_creator(task, user_id),
+        "qc_status": image["qc_status"],
+        "can_edit": can_annotate(image, job, task, user_id),
+        "can_delete": repo.manages_task(task, user_id) and (not task.get("organization_id") or job is None),
     }
 
 
@@ -104,6 +116,7 @@ _QTY_MSG = f"Quantity phải là số nguyên từ 1 đến {MAX_JOB_QUANTITY}."
 
 
 class JobCreateSerializer(serializers.Serializer):
+    assignee_id = serializers.IntegerField(min_value=1, required=False)
     task_id = serializers.UUIDField(error_messages={
         "required": "Chọn task.", "invalid": "Task không hợp lệ.", "null": "Chọn task."})
     quantity = serializers.IntegerField(
@@ -154,10 +167,13 @@ class JobListCreateView(APIView):
         task = repo.task_for(request.user.id, str(data["task_id"]))
         if task is None:
             raise Http404
-        if not repo.is_creator(task, request.user.id):
+        if not repo.manages_task(task, request.user.id):
             return _error(403, "permission_denied", "Chỉ người tạo task mới tạo được job.")
+        assignee_id = data.get("assignee_id")
+        if assignee_id is not None and not task.get("organization_id"):
+            return _error(400, "validation_error", "Only organization jobs have an assignee.")
         try:
-            job = create_job(task, request.user.id, data["quantity"])
+            job = create_job(task, request.user.id, data["quantity"], assignee_id)
         except NotEnoughImages as exc:
             msg = ("Task này không còn ảnh chưa giao job." if exc.free == 0 else
                    f"Chỉ còn {exc.free} ảnh chưa giao job; Quantity phải từ 1 đến {min(exc.free, MAX_JOB_QUANTITY)}.")
@@ -177,8 +193,6 @@ class JobDetailView(APIView):
     def patch(self, request, job_id):
         job, task = _member_job(request.user, job_id)
         uid = request.user.id
-        if not repo.is_creator(task, uid):
-            return _error(403, "permission_denied", "Chỉ người tạo task mới đổi được job.")
         if not isinstance(request.data, dict):
             return _error(400, "validation_error", "Dữ liệu cập nhật phải là object.")
         if set(request.data) - {"status", "last_image_id"}:
@@ -189,6 +203,8 @@ class JobDetailView(APIView):
         data = ser.validated_data
         if not data:
             return _error(400, "validation_error", "Không có trường nào để cập nhật.")
+        if task.get("organization_id") and "status" in data:
+            raise WorkflowConflict("Use the job workflow endpoint to change an organization job's state.")
 
         with transaction.atomic():
             if "last_image_id" in data:
@@ -209,6 +225,8 @@ class JobExportView(APIView):
                    parameters=[OpenApiParameter("include_images", bool, required=False)])
     def get(self, request, job_id):
         job, task = _member_job(request.user, job_id)
+        if not repo.manages_task(task, request.user.id):
+            return _error(403, "permission_denied", "Only managers can export this job.")
         return export_response(request, task, job)
 
 
@@ -221,7 +239,7 @@ class JobAnnotationsImportView(APIView):
     def post(self, request, job_id):
         job, task = _member_job(request.user, job_id)
         uid = request.user.id
-        if not repo.is_creator(task, uid):
+        if not repo.manages_task(task, uid):
             return _error(403, "permission_denied", "Chỉ người tạo task mới import được vào job này.")
         return import_response(request, task, job)
 
@@ -249,10 +267,19 @@ class ImageDetailView(APIView):
 
     @extend_schema(responses={204: None, 403: OpenApiTypes.OBJECT})
     def delete(self, request, image_id):
-        image, task, _job = _member_image(request.user, image_id)
-        if not repo.is_creator(task, request.user.id):
+        image, task, job = _member_image(request.user, image_id)
+        if not repo.manages_task(task, request.user.id):
             return _error(403, "permission_denied", "Chỉ người tạo task mới xóa được ảnh.")
         with transaction.atomic():
+            if task.get("organization_id"):
+                from organizations.models import Organization
+
+                Organization.objects.select_for_update().get(pk=task["organization_id"])
+                image, task, job = _member_image(request.user, image_id)
+                if job is not None:
+                    raise WorkflowConflict("Images assigned to an organization job cannot be deleted individually.")
+                if not repo.manages_task(task, request.user.id):
+                    return _error(403, "permission_denied", "You can no longer manage this task.")
             repo.delete_image(image["_id"])  # its annotations are deleted with it (CASCADE)
             repo.touch(task["_id"])
         delete_quietly([key_of(image["storage"]), annotation_snapshot_key(image["task_id"], image["_id"])])

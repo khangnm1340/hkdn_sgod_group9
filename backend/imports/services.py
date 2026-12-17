@@ -742,6 +742,9 @@ def import_into_task(zf, analysis: Analysis, task: dict, user_id: int, rq_id: st
         # database order numbers until the final locked transaction.
         image_docs, anns = _upload_images(zf, analysis, task_id, user_id, rq_id, 0, t, uploaded, progress)
         with transaction.atomic():
+            from datasets.workflow import assert_bulk_annotation_write
+
+            assert_bulk_annotation_write(task, user_id, ())
             repo.lock_empty_task(task_id)
             first = repo.reserve_image_orders(task_id, len(image_docs))
             for i, image in enumerate(image_docs):
@@ -974,6 +977,7 @@ def _load_existing_annotations(raw: bytes | None, filename: str, result: Analysi
     return _load_annotation_doc(raw, result)
 
 
+@transaction.atomic
 def import_annotations(task: dict, user_id: int, raw: bytes | None, mode: str, job: dict | None = None,
                        *, filename: str = ""):
     """Validate and apply JSON or CVAT XML to a task or job.
@@ -982,6 +986,9 @@ def import_annotations(task: dict, user_id: int, raw: bytes | None, mode: str, j
     ``replace`` deletes the current annotations of the scope first. Nothing is
     written unless the whole file is valid. Returns (analysis, added, skipped, deleted).
     """
+    from datasets.workflow import assert_bulk_annotation_write
+
+    assert_bulk_annotation_write(task, user_id, ())
     image_docs = _scoped_images(task, job)
     result = Analysis()
     doc = _load_existing_annotations(raw, filename, result)
@@ -1014,12 +1021,13 @@ def import_annotations(task: dict, user_id: int, raw: bytes | None, mode: str, j
         fresh.append(docu)
 
     deleted = 0
-    with transaction.atomic():
-        if mode == MODE_REPLACE and ids:
-            deleted = repo.delete_annotations(ids)
-        if fresh:
-            repo.insert_annotations(fresh)
-        repo.touch(task["_id"])
+    changed_images = ids if mode == MODE_REPLACE else {doc["image_id"] for doc in fresh}
+    assert_bulk_annotation_write(task, user_id, changed_images)
+    if mode == MODE_REPLACE and ids:
+        deleted = repo.delete_annotations(ids)
+    if fresh:
+        repo.insert_annotations(fresh)
+    repo.touch(task["_id"])
     if job is not None:
         refresh_job_status(job["_id"])
     write_annotation_snapshots(image_docs)

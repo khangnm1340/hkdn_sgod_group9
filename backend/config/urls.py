@@ -38,6 +38,8 @@ urlpatterns = [
     # Django Admin
     path("admin/", admin.site.urls),
 
+    path("api/v1/", include("organizations.urls")),
+
     # Annotation
     path("api/v1/", include("annotations.urls")),
 
