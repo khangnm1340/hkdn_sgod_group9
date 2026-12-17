@@ -28,7 +28,7 @@ from datasets.attributes import (
     resolve_annotation_attributes,
     validate_attribute_definitions,
 )
-from datasets.constants import Kind
+from datasets.constants import JobType, Kind
 from datasets.job_services import refresh_job_status
 from store import objects
 from store.db import new_id, now
@@ -784,15 +784,21 @@ def annotation_json(a: dict, path: str | None = None) -> dict:
     return entry
 
 
+def _is_gt_job(job: dict | None) -> bool:
+    return bool(job is not None and job.get("job_type") == JobType.GROUND_TRUTH)
+
+
 def _scoped_images(task: dict, job: dict | None = None) -> list[dict]:
     if job is None:
         return repo.image_list(task["_id"])
     return repo.image_list(task["_id"], job_id=job["_id"])
 
 
-def _build_doc(image_docs: list[dict], *, task: dict | None = None) -> dict:
+def _build_doc(image_docs: list[dict], *, task: dict | None = None,
+               is_ground_truth: bool = False, job_id: str | None = None) -> dict:
     by_image: dict[str, list] = {}
-    for a in repo.annotations_for([m["_id"] for m in image_docs]):
+    for a in repo.annotations_for([m["_id"] for m in image_docs],
+                                  is_ground_truth=is_ground_truth, job_id=job_id):
         by_image.setdefault(a["image_id"], []).append(a)
     images, anns = [], []
     for m in image_docs:
@@ -812,7 +818,13 @@ def _dump(doc: dict) -> str:
 
 def export_annotations_json(task: dict, job: dict | None = None) -> bytes:
     """annotations.json only (no images): CVAT-style "Export annotations"."""
-    return _dump(_build_doc(_scoped_images(task, job), task=task)).encode("utf-8")
+    is_gt = _is_gt_job(job)
+    return _dump(_build_doc(
+        _scoped_images(task, job),
+        task=task,
+        is_ground_truth=is_gt,
+        job_id=job["_id"] if is_gt else None,
+    )).encode("utf-8")
 
 
 def export_dataset(task: dict, job: dict | None = None):
@@ -823,17 +835,22 @@ def export_dataset(task: dict, job: dict | None = None):
     image_docs = _scoped_images(task, job)
     if settings.EXPORT_MAX_BYTES and sum(m["size_bytes"] for m in image_docs) > settings.EXPORT_MAX_BYTES:
         raise ExportTooLarge()
+    is_gt = _is_gt_job(job)
+    gt_job_id = job["_id"] if is_gt else None
     store = get_store()
     tmp = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
         for m in image_docs:
             zf.writestr(_image_path(m), store.get(objects.key_of(m["storage"])))
-        zf.writestr(ANNOTATIONS_FILE, _dump(_build_doc(image_docs, task=task)))
+        zf.writestr(ANNOTATIONS_FILE, _dump(_build_doc(
+            image_docs, task=task, is_ground_truth=is_gt, job_id=gt_job_id,
+        )))
     tmp.seek(0)
     return tmp
 
 
-def build_coco(image_docs: list[dict], *, task: dict | None = None) -> dict:
+def build_coco(image_docs: list[dict], *, task: dict | None = None,
+               is_ground_truth: bool = False, job_id: str | None = None) -> dict:
     """COCO 1.0 "instances" document, the way CVAT writes it (bbox = [x, y, w, h])."""
     cat_ids = {}
     categories = []
@@ -848,7 +865,8 @@ def build_coco(image_docs: list[dict], *, task: dict | None = None) -> dict:
     for kind in Kind.values:
         cat(kind)
     by_image: dict[str, list] = {}
-    for a in repo.annotations_for([m["_id"] for m in image_docs]):
+    for a in repo.annotations_for([m["_id"] for m in image_docs],
+                                  is_ground_truth=is_ground_truth, job_id=job_id):
         by_image.setdefault(a["image_id"], []).append(a)
     images, anns = [], []
     for i, m in enumerate(image_docs, start=1):
@@ -886,21 +904,28 @@ def export_archive(task: dict, fmt: str, save_images: bool, progress=None, job: 
     image_docs = _scoped_images(task, job)
     if save_images and settings.EXPORT_MAX_BYTES and sum(m["size_bytes"] for m in image_docs) > settings.EXPORT_MAX_BYTES:
         raise ExportTooLarge()
+    is_gt = _is_gt_job(job)
+    gt_job_id = job["_id"] if is_gt else None
     store = get_store()
     tmp = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
         if fmt not in (FMT_LABEL_SPACE, FMT_COCO):
             from . import formats
-            formats.write(fmt, zf, task, image_docs, save_images, store, progress)
+            formats.write(fmt, zf, task, image_docs, save_images, store, progress,
+                          is_ground_truth=is_gt, job_id=gt_job_id)
         elif save_images:
             for i, m in enumerate(image_docs, start=1):
                 zf.writestr(_image_path(m), store.get(objects.key_of(m["storage"])))
                 if progress is not None:
                     progress(i / (len(image_docs) or 1))
         if fmt == FMT_COCO:
-            zf.writestr(COCO_EXPORT_FILE, _dump(build_coco(image_docs, task=task)))
+            zf.writestr(COCO_EXPORT_FILE, _dump(build_coco(
+                image_docs, task=task, is_ground_truth=is_gt, job_id=gt_job_id,
+            )))
         elif fmt == FMT_LABEL_SPACE:
-            zf.writestr(ANNOTATIONS_FILE, _dump(_build_doc(image_docs, task=task)))
+            zf.writestr(ANNOTATIONS_FILE, _dump(_build_doc(
+                image_docs, task=task, is_ground_truth=is_gt, job_id=gt_job_id,
+            )))
     tmp.seek(0)
     return tmp
 
@@ -996,16 +1021,21 @@ def import_annotations(task: dict, user_id: int, raw: bytes | None, mode: str, j
     if not result.ok:
         return result, 0, 0, 0
 
+    is_gt = _is_gt_job(job)
+    gt_job_id = job["_id"] if is_gt else None
     ids = [m["_id"] for m in image_docs]
     existing: set = set()
     if mode == MODE_MERGE:
-        existing = {repo.annotation_key(a["image_id"], a) for a in repo.annotations_for(ids)}
+        existing = {
+            repo.annotation_key(a["image_id"], a)
+            for a in repo.annotations_for(ids, is_ground_truth=is_gt, job_id=gt_job_id)
+        }
     t = now()
     fresh, skipped = [], 0
     for n, a in enumerate(result.annotations, start=1):
         docu = repo.new_annotation_doc(task["_id"], a.image_path, n, a.kind, a.x1, a.y1, a.x2, a.y2,
                                        a.transcription, user_id, "import", None, t, shape_type=a.shape_type, points=a.points,
-                                       attributes=a.attributes)
+                                       attributes=a.attributes, is_ground_truth=is_gt, job_id=gt_job_id)
         key = repo.annotation_key(a.image_path, docu)
         if key in existing:
             skipped += 1
@@ -1016,13 +1046,17 @@ def import_annotations(task: dict, user_id: int, raw: bytes | None, mode: str, j
     deleted = 0
     with transaction.atomic():
         if mode == MODE_REPLACE and ids:
-            deleted = repo.delete_annotations(ids)
+            deleted = repo.delete_annotations(ids, is_ground_truth=is_gt, job_id=gt_job_id)
         if fresh:
             repo.insert_annotations(fresh)
+        if is_gt and gt_job_id and (fresh or deleted):
+            repo.invalidate_ground_truth(gt_job_id)
+            repo.update_job(gt_job_id)
         repo.touch(task["_id"])
-    if job is not None:
+    if job is not None and not is_gt:
         refresh_job_status(job["_id"])
-    write_annotation_snapshots(image_docs)
+    if not is_gt:
+        write_annotation_snapshots(image_docs)
     return result, len(fresh), skipped, deleted
 
 

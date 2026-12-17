@@ -13,7 +13,7 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
-from .constants import JobStatus
+from .constants import FrameSelectionMethod, JobStatus, JobType
 
 
 def image_upload_to(instance, filename):
@@ -83,6 +83,22 @@ class Job(models.Model):
 
     seq = models.PositiveIntegerField()
 
+    job_type = models.CharField(
+        max_length=20,
+        choices=[(t, t) for t in JobType.values],
+        default=JobType.ANNOTATION,
+        db_index=True,
+    )
+
+    frame_selection_method = models.CharField(
+        max_length=20,
+        choices=[(m, m) for m in FrameSelectionMethod.values],
+        null=True,
+        blank=True,
+    )
+
+    seed = models.CharField(max_length=64, null=True, blank=True)
+
     status = models.CharField(
         max_length=20,
         choices=[(s, s) for s in JobStatus.values],
@@ -90,6 +106,16 @@ class Job(models.Model):
     )
 
     quantity = models.PositiveIntegerField()
+
+    is_validated = models.BooleanField(default=False)
+    validated_at = models.DateTimeField(null=True, blank=True)
+    validated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     # Last image opened in this job; used to resume the annotation workspace.
     last_image = models.ForeignKey(
@@ -117,7 +143,12 @@ class Job(models.Model):
             models.UniqueConstraint(
                 fields=["task", "seq"],
                 name="unique_job_seq"
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["task"],
+                condition=models.Q(job_type=JobType.GROUND_TRUTH),
+                name="unique_ground_truth_job_per_task",
+            ),
         ]
 
 
@@ -182,4 +213,44 @@ class Image(models.Model):
                 fields=["task", "order"],
                 name="image_task_order_idx"
             )
+        ]
+
+
+class GroundTruthImage(models.Model):
+    """Links existing task images to a Ground Truth job without copying images
+    or modifying Image.job (their original annotation job assignment)."""
+
+    id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False
+    )
+
+    job = models.ForeignKey(
+        Job,
+        on_delete=models.CASCADE,
+        related_name="ground_truth_images"
+    )
+
+    image = models.ForeignKey(
+        Image,
+        on_delete=models.CASCADE,
+        related_name="ground_truth_memberships"
+    )
+
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "ground_truth_images"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["job", "image"],
+                name="unique_ground_truth_job_image",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["job", "created_at"],
+                name="gt_image_job_created_idx",
+            ),
         ]

@@ -1,11 +1,12 @@
 from django.db import transaction
 from django.http import Http404
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from datasets import repo
+from datasets.constants import JobType
 from datasets.job_services import refresh_job_status
 from imports.services import annotation_snapshot_key, write_annotation_snapshots
 from store.db import now
@@ -39,6 +40,8 @@ def _annotation_data(a):
     return {
         "id": str(a.id),
         "image_id": str(a.image_id),
+        "job_id": str(a.job_id) if a.job_id else None,
+        "is_ground_truth": a.is_ground_truth,
         "kind": a.kind,
         "shape_type": a.shape_type,
         "points": a.points or [[a.x1, a.y1], [a.x2, a.y2]],
@@ -52,14 +55,50 @@ def _annotation_data(a):
     }
 
 
-def _image_summary(image, task, user_id):
+def _resolve_scope(request, image, task, job_id=None) -> tuple[bool, str | None, dict | None]:
+    """Resolve annotation isolation scope: ``(is_ground_truth, gt_job_id, job_doc)``.
+
+    When ``job_id`` (URL kwarg or query parameter) points to a Ground Truth job,
+    operations are strictly isolated to that GT job's annotations on ``image``.
+    Otherwise operations apply strictly to regular annotations (``is_ground_truth=False``).
+    """
+    raw_job_id = str(job_id) if job_id is not None else request.query_params.get("job_id")
+    if not raw_job_id:
+        return False, None, None
+
+    found = repo.job_for(request.user.id, raw_job_id)
+    if found is None:
+        raise Http404
+    job, _job_task = found
+    if job["task_id"] != task["_id"] or not repo.image_in_job(job, image["_id"]):
+        raise Http404
+
+    if job.get("job_type") == JobType.GROUND_TRUTH:
+        return True, job["_id"], job
+    return False, None, job
+
+
+def _scoped_annotations_qs(image_id: str, *, is_ground_truth: bool = False, gt_job_id: str | None = None):
+    qs = Annotation.objects.filter(image_id=image_id, is_ground_truth=is_ground_truth)
+    if is_ground_truth:
+        qs = qs.filter(job_id=gt_job_id)
+    else:
+        qs = qs.filter(job__isnull=True)
+    return qs.order_by("n", "created_at")
+
+
+def _image_summary(image, task, user_id, *, is_ground_truth: bool = False, gt_job_id: str | None = None):
     """Return the editor image payload used by the task/job API contract."""
 
     from datasets.job_views import _image_json
 
     job = repo.get_job(image["job_id"]) if image.get("job_id") else None
 
-    counts = repo.annotation_counts([image["_id"]])
+    counts = repo.annotation_counts(
+        [image["_id"]],
+        is_ground_truth=is_ground_truth,
+        job_id=gt_job_id,
+    )
 
     return _image_json(image, job, task, user_id, counts)
 
@@ -121,7 +160,7 @@ def _validation_details(error, index):
     }
 
 
-def _new_doc(image, task, values, bbox, user_id, index, timestamp):
+def _new_doc(image, task, values, bbox, user_id, index, timestamp, *, is_ground_truth=False, gt_job_id=None):
     return repo.new_annotation_doc(
         task["_id"],
         image["_id"],
@@ -135,40 +174,55 @@ def _new_doc(image, task, values, bbox, user_id, index, timestamp):
         shape_type=values["shape_type"],
         points=values["points"],
         attributes=values["attributes"],
+        is_ground_truth=is_ground_truth,
+        job_id=gt_job_id,
     )
 
 
-def _persist(image, task, docs):
+def _persist(image, task, docs, *, is_ground_truth=False, gt_job_id=None):
     ids = [image["_id"]]
 
     with transaction.atomic():
-        repo.delete_annotations(ids)
+        repo.delete_annotations(ids, is_ground_truth=is_ground_truth, job_id=gt_job_id)
 
         if docs:
             repo.insert_annotations(docs)
 
+        if is_ground_truth and gt_job_id:
+            repo.invalidate_ground_truth(gt_job_id)
+            repo.update_job(gt_job_id)
+
         repo.touch(task["_id"])
 
-    refresh_job_status(image.get("job_id"))
-    write_annotation_snapshots([image])
+    if not is_ground_truth:
+        refresh_job_status(image.get("job_id"))
+        write_annotation_snapshots([image])
 
 
 class ImageAnnotationListCreateView(APIView):
     permission_classes = (IsAuthenticated,)
 
-    @extend_schema(responses=ImageAnnotationsResponseSerializer)
-    def get(self, request, image_id):
+    @extend_schema(
+        responses=ImageAnnotationsResponseSerializer,
+        parameters=[OpenApiParameter("job_id", str, required=False)],
+    )
+    def get(self, request, image_id, job_id=None):
         image, task = _image_for(request.user, image_id)
+        is_gt, gt_job_id, _job = _resolve_scope(request, image, task, job_id=job_id)
 
-        annotations = Annotation.objects.filter(
-            image_id=image["_id"]
-        ).order_by("n", "created_at")
+        annotations = _scoped_annotations_qs(
+            image["_id"],
+            is_ground_truth=is_gt,
+            gt_job_id=gt_job_id,
+        )
 
         return Response({
             "image": _image_summary(
                 image,
                 task,
-                request.user.id
+                request.user.id,
+                is_ground_truth=is_gt,
+                gt_job_id=gt_job_id,
             ),
             "annotations": [
                 _annotation_data(a)
@@ -178,10 +232,12 @@ class ImageAnnotationListCreateView(APIView):
 
     @extend_schema(
         request=AnnotationWriteSerializer,
-        responses={201: AnnotationReadSerializer}
+        responses={201: AnnotationReadSerializer},
+        parameters=[OpenApiParameter("job_id", str, required=False)],
     )
-    def post(self, request, image_id):
+    def post(self, request, image_id, job_id=None):
         image, task = _image_for(request.user, image_id)
+        is_gt, gt_job_id, _job = _resolve_scope(request, image, task, job_id=job_id)
 
         if not _can_edit(image, task, request.user.id):
             return Response({
@@ -203,17 +259,25 @@ class ImageAnnotationListCreateView(APIView):
             values,
             bbox,
             request.user.id,
-            Annotation.objects.filter(
-                image_id=image["_id"]
+            _scoped_annotations_qs(
+                image["_id"],
+                is_ground_truth=is_gt,
+                gt_job_id=gt_job_id,
             ).count() + 1,
-            now()
+            now(),
+            is_ground_truth=is_gt,
+            gt_job_id=gt_job_id,
         )
 
-        repo.insert_annotations([doc])
+        with transaction.atomic():
+            repo.insert_annotations([doc])
+            if is_gt and gt_job_id:
+                repo.invalidate_ground_truth(gt_job_id)
+                repo.update_job(gt_job_id)
+            repo.touch(task["_id"])
 
-        repo.touch(task["_id"])
-
-        write_annotation_snapshots([image])
+        if not is_gt:
+            write_annotation_snapshots([image])
 
         annotation = Annotation.objects.get(
             pk=doc["_id"]
@@ -226,10 +290,12 @@ class ImageAnnotationListCreateView(APIView):
 
     @extend_schema(
         request=ReplaceAnnotationsSerializer,
-        responses=ImageAnnotationsResponseSerializer
+        responses=ImageAnnotationsResponseSerializer,
+        parameters=[OpenApiParameter("job_id", str, required=False)],
     )
-    def put(self, request, image_id):
+    def put(self, request, image_id, job_id=None):
         image, task = _image_for(request.user, image_id)
+        is_gt, gt_job_id, _job = _resolve_scope(request, image, task, job_id=job_id)
 
         if not _can_edit(image, task, request.user.id):
             return Response({
@@ -284,28 +350,34 @@ class ImageAnnotationListCreateView(APIView):
                 bbox,
                 request.user.id,
                 n,
-                timestamp
+                timestamp,
+                is_ground_truth=is_gt,
+                gt_job_id=gt_job_id,
             )
             for n, (values, bbox)
             in enumerate(validated, start=1)
         ]
 
-        _persist(image, task, docs)
+        _persist(image, task, docs, is_ground_truth=is_gt, gt_job_id=gt_job_id)
 
         image, task = _image_for(
             request.user,
             image_id
         )
 
-        annotations = Annotation.objects.filter(
-            image_id=image["_id"]
-        ).order_by("n", "created_at")
+        annotations = _scoped_annotations_qs(
+            image["_id"],
+            is_ground_truth=is_gt,
+            gt_job_id=gt_job_id,
+        )
 
         return Response({
             "image": _image_summary(
                 image,
                 task,
-                request.user.id
+                request.user.id,
+                is_ground_truth=is_gt,
+                gt_job_id=gt_job_id,
             ),
             "annotations": [
                 _annotation_data(a)
@@ -437,24 +509,28 @@ class AnnotationDetailView(APIView):
         annotation.attributes = values["attributes"]
         annotation.updated_at = now()
 
-        annotation.save(
-            update_fields=[
-                "kind",
-                "shape_type",
-                "points",
-                "x1",
-                "y1",
-                "x2",
-                "y2",
-                "transcription",
-                "attributes",
-                "updated_at",
-            ]
-        )
+        with transaction.atomic():
+            annotation.save(
+                update_fields=[
+                    "kind",
+                    "shape_type",
+                    "points",
+                    "x1",
+                    "y1",
+                    "x2",
+                    "y2",
+                    "transcription",
+                    "attributes",
+                    "updated_at",
+                ]
+            )
+            if annotation.is_ground_truth and annotation.job_id:
+                repo.invalidate_ground_truth(str(annotation.job_id))
+                repo.update_job(str(annotation.job_id))
+            repo.touch(task["_id"])
 
-        repo.touch(task["_id"])
-
-        write_annotation_snapshots([image])
+        if not annotation.is_ground_truth:
+            write_annotation_snapshots([image])
 
         return Response(
             _annotation_data(annotation)
@@ -470,22 +546,31 @@ class AnnotationDetailView(APIView):
         if not _can_edit(image, task, request.user.id):
             return Response(status=403)
 
-        annotation.delete()
+        is_gt = annotation.is_ground_truth
+        gt_job_id = str(annotation.job_id) if annotation.job_id else None
 
-        remaining = Annotation.objects.filter(
-            image_id=image["_id"]
-        ).exists()
+        with transaction.atomic():
+            annotation.delete()
+            if is_gt and gt_job_id:
+                repo.invalidate_ground_truth(gt_job_id)
+                repo.update_job(gt_job_id)
+            repo.touch(task["_id"])
 
-        repo.touch(task["_id"])
+        if not is_gt:
+            remaining = Annotation.objects.filter(
+                image_id=image["_id"],
+                is_ground_truth=False,
+                job__isnull=True,
+            ).exists()
 
-        delete_quietly([
-            annotation_snapshot_key(
-                task["_id"],
-                image["_id"]
-            )
-        ])
+            delete_quietly([
+                annotation_snapshot_key(
+                    task["_id"],
+                    image["_id"]
+                )
+            ])
 
-        if remaining:
-            write_annotation_snapshots([image])
+            if remaining:
+                write_annotation_snapshots([image])
 
         return Response(status=204)

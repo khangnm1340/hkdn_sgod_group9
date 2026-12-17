@@ -28,8 +28,8 @@ from annotations.models import Annotation
 from store.db import as_uuid, new_id, now
 from store.objects import key_of, storage_ref
 
-from .constants import Kind
-from .models import Task, Job, Image
+from .constants import JobStatus, JobType, Kind
+from .models import GroundTruthImage, Image, Job, Task
 
 _UNSET = object()
 
@@ -71,7 +71,9 @@ def image_doc(m: Image) -> dict:
 
 def annotation_doc(a: Annotation) -> dict:
     return {
-        "_id": str(a.id), "task_id": str(a.task_id), "image_id": str(a.image_id), "n": a.n,
+        "_id": str(a.id), "task_id": str(a.task_id), "image_id": str(a.image_id),
+        "job_id": _sid(a.job_id), "is_ground_truth": a.is_ground_truth,
+        "n": a.n,
         "kind": a.kind, "x1": a.x1, "y1": a.y1, "x2": a.x2, "y2": a.y2,
         "shape_type": a.shape_type,
         "points": a.points or [[a.x1, a.y1], [a.x2, a.y2]],
@@ -87,7 +89,13 @@ def annotation_doc(a: Annotation) -> dict:
 def job_doc(j: Job) -> dict:
     return {
         "_id": str(j.id), "task_id": str(j.task_id), "seq": j.seq,
+        "job_type": j.job_type,
+        "frame_selection_method": j.frame_selection_method,
+        "seed": j.seed,
         "status": j.status, "quantity": j.quantity, "created_by": j.created_by_id,
+        "is_validated": j.is_validated,
+        "validated_at": j.validated_at,
+        "validated_by": j.validated_by_id,
         "last_image_id": _sid(j.last_image_id),
         "created_at": j.created_at, "updated_at": j.updated_at,
     }
@@ -105,8 +113,12 @@ def _image_row(doc: dict) -> Image:
 
 def _annotation_row(doc: dict) -> Annotation:
     points = doc.get("points") or [[doc["x1"], doc["y1"]], [doc["x2"], doc["y2"]]]
+    is_gt = bool(doc.get("is_ground_truth", False))
     return Annotation(
-        id=doc["_id"], task_id=doc["task_id"], image_id=doc["image_id"], n=doc["n"], kind=doc["kind"],
+        id=doc["_id"], task_id=doc["task_id"], image_id=doc["image_id"],
+        job_id=doc.get("job_id") if is_gt else None,
+        is_ground_truth=is_gt,
+        n=doc["n"], kind=doc["kind"],
         x1=doc["x1"], y1=doc["y1"], x2=doc["x2"], y2=doc["y2"],
         shape_type=doc.get("shape_type", "rectangle"), points=points,
         transcription=doc.get("transcription"),
@@ -159,19 +171,31 @@ def task_for(user_id: int, task_id) -> dict | None:
 
 
 def task_stats(task_ids: list[str]) -> dict[str, dict]:
-    """Per task: image_count, total_size_bytes, unassigned_count, annotation_count, job_count."""
-    stats = {d: {"image_count": 0, "total_size_bytes": 0, "unassigned_count": 0,
-                 "annotation_count": 0, "job_count": 0} for d in task_ids}
+    """Per task: image_count, total_size_bytes, unassigned_count, annotation_count, job_count, GT status."""
+    stats = {
+        d: {
+            "image_count": 0, "total_size_bytes": 0, "unassigned_count": 0,
+            "annotation_count": 0, "job_count": 0,
+            "ground_truth_job_id": None, "ground_truth_ready": False,
+        }
+        for d in task_ids
+    }
     if not task_ids:
         return stats
     for row in (Image.objects.filter(task_id__in=task_ids).values("task_id")
                 .annotate(n=Count("id"), size=Sum("size_bytes"), free=Count("id", filter=Q(job__isnull=True)))):
         s = stats[str(row["task_id"])]
         s["image_count"], s["total_size_bytes"], s["unassigned_count"] = row["n"], row["size"] or 0, row["free"]
-    for row in Annotation.objects.filter(task_id__in=task_ids).values("task_id").annotate(n=Count("id")):
+    for row in (Annotation.objects.filter(task_id__in=task_ids, is_ground_truth=False)
+                .values("task_id").annotate(n=Count("id"))):
         stats[str(row["task_id"])]["annotation_count"] = row["n"]
     for row in Job.objects.filter(task_id__in=task_ids).values("task_id").annotate(n=Count("id")):
         stats[str(row["task_id"])]["job_count"] = row["n"]
+    for gt in (Job.objects.filter(task_id__in=task_ids, job_type=JobType.GROUND_TRUTH)
+               .values("id", "task_id", "status", "is_validated")):
+        s = stats[str(gt["task_id"])]
+        s["ground_truth_job_id"] = str(gt["id"])
+        s["ground_truth_ready"] = bool(gt["is_validated"] and gt["status"] == JobStatus.COMPLETED)
     return stats
 
 
@@ -219,16 +243,37 @@ def delete_task(task_id: str) -> None:
 
 
 def image_list(task_id: str, job_id=_UNSET, unassigned: bool = False, limit: int = 0) -> list[dict]:
-    """Images of a task in import order; optionally only one job's, or only unassigned ones."""
+    """Images of a task in import order; optionally only one job's (annotation or GT), or only unassigned ones."""
     qs = Image.objects.filter(task_id=task_id)
     if job_id is not _UNSET:
-        qs = qs.filter(job_id=job_id)
+        if job_id is not None and Job.objects.filter(pk=job_id, job_type=JobType.GROUND_TRUTH).exists():
+            qs = qs.filter(ground_truth_memberships__job_id=job_id)
+        else:
+            qs = qs.filter(job_id=job_id)
     if unassigned:
         qs = qs.filter(job__isnull=True)
     qs = qs.order_by("order", "id")
     if limit:
         qs = qs[:limit]
     return [image_doc(m) for m in qs]
+
+
+def image_in_job(job: dict, image_id: str) -> bool:
+    """Return True if ``image_id`` belongs to ``job`` (supports both annotation and GT jobs)."""
+    image_pk = as_uuid(image_id)
+    if image_pk is None:
+        return False
+    if job.get("job_type") == JobType.GROUND_TRUTH:
+        return GroundTruthImage.objects.filter(
+            job_id=job["_id"],
+            image_id=image_pk,
+            image__task_id=job["task_id"],
+        ).exists()
+    return Image.objects.filter(
+        pk=image_pk,
+        task_id=job["task_id"],
+        job_id=job["_id"],
+    ).exists()
 
 
 def get_image(image_id) -> dict | None:
@@ -269,11 +314,16 @@ def new_annotation_doc(task_id: str, image_id: str, n: int, kind: str, x1, y1, x
                        transcription, user_id: int, source: str, request_id: str | None = None,
                        t=None, shape_type: str = "rectangle",
                        points: list[list[float]] | None = None,
-                       *, attributes: dict | None = None) -> dict:
+                       *, attributes: dict | None = None,
+                       is_ground_truth: bool = False,
+                       job_id: str | None = None) -> dict:
     """Build a document using attribute values resolved by the caller."""
     t = t or now()
     return {
-        "_id": new_id(), "task_id": task_id, "image_id": image_id, "n": n, "kind": kind,
+        "_id": new_id(), "task_id": task_id, "image_id": image_id,
+        "job_id": job_id if is_ground_truth else None,
+        "is_ground_truth": bool(is_ground_truth),
+        "n": n, "kind": kind,
         "shape_type": shape_type,
         "points": points or [[r3(x1), r3(y1)], [r3(x2), r3(y2)]],
         "text_value": transcription if kind == Kind.OCR else None,
@@ -286,29 +336,43 @@ def new_annotation_doc(task_id: str, image_id: str, n: int, kind: str, x1, y1, x
     }
 
 
+def _annotation_scope_qs(image_keys, *, is_ground_truth: bool = False, job_id: str | None = None):
+    qs = Annotation.objects.filter(image_id__in=list(image_keys), is_ground_truth=is_ground_truth)
+    if is_ground_truth:
+        if job_id is not None:
+            qs = qs.filter(job_id=job_id)
+    else:
+        qs = qs.filter(job__isnull=True)
+    return qs
+
+
 def insert_annotations(docs: list[dict]) -> None:
     Annotation.objects.bulk_create([_annotation_row(d) for d in docs])
 
 
-def delete_annotations(image_keys) -> int:
-    """Delete every annotation of these images; returns how many were removed."""
-    return Annotation.objects.filter(image_id__in=list(image_keys)).delete()[0]
+def delete_annotations(image_keys, *, is_ground_truth: bool = False, job_id: str | None = None) -> int:
+    """Delete annotations of these images within one isolation scope; returns how many were removed."""
+    ids = list(image_keys)
+    if not ids:
+        return 0
+    return _annotation_scope_qs(ids, is_ground_truth=is_ground_truth, job_id=job_id).delete()[0]
 
 
-def annotations_for(image_keys) -> list[dict]:
+def annotations_for(image_keys, *, is_ground_truth: bool = False, job_id: str | None = None) -> list[dict]:
     ids = list(image_keys)
     if not ids:
         return []
-    qs = Annotation.objects.filter(image_id__in=ids).order_by("created_at", "n", "id")
+    qs = _annotation_scope_qs(ids, is_ground_truth=is_ground_truth, job_id=job_id).order_by("created_at", "n", "id")
     return [annotation_doc(a) for a in qs]
 
 
-def annotation_counts(image_keys) -> dict[str, dict[str, int]]:
+def annotation_counts(image_keys, *, is_ground_truth: bool = False, job_id: str | None = None) -> dict[str, dict[str, int]]:
     ids = list(image_keys)
     out = {m: {Kind.OCR: 0, Kind.FACE: 0} for m in ids}
     if not ids:
         return out
-    for row in Annotation.objects.filter(image_id__in=ids).values("image_id", "kind").annotate(n=Count("id")):
+    qs = _annotation_scope_qs(ids, is_ground_truth=is_ground_truth, job_id=job_id)
+    for row in qs.values("image_id", "kind").annotate(n=Count("id")):
         out[str(row["image_id"])][row["kind"]] = row["n"]
     return out
 
@@ -326,20 +390,29 @@ def annotation_key(image_id: str, a: dict) -> tuple:
 # ---------------------------------------------------------------- jobs
 
 
-def jobs_for(user_id: int, task_id: str | None = None) -> list[tuple[dict, dict]]:
+def jobs_for(user_id: int, task_id: str | None = None, job_type: str | None = None) -> list[tuple[dict, dict]]:
     """Return jobs belonging to tasks created by this user."""
     tasks = {d["_id"]: d for d in tasks_for(user_id)}
     if task_id is not None:
         tasks = {k: v for k, v in tasks.items() if k == str(task_id)}
     if not tasks:
         return []
-    jobs = Job.objects.filter(task_id__in=list(tasks)).order_by("-created_at", "-seq")
+    qs = Job.objects.filter(task_id__in=list(tasks))
+    if job_type is not None:
+        qs = qs.filter(job_type=job_type)
+    jobs = qs.order_by("-created_at", "-seq")
     return [(job_doc(j), tasks[str(j.task_id)]) for j in jobs]
 
 
 def get_job(job_id) -> dict | None:
     pk = as_uuid(job_id)
     j = Job.objects.filter(pk=pk).first() if pk else None
+    return job_doc(j) if j else None
+
+
+def get_ground_truth_job(task_id) -> dict | None:
+    pk = as_uuid(task_id)
+    j = Job.objects.filter(task_id=pk, job_type=JobType.GROUND_TRUTH).first() if pk else None
     return job_doc(j) if j else None
 
 
@@ -357,9 +430,55 @@ def update_job(job_id: str, **changes) -> None:
     Job.objects.filter(pk=job_id).update(**changes, updated_at=now())
 
 
+def invalidate_ground_truth(job_id: str | None) -> None:
+    """Clear validation state if a Ground Truth job is modified after confirmation."""
+    if not job_id:
+        return
+    Job.objects.filter(
+        pk=job_id,
+        job_type=JobType.GROUND_TRUTH,
+        is_validated=True,
+    ).update(
+        is_validated=False,
+        validated_at=None,
+        validated_by=None,
+        status=JobStatus.IN_PROGRESS,
+        updated_at=now(),
+    )
+
+
+def ground_truth_validation_summary(job_id: str) -> dict:
+    """Return image & GT annotation counts used to evaluate Automated QC readiness."""
+    gt_image_ids = list(
+        GroundTruthImage.objects.filter(job_id=job_id).values_list("image_id", flat=True)
+    )
+    total_images = len(gt_image_ids)
+    if not gt_image_ids:
+        return {
+            "total_images": 0,
+            "annotated_images": 0,
+            "unannotated_images": 0,
+            "annotation_count": 0,
+        }
+    ann_qs = Annotation.objects.filter(
+        job_id=job_id,
+        is_ground_truth=True,
+        image_id__in=gt_image_ids,
+    )
+    annotation_count = ann_qs.count()
+    annotated_images = ann_qs.values("image_id").distinct().count()
+    return {
+        "total_images": total_images,
+        "annotated_images": annotated_images,
+        "unannotated_images": total_images - annotated_images,
+        "annotation_count": annotation_count,
+    }
+
+
 def save_job_position(job_id, image_id, user_id: int) -> bool:
     """Remember an image belonging to this job and its owner's task.
 
+    Works for both annotation jobs (Image.job) and ground truth jobs (GroundTruthImage).
     Return False for invalid IDs, an image outside the job, or denied access.
     Viewing an image does not change the annotation data or task timestamps.
     """
@@ -367,6 +486,23 @@ def save_job_position(job_id, image_id, user_id: int) -> bool:
     if job_pk is None or image_pk is None:
         return False
     with transaction.atomic():
+        job = Job.objects.filter(pk=job_pk, task__created_by_id=user_id).first()
+        if job is None:
+            return False
+        if job.job_type == JobType.GROUND_TRUTH:
+            membership = (
+                GroundTruthImage.objects.select_for_update(of=("self",))
+                .filter(
+                    job_id=job_pk,
+                    image_id=image_pk,
+                    image__task_id=job.task_id,
+                )
+                .first()
+            )
+            if membership is None:
+                return False
+            return bool(Job.objects.filter(pk=job_pk).update(last_image_id=image_pk))
+
         # Lock the image so it cannot be deleted while saving the reference.
         image = (Image.objects.select_for_update(of=("self",))
                  .filter(pk=image_pk, job_id=job_pk,
@@ -382,19 +518,37 @@ def save_job_position(job_id, image_id, user_id: int) -> bool:
 def job_progress(job_ids) -> dict[str, dict[str, int | None]]:
     """Count job images and resolve the resume ordinal using current ordering.
 
+    Supports both annotation jobs (Image.job) and ground truth jobs (GroundTruthImage).
     Empty jobs have no resume ordinal. If the saved image is missing or no
     longer belongs to the job, a non-empty job resumes at ordinal zero.
     """
     out = {str(j): {"image_count": 0, "resume_ordinal": None} for j in job_ids}
     if not out:
         return out
-    rows = (Image.objects.filter(job_id__in=list(out), task_id=F("job__task_id"))
-            .order_by("job_id", "order", "id")
-            .values_list("job_id", "id", "job__last_image_id"))
-    for job_id, image_id, last_image_id in rows:
-        progress = out[str(job_id)]
-        ordinal = progress["image_count"]
-        if ordinal == 0 or image_id == last_image_id:
-            progress["resume_ordinal"] = ordinal
-        progress["image_count"] += 1
+    job_types = dict(Job.objects.filter(pk__in=list(out)).values_list("id", "job_type"))
+    ann_ids = [jid for jid, jt in job_types.items() if jt != JobType.GROUND_TRUTH]
+    gt_ids = [jid for jid, jt in job_types.items() if jt == JobType.GROUND_TRUTH]
+
+    if ann_ids:
+        rows = (Image.objects.filter(job_id__in=ann_ids, task_id=F("job__task_id"))
+                .order_by("job_id", "order", "id")
+                .values_list("job_id", "id", "job__last_image_id"))
+        for job_id, image_id, last_image_id in rows:
+            progress = out[str(job_id)]
+            ordinal = progress["image_count"]
+            if ordinal == 0 or image_id == last_image_id:
+                progress["resume_ordinal"] = ordinal
+            progress["image_count"] += 1
+
+    if gt_ids:
+        gt_rows = (GroundTruthImage.objects.filter(job_id__in=gt_ids, image__task_id=F("job__task_id"))
+                   .order_by("job_id", "image__order", "image_id")
+                   .values_list("job_id", "image_id", "job__last_image_id"))
+        for job_id, image_id, last_image_id in gt_rows:
+            progress = out[str(job_id)]
+            ordinal = progress["image_count"]
+            if ordinal == 0 or image_id == last_image_id:
+                progress["resume_ordinal"] = ordinal
+            progress["image_count"] += 1
+
     return out

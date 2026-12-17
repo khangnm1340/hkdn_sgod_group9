@@ -2,6 +2,11 @@
 
 from django.urls import path
 
+from datasets.job_views import (
+    TaskGroundTruthValidationView,
+    TaskGroundTruthView,
+)
+
 from .task_views import (
     AboutView,
     FormatsView,
@@ -15,7 +20,6 @@ from .task_views import (
     TaskListCreateView,
 )
 from .uploads import UploadCreateView, UploadDetailView
-
 
 task_urlpatterns = [
     path(
@@ -47,6 +51,16 @@ task_urlpatterns = [
         "<uuid:task_id>/dataset/download/",
         TaskDatasetDownloadView.as_view(),
         name="task-dataset-download",
+    ),
+    path(
+        "<uuid:task_id>/ground-truth/",
+        TaskGroundTruthView.as_view(),
+        name="task-ground-truth",
+    ),
+    path(
+        "<uuid:task_id>/ground-truth/validate/",
+        TaskGroundTruthValidationView.as_view(),
+        name="task-ground-truth-validate",
     ),
 ]
 
