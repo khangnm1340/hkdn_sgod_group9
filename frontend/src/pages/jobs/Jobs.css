@@ -265,26 +265,6 @@
   font-weight: 700;
 }
 
-.job-delete-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: #111827;
-  cursor: pointer;
-  transition: color 0.15s ease, background-color 0.15s ease;
-}
-
-.job-delete-icon-btn:hover {
-  color: #dc2626;
-  background-color: #fee2e2;
-}
-
 /* Status selector box (shared by Job Card & Create New Job Modal) */
 .job-status-group {
   width: 173px;

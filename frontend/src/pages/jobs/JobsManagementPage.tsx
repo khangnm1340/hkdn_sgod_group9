@@ -1,19 +1,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import axios from 'axios';
 import {
   CheckCircle2,
   ChevronDown,
   Clock,
   Eye,
   PencilLine,
-  Trash2,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   createJobApi,
-  deleteJobApi,
   exportJobAnnotationsApi,
   getStoredJobAssignee,
   getStoredJobStage,
@@ -100,8 +97,6 @@ export function JobsManagementPage() {
   const orgWorkers = (activeOrg?.members ?? []).filter((m) => m.role === 'worker');
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [pendingDeleteJob, setPendingDeleteJob] = useState<BackendJob | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [stageOverrides, setStageOverrides] = useState<Record<string, BackendJobStage>>({});
@@ -127,15 +122,6 @@ export function JobsManagementPage() {
       window.removeEventListener('mousedown', onPointerDown);
     };
   }, [openMenuKey]);
-
-  useEffect(() => {
-    if (!pendingDeleteJob) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !isDeleting) setPendingDeleteJob(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingDeleteJob, isDeleting]);
 
   const {
     data: jobs = [],
@@ -250,33 +236,6 @@ export function JobsManagementPage() {
         tone: 'error',
         text: getApiErrorMessage(err, 'Failed to export job annotations.'),
       });
-    }
-  };
-
-  const confirmDeleteJob = async () => {
-    if (!pendingDeleteJob || isDeleting) return;
-    setFeedback(null);
-    setIsDeleting(true);
-    try {
-      await deleteJobApi(pendingDeleteJob.id);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['jobs'] }),
-        queryClient.invalidateQueries({ queryKey: ['tasks'] }),
-      ]);
-      setFeedback({
-        tone: 'info',
-        text: `Deleted Job #${pendingDeleteJob.seq} (${pendingDeleteJob.task.name}).`,
-      });
-      setPendingDeleteJob(null);
-    } catch (err) {
-      const message =
-        axios.isAxiosError(err) && err.response?.status === 405
-          ? 'Backend chưa hỗ trợ xóa Job (DELETE /api/v1/jobs/{id}/).'
-          : getApiErrorMessage(err, `Failed to delete Job #${pendingDeleteJob.seq}.`);
-      setFeedback({ tone: 'error', text: message });
-      setPendingDeleteJob(null);
-    } finally {
-      setIsDeleting(false);
     }
   };
 
@@ -434,17 +393,6 @@ export function JobsManagementPage() {
                     >
                       Auto-Label
                     </button>
-                    {canManage ? (
-                      <button
-                        type="button"
-                        className="job-delete-icon-btn"
-                        aria-label={`Delete Job #${job.seq}`}
-                        title={`Delete Job #${job.seq}`}
-                        onClick={() => setPendingDeleteJob(job)}
-                      >
-                        <Trash2 size={20} strokeWidth={1.8} aria-hidden="true" />
-                      </button>
-                    ) : null}
                   </div>
                 </div>
 
@@ -587,50 +535,6 @@ export function JobsManagementPage() {
           onClose={() => setIsCreateOpen(false)}
           onCreate={handleCreateJob}
         />
-      )}
-
-      {pendingDeleteJob && (
-        <div
-          className="job-modal-backdrop"
-          onClick={(event) => {
-            if (event.target === event.currentTarget && !isDeleting) {
-              setPendingDeleteJob(null);
-            }
-          }}
-        >
-          <div
-            className="delete-confirm-card"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-job-title"
-          >
-            <h2 id="delete-job-title" className="delete-confirm-card__title">
-              Delete Job #{pendingDeleteJob.seq}?
-            </h2>
-            <p className="delete-confirm-card__desc">
-              Bạn có chắc chắn muốn xóa Job #{pendingDeleteJob.seq} ({pendingDeleteJob.task.name})?
-              Hành động này không thể hoàn tác.
-            </p>
-            <div className="delete-confirm-card__actions">
-              <button
-                type="button"
-                className="delete-confirm-card__cancel"
-                disabled={isDeleting}
-                onClick={() => setPendingDeleteJob(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="delete-confirm-card__confirm"
-                disabled={isDeleting}
-                onClick={() => void confirmDeleteJob()}
-              >
-                {isDeleting ? 'Deleting...' : 'Delete Job'}
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </section>
   );
