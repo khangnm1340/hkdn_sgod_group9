@@ -7,6 +7,9 @@ import {
   createInvitationsBatch,
   createOrganizationRecord,
   createSeedOrgState,
+  mapBackendInvitation,
+  mapBackendMember,
+  mapBackendOrganization,
   recordImageQc,
   respondToInvitationRecord,
   type JobOrgMeta,
@@ -84,4 +87,39 @@ test('validator assignment rejects duplicate worker and image QC requires commen
     reviewer: 'b@test.com',
   });
   assert.equal(rejected.qcByImage['img-1'].comment, 'Missing OCR text');
+});
+
+test('organization API mappers adapt backend payloads to FE models', () => {
+  const member = mapBackendMember({
+    user_id: 7,
+    email: 'worker@example.com',
+    role: 'worker',
+    created_at: '2026-01-01T00:00:00Z',
+  });
+  assert.equal(member.id, '7');
+  assert.equal(member.userId, '7');
+  assert.equal(member.name, 'worker');
+
+  const inv = mapBackendInvitation({
+    id: 'inv-1',
+    organization_id: 'org-1',
+    organization_name: 'Team A',
+    email: 'worker@example.com',
+    role: 'supervisor',
+    status: 'pending',
+    invited_by_id: 2,
+    created_at: '2026-01-01T00:00:00Z',
+    expires_at: '2026-01-08T00:00:00Z',
+    responded_at: null,
+  });
+  assert.equal(inv.organizationId, 'org-1');
+  assert.equal(inv.invitedBy, 'User #2');
+  assert.equal(inv.expiresAt, '2026-01-08T00:00:00Z');
+
+  const org = mapBackendOrganization(
+    { id: 'org-1', name: 'Team A', description: 'Desc', created_at: '2026-01-01T00:00:00Z' },
+    [member],
+  );
+  assert.equal(org.slug, 'Team A');
+  assert.equal(org.members.length, 1);
 });

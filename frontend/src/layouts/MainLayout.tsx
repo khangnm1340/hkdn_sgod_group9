@@ -103,7 +103,7 @@ export function MainLayout() {
                 title={`Active organization: ${activeOrg.name} (${activeRole ?? 'member'})`}
               >
                 <Building2 size={14} aria-hidden="true" />
-                <span>{activeOrg.slug}</span>
+                <span>{activeOrg.name}</span>
               </Link>
             ) : null}
 
@@ -156,7 +156,7 @@ export function MainLayout() {
                           }`}
                           onClick={() => handleSelectWorkspace(org.id)}
                         >
-                          <span className="user-menu-dropdown__org-name">{org.slug}</span>
+                          <span className="user-menu-dropdown__org-name">{org.name}</span>
                           {isCurrent ? <Check size={14} aria-hidden="true" /> : null}
                         </button>
                       );

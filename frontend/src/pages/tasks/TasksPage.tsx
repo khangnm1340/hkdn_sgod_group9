@@ -34,7 +34,7 @@ function formatRelativeTime(isoDate: string): string {
 
 export function TasksPage() {
   const queryClient = useQueryClient();
-  const { activeRole } = useOrg();
+  const { activeOrg, activeRole } = useOrg();
   const canManage = canManageTasksAndJobs(activeRole);
   const [query, setQuery] = useState('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -42,8 +42,8 @@ export function TasksPage() {
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
 
   const { data: tasks = [], isLoading, error } = useQuery({
-    queryKey: ['tasks', query.trim()],
-    queryFn: () => listTasksApi(query),
+    queryKey: ['tasks', query.trim(), activeOrg?.id ?? 'personal'],
+    queryFn: () => listTasksApi(query, activeOrg?.id),
   });
 
   const handleCreateTask = async (input: NewTaskInput) => {
@@ -51,6 +51,7 @@ export function TasksPage() {
     const created = await createTaskApi({
       name: input.name,
       description: input.description,
+      organization_id: activeOrg?.id ?? null,
     });
     setStoredTaskMode(created.id, input.labelType);
 

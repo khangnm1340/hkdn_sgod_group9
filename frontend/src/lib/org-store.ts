@@ -1,5 +1,5 @@
 export type OrgRole = 'owner' | 'supervisor' | 'worker';
-export type InvitationStatus = 'pending' | 'accepted' | 'declined';
+export type InvitationStatus = 'pending' | 'accepted' | 'declined' | 'revoked' | 'expired';
 export type ImageQcStatus = 'pending' | 'accepted' | 'rejected';
 
 export interface OrgMember {
@@ -16,10 +16,11 @@ export interface OrgInvitation {
   organizationId: string;
   organizationName: string;
   email: string;
-  role: Exclude<OrgRole, 'owner'>;
+  role: OrgRole;
   invitedBy: string;
   status: InvitationStatus;
   createdAt: string;
+  expiresAt?: string;
 }
 
 export interface Organization {
@@ -55,6 +56,75 @@ export interface OrgStoreState {
 
 const ORG_STORE_KEY = 'label_space_orgs_v1';
 const JOB_ORG_META_KEY = 'label_space_job_org_meta_v1';
+
+export interface BackendOrganizationPayload {
+  id: string;
+  name: string;
+  description: string;
+  created_at: string;
+}
+
+export interface BackendMemberPayload {
+  user_id: number;
+  email: string;
+  role: OrgRole;
+  created_at: string;
+}
+
+export interface BackendInvitationPayload {
+  id: string;
+  organization_id: string;
+  organization_name: string;
+  email: string;
+  role: OrgRole;
+  status: InvitationStatus;
+  invited_by_id: number | null;
+  created_at: string;
+  expires_at: string;
+  responded_at: string | null;
+}
+
+export function mapBackendMember(member: BackendMemberPayload): OrgMember {
+  return {
+    id: String(member.user_id),
+    userId: String(member.user_id),
+    // shortcut: BE MembershipSerializer returns email only (no user name field)
+    name: member.email.split('@')[0] || member.email,
+    email: member.email,
+    role: member.role,
+    joinedAt: member.created_at,
+  };
+}
+
+export function mapBackendInvitation(inv: BackendInvitationPayload): OrgInvitation {
+  return {
+    id: inv.id,
+    organizationId: inv.organization_id,
+    organizationName: inv.organization_name,
+    email: inv.email,
+    role: inv.role,
+    // shortcut: BE InvitationSerializer returns invited_by_id only (no inviter email/name)
+    invitedBy: inv.invited_by_id ? `User #${inv.invited_by_id}` : 'Organization owner',
+    status: inv.status,
+    createdAt: inv.created_at,
+    expiresAt: inv.expires_at,
+  };
+}
+
+export function mapBackendOrganization(
+  org: BackendOrganizationPayload,
+  members: OrgMember[] = [],
+): Organization {
+  return {
+    id: org.id,
+    // shortcut: BE Organization has no slug field; mirror name for compatibility
+    slug: org.name,
+    name: org.name,
+    description: org.description,
+    createdAt: org.created_at,
+    members,
+  };
+}
 
 export function toOrgSlug(name: string): string {
   const cleaned = name

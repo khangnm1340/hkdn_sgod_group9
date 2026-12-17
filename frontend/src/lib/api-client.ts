@@ -46,6 +46,14 @@ export function getApiErrorMessage(error: unknown, fallback: string): string {
     const record = data as Record<string, unknown>;
     if (record.error && typeof record.error === 'object') {
       const errObj = record.error as Record<string, unknown>;
+      if (errObj.details && typeof errObj.details === 'object') {
+        for (const value of Object.values(errObj.details as Record<string, unknown>)) {
+          if (typeof value === 'string' && value.trim()) return value;
+          if (Array.isArray(value) && typeof value[0] === 'string' && value[0].trim()) {
+            return value[0];
+          }
+        }
+      }
       if (typeof errObj.message === 'string' && errObj.message.trim()) {
         return errObj.message;
       }

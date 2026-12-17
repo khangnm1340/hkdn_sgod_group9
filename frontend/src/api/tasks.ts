@@ -70,9 +70,15 @@ export function setStoredTaskMode(taskId: string, mode: EditorMode): void {
   }
 }
 
-export async function listTasksApi(search?: string): Promise<BackendTask[]> {
+export async function listTasksApi(
+  search?: string,
+  organizationId?: string | null,
+): Promise<BackendTask[]> {
+  const params: Record<string, string> = {};
+  if (search?.trim()) params.search = search.trim();
+  if (organizationId) params.organization_id = organizationId;
   const { data } = await apiClient.get<PaginatedResponse<BackendTask>>('/v1/tasks/', {
-    params: search?.trim() ? { search: search.trim() } : undefined,
+    params: Object.keys(params).length > 0 ? params : undefined,
   });
   return data.results ?? [];
 }
@@ -85,6 +91,7 @@ export async function getTaskApi(taskId: string): Promise<BackendTask> {
 export async function createTaskApi(payload: {
   name: string;
   description?: string;
+  organization_id?: string | null;
 }): Promise<BackendTask> {
   const { data } = await apiClient.post<BackendTask>('/v1/tasks/', payload);
   return data;

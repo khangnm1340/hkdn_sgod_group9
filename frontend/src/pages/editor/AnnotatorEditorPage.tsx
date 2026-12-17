@@ -20,8 +20,12 @@ import {
   getJobApi,
   getJobImageByOrdinalApi,
   getStoredJobStage,
+  listImageQcEventsApi,
+  listJobQcApi,
   setStoredJobStage,
+  submitImageQcApi,
   updateJobApi,
+  type BackendJob,
 } from '../../api/jobs';
 import { getStoredTaskMode } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
@@ -255,6 +259,7 @@ export function AnnotatorEditorPage() {
       mode={mode}
       taskId={resolvedTaskId}
       jobId={jobId}
+      jobData={jobData ?? null}
       initialJobTitle={jobTitle}
       ordinal={ordinalData?.ordinal ?? 0}
       totalImages={ordinalData?.total_images ?? 0}
@@ -270,6 +275,7 @@ interface AnnotatorEditorWorkspaceProps {
   mode: EditorMode;
   taskId: string;
   jobId: string;
+  jobData: BackendJob | null;
   initialJobTitle: string | null;
   ordinal: number;
   totalImages: number;
@@ -283,6 +289,7 @@ function AnnotatorEditorWorkspace({
   mode,
   taskId,
   jobId,
+  jobData,
   initialJobTitle,
   ordinal,
   totalImages,
@@ -296,19 +303,75 @@ function AnnotatorEditorWorkspace({
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
 
-  const [jobStage, setJobStage] = useState(() =>
+  const isOrgJob = Boolean(jobData?.organization_id);
+  const [localJobStage, setLocalJobStage] = useState(() =>
     jobId ? getStoredJobStage(jobId) : 'annotation',
   );
+  const jobStage = isOrgJob ? (jobData?.stage ?? 'annotation') : localJobStage;
+
+  const jobQcQuery = useQuery({
+    queryKey: ['job-qc', jobId],
+    queryFn: () => listJobQcApi(jobId),
+    enabled: isOrgJob && Boolean(jobId),
+  });
+  const imageQcEventsQuery = useQuery({
+    queryKey: ['image-qc-events', jobId, initialImageMeta?.id],
+    queryFn: () => listImageQcEventsApi(jobId, initialImageMeta!.id),
+    enabled: isOrgJob && Boolean(jobId) && Boolean(initialImageMeta?.id),
+  });
+
   const [jobOrgMeta, setJobOrgMeta] = useState<JobOrgMeta>(() => getJobOrgMeta(jobId));
-  const currentQc = initialImageMeta
+  const localCurrentQc = initialImageMeta
     ? jobOrgMeta.qcByImage[initialImageMeta.id] ?? null
     : null;
-  const [qcComment, setQcComment] = useState(currentQc?.comment ?? '');
-  const [qcError, setQcError] = useState<string | null>(null);
+  const backendQcImage = initialImageMeta
+    ? jobQcQuery.data?.find((img) => img.id === initialImageMeta.id) ?? null
+    : null;
+  const latestBackendQcEvent =
+    imageQcEventsQuery.data && imageQcEventsQuery.data.length > 0
+      ? imageQcEventsQuery.data[imageQcEventsQuery.data.length - 1]
+      : null;
 
-  const handleImageQc = (decision: 'accepted' | 'rejected') => {
+  const currentQcStatus = isOrgJob
+    ? (backendQcImage?.qc_status ?? 'pending')
+    : (localCurrentQc?.status ?? 'pending');
+  const currentQcComment = isOrgJob
+    ? (latestBackendQcEvent?.comment ?? '')
+    : (localCurrentQc?.comment ?? '');
+
+  const [qcComment, setQcComment] = useState(localCurrentQc?.comment ?? '');
+  const [qcError, setQcError] = useState<string | null>(null);
+  const [isQcBusy, setIsQcBusy] = useState(false);
+
+  const handleImageQc = async (decision: 'accepted' | 'rejected' | 'resubmitted') => {
     if (!imageMeta) return;
     setQcError(null);
+    if (isOrgJob) {
+      if (decision === 'rejected' && !qcComment.trim()) {
+        setQcError('QC comment is required when rejecting an image.');
+        return;
+      }
+      setIsQcBusy(true);
+      try {
+        await submitImageQcApi(jobId, imageMeta.id, {
+          decision,
+          comment: decision === 'rejected' ? qcComment.trim() : '',
+        });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['job-qc', jobId] }),
+          queryClient.invalidateQueries({ queryKey: ['image-qc-events', jobId, imageMeta.id] }),
+          queryClient.invalidateQueries({ queryKey: ['job', jobId] }),
+          queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+        ]);
+      } catch (err) {
+        setQcError(getApiErrorMessage(err, 'Failed to save QC decision.'));
+      } finally {
+        setIsQcBusy(false);
+      }
+      return;
+    }
+
+    if (decision === 'resubmitted') return;
     try {
       const updated = recordImageQc(jobOrgMeta, {
         imageId: imageMeta.id,
@@ -321,7 +384,7 @@ function AnnotatorEditorWorkspace({
       setJobOrgMeta(updated);
       if (decision === 'rejected' && jobStage === 'validation') {
         setStoredJobStage(jobId, 'annotation');
-        setJobStage('annotation');
+        setLocalJobStage('annotation');
       }
     } catch (err) {
       setQcError(err instanceof Error ? err.message : 'Failed to save QC decision.');
@@ -1237,9 +1300,7 @@ function AnnotatorEditorWorkspace({
             <section className="editor-qc-bar" aria-label="Image Quality Control">
               <div className="editor-qc-bar__head">
                 <span>Validation QC</span>
-                <span className="editor-qc-bar__state">
-                  {currentQc ? currentQc.status : 'pending'}
-                </span>
+                <span className="editor-qc-bar__state">{currentQcStatus}</span>
               </div>
               {qcError ? (
                 <p className="editor-qc-bar__err" role="alert">
@@ -1258,25 +1319,36 @@ function AnnotatorEditorWorkspace({
                 <button
                   type="button"
                   className="editor-qc-bar__btn editor-qc-bar__btn--accept"
-                  disabled={!hasImage}
-                  onClick={() => handleImageQc('accepted')}
+                  disabled={!hasImage || isQcBusy}
+                  onClick={() => void handleImageQc('accepted')}
                 >
                   Accept
                 </button>
                 <button
                   type="button"
                   className="editor-qc-bar__btn editor-qc-bar__btn--reject"
-                  disabled={!hasImage}
-                  onClick={() => handleImageQc('rejected')}
+                  disabled={!hasImage || isQcBusy}
+                  onClick={() => void handleImageQc('rejected')}
                 >
                   Reject
                 </button>
               </div>
             </section>
-          ) : currentQc?.status === 'rejected' ? (
+          ) : currentQcStatus === 'rejected' ? (
             <div className="editor-qc-bar editor-qc-bar--rejected" role="alert">
               <strong>Rejected in QC</strong>
-              <p>{currentQc.comment}</p>
+              <p>{currentQcComment || 'Please fix annotations and resubmit.'}</p>
+              {qcError ? <p className="editor-qc-bar__err">{qcError}</p> : null}
+              {isOrgJob ? (
+                <button
+                  type="button"
+                  className="editor-qc-bar__btn editor-qc-bar__btn--accept"
+                  disabled={!hasImage || isQcBusy}
+                  onClick={() => void handleImageQc('resubmitted')}
+                >
+                  Mark Resubmitted
+                </button>
+              ) : null}
             </div>
           ) : null}
 

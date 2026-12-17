@@ -12,6 +12,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  assignJobApi,
   createJobApi,
   deleteJobApi,
   exportJobAnnotationsApi,
@@ -22,22 +23,21 @@ import {
   setStoredJobAssignee,
   setStoredJobMeta,
   setStoredJobStage,
+  transitionJobApi,
   updateJobApi,
   type BackendJob,
   type BackendJobStage,
+  type BackendJobState,
   type BackendJobStatus,
+  type BackendWorkflowAction,
   type FrameSelectionMethod,
   type JobType,
 } from '../../api/jobs';
 import { getStoredTaskMode, listTasksApi } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
+import { useAuth } from '../../lib/auth-context';
 import { useOrg } from '../../lib/org-context';
-import {
-  canManageTasksAndJobs,
-  checkValidatorDistinct,
-  getJobOrgMeta,
-  saveJobOrgMeta,
-} from '../../lib/org-store';
+import { canManageTasksAndJobs } from '../../lib/org-store';
 import { CreateJobModal } from './CreateJobModal';
 import './Jobs.css';
 
@@ -61,7 +61,7 @@ function StageIcon({ stage }: { stage: BackendJobStage }) {
   return <PencilLine size={15} strokeWidth={1.8} aria-hidden="true" />;
 }
 
-function StateIcon({ state }: { state: BackendJobStatus }) {
+function StateIcon({ state }: { state: BackendJobStatus | BackendJobState }) {
   if (state === 'rejected') return <XCircle size={15} strokeWidth={1.8} aria-hidden="true" />;
   if (state === 'completed') {
     return <CheckCircle2 size={15} strokeWidth={1.8} aria-hidden="true" />;
@@ -69,7 +69,8 @@ function StateIcon({ state }: { state: BackendJobStatus }) {
   return <Clock size={15} strokeWidth={1.8} aria-hidden="true" />;
 }
 
-function stateLabel(state: BackendJobStatus): string {
+function stateLabel(state: BackendJobStatus | BackendJobState): string {
+  if (state === 'new') return 'new';
   return STATE_OPTIONS.find((opt) => opt.value === state)?.label ?? state;
 }
 
@@ -95,13 +96,17 @@ function formatJobTimestamp(isoDate: string): string {
 export function JobsManagementPage() {
   const { taskId } = useParams();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const { activeOrg, activeRole } = useOrg();
   const canManage = canManageTasksAndJobs(activeRole);
-  const orgWorkers = (activeOrg?.members ?? []).filter((m) => m.role === 'worker');
+  const orgMembers = activeOrg?.members ?? [];
+  const orgManagers = orgMembers.filter((m) => m.role === 'owner' || m.role === 'supervisor');
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [pendingDeleteJob, setPendingDeleteJob] = useState<BackendJob | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  const [nextAssigneeByJob, setNextAssigneeByJob] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [stageOverrides, setStageOverrides] = useState<Record<string, BackendJobStage>>({});
@@ -147,8 +152,8 @@ export function JobsManagementPage() {
   });
 
   const { data: tasks = [] } = useQuery({
-    queryKey: ['tasks', ''],
-    queryFn: () => listTasksApi(),
+    queryKey: ['tasks', '', activeOrg?.id ?? 'personal'],
+    queryFn: () => listTasksApi(undefined, activeOrg?.id),
   });
 
   const currentTask = taskId ? tasks.find((task) => task.id === taskId) : undefined;
@@ -173,21 +178,47 @@ export function JobsManagementPage() {
     setOpenMenuKey(null);
   };
 
-  const handleAssigneeChange = (jobId: string, value: string, stage: BackendJobStage) => {
-    if (activeOrg) {
-      const meta = getJobOrgMeta(jobId);
-      if (stage === 'validation') {
-        const distinctErr = checkValidatorDistinct(meta.annotatorEmail, value);
-        if (distinctErr) {
-          setFeedback({ tone: 'error', text: distinctErr });
-          return;
-        }
-        saveJobOrgMeta(jobId, { ...meta, validatorEmail: value });
-      } else if (stage === 'annotation') {
-        saveJobOrgMeta(jobId, { ...meta, annotatorEmail: value });
-      }
-      setFeedback(null);
+  const handleOrgAssign = async (job: BackendJob, rawUserId: string) => {
+    const userId = Number(rawUserId);
+    if (!Number.isInteger(userId) || userId <= 0) return;
+    setFeedback(null);
+    setBusyJobId(job.id);
+    try {
+      await assignJobApi(job.id, userId);
+      await queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      setFeedback({ tone: 'info', text: `Assigned Job #${job.seq}.` });
+    } catch (err) {
+      setFeedback({ tone: 'error', text: getApiErrorMessage(err, 'Failed to assign job.') });
+    } finally {
+      setBusyJobId(null);
     }
+  };
+
+  const handleWorkflowAction = async (
+    job: BackendJob,
+    action: BackendWorkflowAction,
+    assigneeId?: number,
+  ) => {
+    setFeedback(null);
+    setBusyJobId(job.id);
+    try {
+      await transitionJobApi(
+        job.id,
+        assigneeId ? { action, assignee_id: assigneeId } : { action },
+      );
+      await queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      setFeedback({ tone: 'info', text: `Updated Job #${job.seq} (${action.replace(/_/g, ' ')}).` });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: getApiErrorMessage(err, `Failed to run ${action} on Job #${job.seq}.`),
+      });
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleAssigneeChange = (jobId: string, value: string) => {
     setAssigneeOverrides((prev) => ({ ...prev, [jobId]: value }));
     setStoredJobAssignee(jobId, value);
   };
@@ -366,13 +397,37 @@ export function JobsManagementPage() {
           </p>
         ) : (
           jobs.map((job) => {
+            const isOrgJob = Boolean(job.organization_id);
             const editorMode = getStoredTaskMode(job.task.id, job.task.name);
-            const stage = stageOverrides[job.id] ?? getStoredJobStage(job.id);
+            const stage = isOrgJob
+              ? (job.stage ?? 'annotation')
+              : (stageOverrides[job.id] ?? getStoredJobStage(job.id));
+            const orgState: BackendJobState = job.state ?? 'new';
+            const isAssignee = isOrgJob && user !== null && job.assignee_id === user.id;
+            const isJobBusy = busyJobId === job.id;
             const defaultAssignee = job.created_by?.name || job.created_by?.email || '';
             const assignee =
               job.id in assigneeOverrides
                 ? assigneeOverrides[job.id]
                 : getStoredJobAssignee(job.id, defaultAssignee);
+            const assignableMembers = stage === 'acceptance' ? orgManagers : orgMembers;
+            const needsTransitionAssignee =
+              isOrgJob &&
+              job.can_manage &&
+              ((stage === 'annotation' && orgState === 'completed') ||
+                (stage === 'validation' &&
+                  (orgState === 'rejected' || orgState === 'completed')));
+            const transitionAction: BackendWorkflowAction | null =
+              stage === 'annotation' && orgState === 'completed'
+                ? 'to_validation'
+                : stage === 'validation' && orgState === 'rejected'
+                  ? 'return_to_annotation'
+                  : stage === 'validation' && orgState === 'completed'
+                    ? 'to_acceptance'
+                    : null;
+            const transitionCandidates =
+              transitionAction === 'to_acceptance' ? orgManagers : orgMembers;
+            const selectedNextAssignee = nextAssigneeByJob[job.id] ?? '';
             const ordinalQuery =
               job.resume_ordinal !== null && job.resume_ordinal > 0
                 ? `&ordinal=${job.resume_ordinal}`
@@ -390,6 +445,12 @@ export function JobsManagementPage() {
                     </Link>
                     <span className="job-card__meta-badge">{editorMode.toUpperCase()}</span>
                     <span className="job-card__meta-count">{job.image_count} images</span>
+                    {isOrgJob && job.qc_progress ? (
+                      <span className="job-card__meta-count">
+                        QC: {job.qc_progress.accepted} ok · {job.qc_progress.rejected} rej ·{' '}
+                        {job.qc_progress.pending + job.qc_progress.resubmitted} pending
+                      </span>
+                    ) : null}
                   </p>
                   <p className="job-card__breadcrumb">Tasks / {job.task.name}</p>
                   <div className="job-card__timestamps">
@@ -405,6 +466,81 @@ export function JobsManagementPage() {
                     <Link to={editorPath} className="job-btn job-btn--open">
                       Open
                     </Link>
+                    {isOrgJob && isAssignee && (stage === 'annotation' || stage === 'validation') && orgState === 'new' ? (
+                      <button
+                        type="button"
+                        className="job-btn job-btn--gray"
+                        disabled={isJobBusy}
+                        onClick={() => void handleWorkflowAction(job, 'start')}
+                      >
+                        Start
+                      </button>
+                    ) : null}
+                    {isOrgJob &&
+                    isAssignee &&
+                    (stage === 'annotation' || stage === 'validation') &&
+                    (orgState === 'new' || orgState === 'in_progress' || orgState === 'rejected') ? (
+                      <button
+                        type="button"
+                        className="job-btn job-btn--dark"
+                        disabled={isJobBusy}
+                        onClick={() => void handleWorkflowAction(job, 'submit')}
+                      >
+                        Submit
+                      </button>
+                    ) : null}
+                    {isOrgJob && job.can_manage && stage === 'acceptance' && orgState !== 'completed' ? (
+                      <button
+                        type="button"
+                        className="job-btn job-btn--dark"
+                        disabled={isJobBusy}
+                        onClick={() => void handleWorkflowAction(job, 'accept')}
+                      >
+                        Accept Job
+                      </button>
+                    ) : null}
+                    {needsTransitionAssignee && transitionAction ? (
+                      <>
+                        <select
+                          aria-label={`Next assignee for Job #${job.seq}`}
+                          className="job-assignee-input"
+                          style={{ width: 'auto', minWidth: '150px' }}
+                          disabled={isJobBusy}
+                          value={selectedNextAssignee}
+                          onChange={(event) =>
+                            setNextAssigneeByJob((prev) => ({
+                              ...prev,
+                              [job.id]: event.target.value,
+                            }))
+                          }
+                        >
+                          <option value="">Choose assignee...</option>
+                          {transitionCandidates.map((member) => (
+                            <option key={member.id} value={member.userId}>
+                              {member.email} ({member.role})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="job-btn job-btn--dark"
+                          disabled={isJobBusy || !selectedNextAssignee}
+                          onClick={() =>
+                            void handleWorkflowAction(
+                              job,
+                              transitionAction,
+                              Number(selectedNextAssignee),
+                            )
+                          }
+                        >
+                          {transitionAction === 'to_validation'
+                            ? 'To Validation'
+                            : transitionAction === 'return_to_annotation'
+                              ? 'Return to Annotation'
+                              : 'To Acceptance'}
+                        </button>
+                      </>
+                    ) : null}
                     <button
                       type="button"
                       className="job-btn job-btn--gray"
@@ -454,23 +590,31 @@ export function JobsManagementPage() {
                     <label htmlFor={`job-assignee-${job.id}`} className="job-control-label">
                       Assignee:
                     </label>
-                    {activeOrg ? (
-                      <select
-                        id={`job-assignee-${job.id}`}
-                        className="job-assignee-input"
-                        disabled={!canManage}
-                        value={assignee}
-                        onChange={(event) =>
-                          handleAssigneeChange(job.id, event.target.value, stage)
-                        }
-                      >
-                        <option value="">Select a worker</option>
-                        {orgWorkers.map((member) => (
-                          <option key={member.id} value={member.email}>
-                            {member.name}
-                          </option>
-                        ))}
-                      </select>
+                    {isOrgJob ? (
+                      job.can_manage && assignableMembers.length > 0 ? (
+                        <select
+                          id={`job-assignee-${job.id}`}
+                          className="job-assignee-input"
+                          disabled={isJobBusy || orgState === 'completed'}
+                          value={job.assignee_id ? String(job.assignee_id) : ''}
+                          onChange={(event) => void handleOrgAssign(job, event.target.value)}
+                        >
+                          <option value="">Select a member</option>
+                          {assignableMembers.map((member) => (
+                            <option key={member.id} value={member.userId}>
+                              {member.email} ({member.role})
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          id={`job-assignee-${job.id}`}
+                          type="text"
+                          className="job-assignee-input"
+                          readOnly
+                          value={job.assignee?.email || job.assignee?.name || 'Unassigned'}
+                        />
+                      )
                     ) : (
                       <input
                         id={`job-assignee-${job.id}`}
@@ -478,9 +622,7 @@ export function JobsManagementPage() {
                         className="job-assignee-input"
                         placeholder="Select a user"
                         value={assignee}
-                        onChange={(event) =>
-                          handleAssigneeChange(job.id, event.target.value, stage)
-                        }
+                        onChange={(event) => handleAssigneeChange(job.id, event.target.value)}
                       />
                     )}
                   </div>
@@ -491,23 +633,30 @@ export function JobsManagementPage() {
                     <div className="stage-select stage-select--compact">
                       <button
                         type="button"
-                        aria-haspopup="listbox"
-                        aria-expanded={openMenuKey === stageMenuKey}
+                        aria-haspopup={isOrgJob ? undefined : 'listbox'}
+                        aria-expanded={isOrgJob ? undefined : openMenuKey === stageMenuKey}
+                        disabled={isOrgJob}
                         className={`stage-select__trigger${
-                          openMenuKey === stageMenuKey ? ' stage-select__trigger--open' : ''
+                          !isOrgJob && openMenuKey === stageMenuKey
+                            ? ' stage-select__trigger--open'
+                            : ''
                         }`}
-                        onClick={() =>
-                          setOpenMenuKey((curr) => (curr === stageMenuKey ? null : stageMenuKey))
-                        }
+                        onClick={() => {
+                          if (!isOrgJob) {
+                            setOpenMenuKey((curr) => (curr === stageMenuKey ? null : stageMenuKey));
+                          }
+                        }}
                       >
                         <span className="stage-select__value">
                           <StageIcon stage={stage} />
                           <span>{stage}</span>
                         </span>
-                        <ChevronDown size={14} className="stage-select__caret" aria-hidden="true" />
+                        {!isOrgJob ? (
+                          <ChevronDown size={14} className="stage-select__caret" aria-hidden="true" />
+                        ) : null}
                       </button>
 
-                      {openMenuKey === stageMenuKey ? (
+                      {!isOrgJob && openMenuKey === stageMenuKey ? (
                         <ul className="stage-select__menu" role="listbox" aria-label={`Job #${job.seq} stage`}>
                           {STAGE_OPTIONS.map((opt) => (
                             <li key={opt.value} role="option" aria-selected={stage === opt.value}>
@@ -534,24 +683,32 @@ export function JobsManagementPage() {
                     <div className="stage-select stage-select--compact">
                       <button
                         type="button"
-                        aria-haspopup="listbox"
-                        aria-expanded={openMenuKey === stateMenuKey}
-                        disabled={!job.can_edit}
-                        className={`stage-select__trigger job-state-trigger--${job.status}${
-                          openMenuKey === stateMenuKey ? ' stage-select__trigger--open' : ''
+                        aria-haspopup={isOrgJob ? undefined : 'listbox'}
+                        aria-expanded={isOrgJob ? undefined : openMenuKey === stateMenuKey}
+                        disabled={isOrgJob || !job.can_edit}
+                        className={`stage-select__trigger job-state-trigger--${
+                          isOrgJob ? (orgState === 'new' ? 'in_progress' : orgState) : job.status
+                        }${
+                          !isOrgJob && openMenuKey === stateMenuKey
+                            ? ' stage-select__trigger--open'
+                            : ''
                         }`}
-                        onClick={() =>
-                          setOpenMenuKey((curr) => (curr === stateMenuKey ? null : stateMenuKey))
-                        }
+                        onClick={() => {
+                          if (!isOrgJob) {
+                            setOpenMenuKey((curr) => (curr === stateMenuKey ? null : stateMenuKey));
+                          }
+                        }}
                       >
                         <span className="stage-select__value">
-                          <StateIcon state={job.status} />
-                          <span>{stateLabel(job.status)}</span>
+                          <StateIcon state={isOrgJob ? orgState : job.status} />
+                          <span>{stateLabel(isOrgJob ? orgState : job.status)}</span>
                         </span>
-                        <ChevronDown size={14} className="stage-select__caret" aria-hidden="true" />
+                        {!isOrgJob ? (
+                          <ChevronDown size={14} className="stage-select__caret" aria-hidden="true" />
+                        ) : null}
                       </button>
 
-                      {openMenuKey === stateMenuKey ? (
+                      {!isOrgJob && openMenuKey === stateMenuKey ? (
                         <ul className="stage-select__menu" role="listbox" aria-label={`Job #${job.seq} state`}>
                           {STATE_OPTIONS.map((opt) => (
                             <li key={opt.value} role="option" aria-selected={job.status === opt.value}>

@@ -1,32 +1,56 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from 'react';
-import { useAuth } from './auth-context';
 import {
-  createInvitationsBatch,
-  createOrganizationRecord,
-  deleteOrganizationRecord,
-  getMemberRoleForUser,
-  leaveOrganizationRecord,
-  loadOrgStore,
-  removeMemberRecord,
-  respondToInvitationRecord,
-  revokeInvitationRecord,
-  saveOrgStore,
-  updateMemberRoleRecord,
-  updateOrganizationRecord,
-  type Organization,
-  type OrgInvitation,
-  type OrgRole,
-  type OrgStoreState,
-} from './org-store';
+  createInvitationApi,
+  createOrganizationApi,
+  deleteOrganizationApi,
+  getOrganizationApi,
+  listInboxInvitationsApi,
+  listMembersApi,
+  listOrgInvitationsApi,
+  listOrganizationsApi,
+  mapBackendInvitation,
+  mapBackendMember,
+  mapBackendOrganization,
+  removeMemberApi,
+  respondInvitationApi,
+  revokeInvitationApi,
+  updateMemberRoleApi,
+  updateOrganizationApi,
+} from '../api/organizations';
+import { getApiErrorMessage } from './api-client';
+import { useAuth } from './auth-context';
+import type { Organization, OrgInvitation, OrgRole } from './org-store';
+
+const ACTIVE_ORG_STORAGE_KEY = 'label_space_active_org_id';
+
+function loadStoredActiveOrgId(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(ACTIVE_ORG_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredActiveOrgId(orgId: string | null): void {
+  try {
+    if (orgId) {
+      globalThis.localStorage?.setItem(ACTIVE_ORG_STORAGE_KEY, orgId);
+    } else {
+      globalThis.localStorage?.removeItem(ACTIVE_ORG_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface OrgContextValue {
   organizations: Organization[];
@@ -35,167 +59,285 @@ interface OrgContextValue {
   /** null means Personal workspace */
   activeOrg: Organization | null;
   activeRole: OrgRole | null;
+  isLoading: boolean;
   setActiveOrgId: (orgId: string | null) => void;
-  createOrganization: (input: {
-    name: string;
-    slug?: string;
-    description: string;
-  }) => Organization;
-  updateOrganization: (orgId: string, input: { name: string; description: string }) => void;
-  deleteOrganization: (orgId: string) => void;
-  leaveOrganization: (orgId: string) => void;
+  createOrganization: (input: { name: string; description: string }) => Promise<Organization>;
+  updateOrganization: (
+    orgId: string,
+    input: { name: string; description: string },
+  ) => Promise<void>;
+  deleteOrganization: (orgId: string) => Promise<void>;
   inviteMembers: (
     orgId: string,
-    rows: Array<{ email: string; role: Exclude<OrgRole, 'owner'> }>,
-  ) => void;
-  respondInvitation: (invitationId: string, decision: 'accepted' | 'declined') => void;
-  revokeInvitation: (invitationId: string) => void;
-  updateMemberRole: (
-    orgId: string,
-    memberId: string,
-    role: Exclude<OrgRole, 'owner'>,
-  ) => void;
-  removeMember: (orgId: string, memberId: string) => void;
+    rows: Array<{ email: string; role: OrgRole }>,
+  ) => Promise<number>;
+  respondInvitation: (
+    invitationId: string,
+    decision: 'accept' | 'decline',
+  ) => Promise<void>;
+  revokeInvitation: (orgId: string, invitationId: string) => Promise<void>;
+  updateMemberRole: (orgId: string, userId: number, role: OrgRole) => Promise<void>;
+  removeMember: (orgId: string, userId: number) => Promise<void>;
 }
 
 const OrgContext = createContext<OrgContextValue | null>(null);
 
 export function OrgProvider({ children }: { children: ReactNode }) {
-  const { user } = useAuth();
-  const currentUserInfo = useMemo(() => {
-    const fullName = user
-      ? [user.first_name, user.last_name].filter(Boolean).join(' ') || user.email
-      : 'You';
-    return {
-      id: String(user?.id ?? 'me'),
-      name: fullName,
-      email: (user?.email ?? 'owner@labelspace.local').toLowerCase(),
-    };
-  }, [user]);
+  const queryClient = useQueryClient();
+  const { isAuthenticated } = useAuth();
+  const [activeOrgId, setActiveOrgIdState] = useState<string | null>(loadStoredActiveOrgId);
 
-  const [store, setStore] = useState<OrgStoreState>(() => loadOrgStore(currentUserInfo));
-  const storeRef = useRef(store);
+  const setActiveOrgId = useCallback((orgId: string | null) => {
+    setActiveOrgIdState(orgId);
+    saveStoredActiveOrgId(orgId);
+  }, []);
+
+  const orgsQuery = useQuery({
+    queryKey: ['organizations'],
+    queryFn: listOrganizationsApi,
+    enabled: isAuthenticated,
+  });
+
+  const resolvedActiveOrgId = useMemo(() => {
+    if (!isAuthenticated || !activeOrgId) return null;
+    if (orgsQuery.isSuccess && !orgsQuery.data.some((o) => o.id === activeOrgId)) {
+      return null;
+    }
+    return activeOrgId;
+  }, [isAuthenticated, activeOrgId, orgsQuery.isSuccess, orgsQuery.data]);
 
   useEffect(() => {
-    storeRef.current = store;
-    saveOrgStore(store);
-  }, [store]);
+    if (isAuthenticated && orgsQuery.isSuccess && activeOrgId && resolvedActiveOrgId === null) {
+      saveStoredActiveOrgId(null);
+    }
+  }, [isAuthenticated, orgsQuery.isSuccess, activeOrgId, resolvedActiveOrgId]);
+
+  const detailQuery = useQuery({
+    queryKey: ['organization', resolvedActiveOrgId],
+    queryFn: () => getOrganizationApi(resolvedActiveOrgId!),
+    enabled: isAuthenticated && resolvedActiveOrgId !== null,
+  });
+
+  const membersQuery = useQuery({
+    queryKey: ['organization', resolvedActiveOrgId, 'members'],
+    queryFn: () => listMembersApi(resolvedActiveOrgId!),
+    enabled: isAuthenticated && resolvedActiveOrgId !== null,
+  });
+
+  const activeRole: OrgRole | null = resolvedActiveOrgId ? (detailQuery.data?.my_role ?? null) : null;
+
+  const orgInvitationsQuery = useQuery({
+    queryKey: ['organization', resolvedActiveOrgId, 'invitations'],
+    queryFn: () => listOrgInvitationsApi(resolvedActiveOrgId!),
+    enabled: isAuthenticated && resolvedActiveOrgId !== null && activeRole === 'owner',
+  });
+
+  const inboxQuery = useQuery({
+    queryKey: ['invitations', 'inbox'],
+    queryFn: listInboxInvitationsApi,
+    enabled: isAuthenticated,
+  });
+
+  const activeMembers = useMemo(
+    () => (membersQuery.data ?? []).map(mapBackendMember),
+    [membersQuery.data],
+  );
+
+  const organizations = useMemo(
+    () =>
+      (orgsQuery.data ?? []).map((org) =>
+        mapBackendOrganization(org, org.id === resolvedActiveOrgId ? activeMembers : []),
+      ),
+    [orgsQuery.data, resolvedActiveOrgId, activeMembers],
+  );
 
   const activeOrg = useMemo(() => {
-    if (!store.activeOrgId) return null;
-    return store.organizations.find((o) => o.id === store.activeOrgId) ?? null;
-  }, [store.organizations, store.activeOrgId]);
+    if (!resolvedActiveOrgId) return null;
+    const base = detailQuery.data ?? orgsQuery.data?.find((o) => o.id === resolvedActiveOrgId);
+    return base ? mapBackendOrganization(base, activeMembers) : null;
+  }, [resolvedActiveOrgId, detailQuery.data, orgsQuery.data, activeMembers]);
 
-  const activeRole = useMemo(
-    () => getMemberRoleForUser(activeOrg, currentUserInfo.email),
-    [activeOrg, currentUserInfo.email],
+  const invitations = useMemo(
+    () => (orgInvitationsQuery.data ?? []).map(mapBackendInvitation),
+    [orgInvitationsQuery.data],
   );
 
   const incomingInvitations = useMemo(
     () =>
-      store.invitations.filter(
-        (inv) =>
-          inv.status === 'pending' &&
-          (inv.email.toLowerCase() === currentUserInfo.email ||
-            inv.id === 'inv-incoming-1'),
-      ),
-    [store.invitations, currentUserInfo.email],
+      (inboxQuery.data ?? [])
+        .map(mapBackendInvitation)
+        .filter((inv) => inv.status === 'pending'),
+    [inboxQuery.data],
   );
 
-  const setActiveOrgId = useCallback((orgId: string | null) => {
-    setStore((prev) => ({ ...prev, activeOrgId: orgId }));
-  }, []);
-
   const createOrganization = useCallback(
-    (input: { name: string; slug?: string; description: string }) => {
-      const { nextState, created } = createOrganizationRecord(
-        storeRef.current,
-        input,
-        currentUserInfo,
-      );
-      storeRef.current = nextState;
-      setStore(nextState);
-      return created;
+    async (input: { name: string; description: string }) => {
+      const trimmedName = input.name.trim();
+      if (!trimmedName) {
+        throw new Error('Organization name is required.');
+      }
+      try {
+        const created = await createOrganizationApi({
+          name: trimmedName,
+          description: input.description.trim(),
+        });
+        await queryClient.invalidateQueries({ queryKey: ['organizations'] });
+        setActiveOrgId(created.id);
+        return mapBackendOrganization(created);
+      } catch (err) {
+        throw new Error(getApiErrorMessage(err, 'Failed to create organization.'));
+      }
     },
-    [currentUserInfo],
+    [queryClient, setActiveOrgId],
   );
 
   const updateOrganization = useCallback(
-    (orgId: string, input: { name: string; description: string }) => {
-      const nextState = updateOrganizationRecord(storeRef.current, orgId, input);
-      storeRef.current = nextState;
-      setStore(nextState);
+    async (orgId: string, input: { name: string; description: string }) => {
+      const trimmedName = input.name.trim();
+      if (!trimmedName) {
+        throw new Error('Organization name is required.');
+      }
+      try {
+        await updateOrganizationApi(orgId, {
+          name: trimmedName,
+          description: input.description.trim(),
+        });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['organizations'] }),
+          queryClient.invalidateQueries({ queryKey: ['organization', orgId] }),
+        ]);
+      } catch (err) {
+        throw new Error(getApiErrorMessage(err, 'Failed to update organization.'));
+      }
     },
-    [],
+    [queryClient],
   );
 
-  const deleteOrganization = useCallback((orgId: string) => {
-    setStore((prev) => deleteOrganizationRecord(prev, orgId));
-  }, []);
-
-  const leaveOrganization = useCallback(
-    (orgId: string) => {
-      const nextState = leaveOrganizationRecord(
-        storeRef.current,
-        orgId,
-        currentUserInfo.email,
-      );
-      storeRef.current = nextState;
-      setStore(nextState);
+  const deleteOrganization = useCallback(
+    async (orgId: string) => {
+      try {
+        await deleteOrganizationApi(orgId);
+        if (resolvedActiveOrgId === orgId) {
+          setActiveOrgId(null);
+        }
+        await queryClient.invalidateQueries({ queryKey: ['organizations'] });
+      } catch (err) {
+        throw new Error(getApiErrorMessage(err, 'Failed to remove organization.'));
+      }
     },
-    [currentUserInfo.email],
+    [queryClient, resolvedActiveOrgId, setActiveOrgId],
   );
 
   const inviteMembers = useCallback(
-    (orgId: string, rows: Array<{ email: string; role: Exclude<OrgRole, 'owner'> }>) => {
-      const nextState = createInvitationsBatch(
-        storeRef.current,
-        orgId,
-        rows,
-        currentUserInfo.email,
-      );
-      storeRef.current = nextState;
-      setStore(nextState);
+    async (orgId: string, rows: Array<{ email: string; role: OrgRole }>) => {
+      const validRows = rows
+        .map((r) => ({ email: r.email.trim().toLowerCase(), role: r.role }))
+        .filter((r) => r.email.length > 0);
+      if (validRows.length === 0) {
+        throw new Error('Enter at least one email address.');
+      }
+
+      const seen = new Set<string>();
+      const uniqueRows = validRows.filter((row) => {
+        if (seen.has(row.email)) return false;
+        seen.add(row.email);
+        return true;
+      });
+
+      let sentCount = 0;
+      const errors: string[] = [];
+      for (const row of uniqueRows) {
+        try {
+          await createInvitationApi(orgId, row);
+          sentCount += 1;
+        } catch (err) {
+          errors.push(`${row.email}: ${getApiErrorMessage(err, 'Failed to invite.')}`);
+        }
+      }
+
+      if (sentCount > 0) {
+        await queryClient.invalidateQueries({ queryKey: ['organization', orgId, 'invitations'] });
+      }
+      if (errors.length > 0) {
+        throw new Error(errors.join(' | '));
+      }
+      return sentCount;
     },
-    [currentUserInfo.email],
+    [queryClient],
   );
 
   const respondInvitation = useCallback(
-    (invitationId: string, decision: 'accepted' | 'declined') => {
-      setStore((prev) =>
-        respondToInvitationRecord(prev, invitationId, decision, currentUserInfo),
-      );
+    async (invitationId: string, decision: 'accept' | 'decline') => {
+      try {
+        const updated = await respondInvitationApi(invitationId, decision);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['invitations', 'inbox'] }),
+          queryClient.invalidateQueries({ queryKey: ['organizations'] }),
+        ]);
+        if (decision === 'accept') {
+          setActiveOrgId(updated.organization_id);
+        }
+      } catch (err) {
+        throw new Error(getApiErrorMessage(err, `Failed to ${decision} invitation.`));
+      }
     },
-    [currentUserInfo],
+    [queryClient, setActiveOrgId],
   );
 
-  const revokeInvitation = useCallback((invitationId: string) => {
-    setStore((prev) => revokeInvitationRecord(prev, invitationId));
-  }, []);
+  const revokeInvitation = useCallback(
+    async (orgId: string, invitationId: string) => {
+      try {
+        await revokeInvitationApi(orgId, invitationId);
+        await queryClient.invalidateQueries({ queryKey: ['organization', orgId, 'invitations'] });
+      } catch (err) {
+        throw new Error(getApiErrorMessage(err, 'Failed to revoke invitation.'));
+      }
+    },
+    [queryClient],
+  );
 
   const updateMemberRole = useCallback(
-    (orgId: string, memberId: string, role: Exclude<OrgRole, 'owner'>) => {
-      setStore((prev) => updateMemberRoleRecord(prev, orgId, memberId, role));
+    async (orgId: string, userId: number, role: OrgRole) => {
+      try {
+        await updateMemberRoleApi(orgId, userId, role);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['organization', orgId, 'members'] }),
+          queryClient.invalidateQueries({ queryKey: ['organization', orgId] }),
+        ]);
+      } catch (err) {
+        throw new Error(getApiErrorMessage(err, 'Failed to update member role.'));
+      }
     },
-    [],
+    [queryClient],
   );
 
-  const removeMember = useCallback((orgId: string, memberId: string) => {
-    setStore((prev) => removeMemberRecord(prev, orgId, memberId));
-  }, []);
+  const removeMember = useCallback(
+    async (orgId: string, userId: number) => {
+      try {
+        await removeMemberApi(orgId, userId);
+        await queryClient.invalidateQueries({ queryKey: ['organization', orgId, 'members'] });
+      } catch (err) {
+        throw new Error(getApiErrorMessage(err, 'Failed to remove member.'));
+      }
+    },
+    [queryClient],
+  );
+
+  const isLoading =
+    orgsQuery.isLoading || (resolvedActiveOrgId !== null && detailQuery.isLoading);
 
   const value = useMemo<OrgContextValue>(
     () => ({
-      organizations: store.organizations,
-      invitations: store.invitations,
+      organizations,
+      invitations,
       incomingInvitations,
       activeOrg,
       activeRole,
+      isLoading,
       setActiveOrgId,
       createOrganization,
       updateOrganization,
       deleteOrganization,
-      leaveOrganization,
       inviteMembers,
       respondInvitation,
       revokeInvitation,
@@ -203,16 +345,16 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       removeMember,
     }),
     [
-      store.organizations,
-      store.invitations,
+      organizations,
+      invitations,
       incomingInvitations,
       activeOrg,
       activeRole,
+      isLoading,
       setActiveOrgId,
       createOrganization,
       updateOrganization,
       deleteOrganization,
-      leaveOrganization,
       inviteMembers,
       respondInvitation,
       revokeInvitation,

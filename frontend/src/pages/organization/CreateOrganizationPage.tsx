@@ -1,35 +1,32 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useOrg } from '../../lib/org-context';
-import { toOrgSlug } from '../../lib/org-store';
 import './Organization.css';
 
 export function CreateOrganizationPage() {
   const navigate = useNavigate();
   const { createOrganization } = useOrg();
 
-  const [shortName, setShortName] = useState('');
-  const [fullName, setFullName] = useState('');
+  const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = (event: FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
-    const resolvedName = fullName.trim() || shortName.trim();
-    if (!shortName.trim() && !fullName.trim()) {
-      setError('Short name is required.');
+    if (!name.trim()) {
+      setError('Organization name is required.');
       return;
     }
+    setIsSubmitting(true);
     try {
-      createOrganization({
-        name: resolvedName,
-        slug: shortName.trim() || toOrgSlug(resolvedName),
-        description,
-      });
+      await createOrganization({ name, description });
       navigate('/organization', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create organization.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -49,29 +46,15 @@ export function CreateOrganizationPage() {
           ) : null}
 
           <label className="org-field">
-            <span className="org-field__label">Short name *</span>
-            <input
-              type="text"
-              className="org-input"
-              placeholder="e.g. vision-team"
-              value={shortName}
-              onChange={(event) => setShortName(event.target.value)}
-              required
-              autoFocus
-            />
-            <span className="org-field__hint">
-              Unique short identifier shown in the top menu (slug).
-            </span>
-          </label>
-
-          <label className="org-field">
-            <span className="org-field__label">Full name</span>
+            <span className="org-field__label">Organization name *</span>
             <input
               type="text"
               className="org-input"
               placeholder="e.g. Vision Labeling Team"
-              value={fullName}
-              onChange={(event) => setFullName(event.target.value)}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+              autoFocus
             />
           </label>
 
@@ -90,8 +73,12 @@ export function CreateOrganizationPage() {
             <Link to="/tasks" className="org-btn">
               Cancel
             </Link>
-            <button type="submit" className="org-btn org-btn--primary">
-              Submit
+            <button
+              type="submit"
+              className="org-btn org-btn--primary"
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? 'Creating...' : 'Submit'}
             </button>
           </div>
         </form>

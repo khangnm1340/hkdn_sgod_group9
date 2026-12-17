@@ -1,4 +1,4 @@
-import { LogOut, Pencil, Plus, Trash2, UserPlus, X } from 'lucide-react';
+import { Pencil, Plus, Trash2, UserPlus, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useOrg } from '../../lib/org-context';
@@ -29,7 +29,6 @@ export function OrganizationPage() {
     invitations,
     updateOrganization,
     deleteOrganization,
-    leaveOrganization,
     inviteMembers,
     revokeInvitation,
     updateMemberRole,
@@ -46,6 +45,7 @@ export function OrganizationPage() {
     { key: 'row-1', email: '', role: 'worker' },
   ]);
   const [inviteError, setInviteError] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(
     null,
   );
@@ -88,11 +88,12 @@ export function OrganizationPage() {
     setIsEditing(true);
   };
 
-  const handleSaveOrg = (event: FormEvent) => {
+  const handleSaveOrg = async (event: FormEvent) => {
     event.preventDefault();
     setFeedback(null);
+    setIsBusy(true);
     try {
-      updateOrganization(activeOrg.id, { name: editName, description: editDesc });
+      await updateOrganization(activeOrg.id, { name: editName, description: editDesc });
       setIsEditing(false);
       setFeedback({ tone: 'info', text: 'Organization details updated.' });
     } catch (err) {
@@ -100,39 +101,39 @@ export function OrganizationPage() {
         tone: 'error',
         text: err instanceof Error ? err.message : 'Failed to update organization.',
       });
+    } finally {
+      setIsBusy(false);
     }
   };
 
-  const handleRemoveOrg = () => {
+  const handleRemoveOrg = async () => {
     if (!window.confirm(`Remove organization "${activeOrg.name}"? This cannot be undone.`)) {
       return;
     }
-    deleteOrganization(activeOrg.id);
-    navigate('/tasks', { replace: true });
-  };
-
-  const handleLeaveOrg = () => {
-    if (!window.confirm(`Leave organization "${activeOrg.name}"?`)) return;
+    setFeedback(null);
+    setIsBusy(true);
     try {
-      leaveOrganization(activeOrg.id);
+      await deleteOrganization(activeOrg.id);
       navigate('/tasks', { replace: true });
     } catch (err) {
       setFeedback({
         tone: 'error',
-        text: err instanceof Error ? err.message : 'Cannot leave organization.',
+        text: err instanceof Error ? err.message : 'Failed to remove organization.',
       });
+    } finally {
+      setIsBusy(false);
     }
   };
 
-  const handleInviteSubmit = (event: FormEvent) => {
+  const handleInviteSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setInviteError(null);
+    setIsBusy(true);
     try {
-      inviteMembers(
+      const count = await inviteMembers(
         activeOrg.id,
         inviteRows.map(({ email, role }) => ({ email, role })),
       );
-      const count = inviteRows.filter((r) => r.email.trim()).length;
       setInviteRows([{ key: `row-${Date.now()}`, email: '', role: 'worker' }]);
       setIsInviteOpen(false);
       setFeedback({
@@ -141,6 +142,69 @@ export function OrganizationPage() {
       });
     } catch (err) {
       setInviteError(err instanceof Error ? err.message : 'Failed to send invitations.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleRoleChange = async (
+    userId: number,
+    memberEmail: string,
+    nextRole: Exclude<OrgRole, 'owner'>,
+  ) => {
+    setFeedback(null);
+    setIsBusy(true);
+    try {
+      await updateMemberRole(activeOrg.id, userId, nextRole);
+      setFeedback({
+        tone: 'info',
+        text: `Updated ${memberEmail}'s role to ${nextRole}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update member role.',
+      });
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleRemoveMember = async (userId: number, memberEmail: string) => {
+    setFeedback(null);
+    setIsBusy(true);
+    try {
+      await removeMember(activeOrg.id, userId);
+      setFeedback({
+        tone: 'info',
+        text: `Removed ${memberEmail} from organization.`,
+      });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Failed to remove member.',
+      });
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleRevokeInvitation = async (invitationId: string, email: string) => {
+    setFeedback(null);
+    setIsBusy(true);
+    try {
+      await revokeInvitation(activeOrg.id, invitationId);
+      setFeedback({
+        tone: 'info',
+        text: `Revoked invitation for ${email}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Failed to revoke invitation.',
+      });
+    } finally {
+      setIsBusy(false);
     }
   };
 
@@ -161,7 +225,6 @@ export function OrganizationPage() {
           <div className="org-topbar__info">
             <div className="org-title-row">
               <h1 className="org-heading">{activeOrg.name}</h1>
-              <span className="org-slug">{activeOrg.slug}</span>
               {activeRole ? (
                 <span className={`org-tag org-tag--${activeRole}`}>{activeRole}</span>
               ) : null}
@@ -178,13 +241,14 @@ export function OrganizationPage() {
           <div className="org-topbar__actions">
             {isOwner ? (
               <>
-                <button type="button" className="org-btn" onClick={openEdit}>
+                <button type="button" className="org-btn" disabled={isBusy} onClick={openEdit}>
                   <Pencil size={14} aria-hidden="true" />
                   Edit
                 </button>
                 <button
                   type="button"
                   className="org-btn org-btn--primary"
+                  disabled={isBusy}
                   onClick={() => {
                     setInviteError(null);
                     setIsInviteOpen(true);
@@ -196,22 +260,14 @@ export function OrganizationPage() {
                 <button
                   type="button"
                   className="org-btn org-btn--danger"
-                  onClick={handleRemoveOrg}
+                  disabled={isBusy}
+                  onClick={() => void handleRemoveOrg()}
                 >
                   <Trash2 size={14} aria-hidden="true" />
                   Remove organization
                 </button>
               </>
-            ) : (
-              <button
-                type="button"
-                className="org-btn org-btn--danger"
-                onClick={handleLeaveOrg}
-              >
-                <LogOut size={14} aria-hidden="true" />
-                Leave organization
-              </button>
-            )}
+            ) : null /* shortcut: BE has no self-leave endpoint for non-owners yet */}
           </div>
         </div>
 
@@ -300,17 +356,14 @@ export function OrganizationPage() {
                   <div>
                     {isOwner && member.role !== 'owner' ? (
                       <select
-                        aria-label={`Role for ${member.name}`}
+                        aria-label={`Role for ${member.email}`}
                         className="org-select"
                         style={{ width: '100%' }}
+                        disabled={isBusy}
                         value={member.role}
                         onChange={(event) => {
                           const nextRole = event.target.value as Exclude<OrgRole, 'owner'>;
-                          updateMemberRole(activeOrg.id, member.id, nextRole);
-                          setFeedback({
-                            tone: 'info',
-                            text: `Updated ${member.name}'s role to ${nextRole}.`,
-                          });
+                          void handleRoleChange(Number(member.userId), member.email, nextRole);
                         }}
                       >
                         <option value="worker">Worker</option>
@@ -326,15 +379,10 @@ export function OrganizationPage() {
                       <button
                         type="button"
                         className="org-btn org-btn--danger org-btn--icon"
-                        aria-label={`Remove ${member.name}`}
+                        aria-label={`Remove ${member.email}`}
                         title="Remove member"
-                        onClick={() => {
-                          removeMember(activeOrg.id, member.id);
-                          setFeedback({
-                            tone: 'info',
-                            text: `Removed ${member.name} from organization.`,
-                          });
-                        }}
+                        disabled={isBusy}
+                        onClick={() => void handleRemoveMember(Number(member.userId), member.email)}
                       >
                         <Trash2 size={14} aria-hidden="true" />
                       </button>
@@ -366,13 +414,8 @@ export function OrganizationPage() {
                         className="org-btn org-btn--danger org-btn--icon"
                         aria-label={`Revoke invitation for ${inv.email}`}
                         title="Revoke invitation"
-                        onClick={() => {
-                          revokeInvitation(inv.id);
-                          setFeedback({
-                            tone: 'info',
-                            text: `Revoked invitation for ${inv.email}.`,
-                          });
-                        }}
+                        disabled={isBusy}
+                        onClick={() => void handleRevokeInvitation(inv.id, inv.email)}
                       >
                         <Trash2 size={14} aria-hidden="true" />
                       </button>
