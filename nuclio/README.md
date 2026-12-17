@@ -51,13 +51,6 @@ bash nuclio/deploy.sh
    docker compose -f docker-compose.nuclio.yml up -d
    ```
 
-3. **Demo UI (không cần đăng nhập/JWT)**:
-   Mở trực tiếp `demo-ui/index.html` bằng trình duyệt hoặc chạy static server (Windows PowerShell):
-
-   ```powershell
-   backend\.venv\Scripts\python.exe -m http.server 5500 -d demo-ui
-   ```
-
 ---
 
 ## 3. Đường dẫn truy cập
