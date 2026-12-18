@@ -279,5 +279,14 @@ NUCLIO_LOCAL_FUNCTIONS = {
         "description": "PP-OCRv4 text detection + VietOCR vgg_transformer Vietnamese recognition",
         "labels": [{"name": "text", "type": "rectangle"}],
         "status": "ready",
-    }
+    },
+    "yolov8n-face": {
+        "id": "yolov8n-face",
+        "name": "YOLOv8n-face (Face Detection)",
+        "kind": "face",
+        "framework": "ultralytics",
+        "description": "YOLOv8n face detection using arnabdhar/YOLOv8-Face-Detection",
+        "labels": [{"name": "face", "type": "rectangle"}],
+        "status": "ready",
+    },
 }
