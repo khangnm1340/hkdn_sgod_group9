@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Search, Trash2, X } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   createNativeFunctionApi,
   deleteNativeFunctionApi,
@@ -424,9 +424,22 @@ function ModelDetailModal({
   onClose: () => void;
 }) {
   const [testFile, setTestFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [imgSize, setImgSize] = useState<{ width: number; height: number } | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<LambdaInvokeResponse | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!testFile) {
+      setPreviewUrl(null);
+      setImgSize(null);
+      return;
+    }
+    const url = URL.createObjectURL(testFile);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [testFile]);
 
   const { data, isLoading, error } = useQuery<LambdaFunction | NativeFunction>({
     queryKey: ['model-detail', target.source, target.id],
@@ -525,11 +538,102 @@ function ModelDetailModal({
                   </div>
                   {testError ? <p className="task-modal__error">{testError}</p> : null}
                   {testResult ? (
-                    <div className="task-modal__file-summary">
-                      Detected {testResult.annotations.length} items ·{' '}
-                      {Math.round(testResult.metrics?.inference_ms ?? 0)} ms · RAM{' '}
-                      {Math.round(testResult.metrics?.ram_mb ?? 0)} MB
-                    </div>
+                    <>
+                      <div className="task-modal__file-summary">
+                        Detected {testResult.annotations.length} items ·{' '}
+                        {Math.round(testResult.metrics?.inference_ms ?? 0)} ms · RAM{' '}
+                        {Math.round(testResult.metrics?.ram_mb ?? 0)} MB
+                      </div>
+                      {previewUrl ? (
+                        <div
+                          style={{
+                            position: 'relative',
+                            width: '100%',
+                            maxHeight: '360px',
+                            overflow: 'auto',
+                            borderRadius: '8px',
+                            border: '1px solid #cbd5e1',
+                            backgroundColor: '#0f172a',
+                          }}
+                        >
+                          <div style={{ position: 'relative', display: 'inline-block', width: '100%' }}>
+                            <img
+                              src={previewUrl}
+                              alt="Test preview"
+                              style={{ display: 'block', width: '100%', height: 'auto' }}
+                              onLoad={(e) => {
+                                setImgSize({
+                                  width: e.currentTarget.naturalWidth,
+                                  height: e.currentTarget.naturalHeight,
+                                });
+                              }}
+                            />
+                            {imgSize ? (
+                              <svg
+                                viewBox={`0 0 ${imgSize.width} ${imgSize.height}`}
+                                style={{
+                                  position: 'absolute',
+                                  inset: 0,
+                                  width: '100%',
+                                  height: '100%',
+                                  pointerEvents: 'none',
+                                }}
+                              >
+                                {testResult.annotations.map((ann, idx) => {
+                                  let x = 0;
+                                  let y = 0;
+                                  let w = 0;
+                                  let h = 0;
+                                  if (Array.isArray(ann.bbox) && ann.bbox.length >= 4) {
+                                    [x, y, w, h] = ann.bbox;
+                                  } else if (
+                                    Array.isArray(ann.points) &&
+                                    ann.points.length >= 2 &&
+                                    Array.isArray(ann.points[0])
+                                  ) {
+                                    const pts = ann.points as number[][];
+                                    const xs = pts.map((p) => p[0]);
+                                    const ys = pts.map((p) => p[1]);
+                                    x = Math.min(...xs);
+                                    y = Math.min(...ys);
+                                    w = Math.max(...xs) - x;
+                                    h = Math.max(...ys) - y;
+                                  } else {
+                                    return null;
+                                  }
+                                  const labelText = `#${idx + 1}${ann.transcription ? ` ${ann.transcription}` : ''}`;
+                                  return (
+                                    <g key={ann.id || idx}>
+                                      <rect
+                                        x={x}
+                                        y={y}
+                                        width={w}
+                                        height={h}
+                                        fill="rgba(30, 58, 138, 0.16)"
+                                        stroke="#3b82f6"
+                                        strokeWidth={Math.max(2, imgSize.width * 0.002)}
+                                      />
+                                      <text
+                                        x={x}
+                                        y={Math.max(14, y - 4)}
+                                        fill="#f8fafc"
+                                        stroke="#0f172a"
+                                        strokeWidth={Math.max(2, imgSize.width * 0.003)}
+                                        paintOrder="stroke"
+                                        fontSize={Math.max(12, Math.round(imgSize.width * 0.016))}
+                                        fontWeight="600"
+                                      >
+                                        {labelText}
+                                      </text>
+                                    </g>
+                                  );
+                                })}
+                              </svg>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : null}
+                    </>
                   ) : null}
                 </div>
               ) : null}

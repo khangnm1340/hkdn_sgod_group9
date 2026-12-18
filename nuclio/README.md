@@ -6,19 +6,33 @@ Tài liệu hướng dẫn cài đặt, khởi chạy hạ tầng Nuclio AI (`pa
 
 ## 1. Requirements
 
-- **OS:** Windows 10/11 + **WSL2 (Ubuntu)**
-- **Docker:** Docker Desktop (bật WSL2 integration cho Ubuntu)
+- **OS:** Linux hoặc Windows 10/11 + **WSL2 (Ubuntu)**
+- **Docker:** Docker Engine hoặc Docker Desktop (bật WSL2 integration nếu dùng Windows)
 - **Nuclio CLI:** `nuctl` **v1.18.0** (Linux amd64) cài tại `/usr/local/bin/nuctl`
-- **Python:** Python 3.12+ (đã có `backend/.venv` hoặc dùng `uv`)
+- **Python:** Python 3.12+ & `uv`
+- **Node.js:** Node.js 18+ & `npm`
 
 ---
 
-## 2. Setup khi pull code về
+## 2. Setup cho người lần đầu clone về
 
-### Bước 1: Bật Docker Desktop & cài `nuctl` (chỉ làm 1 lần trên máy mới)
+### Bước 1: Tạo file `.env` ở thư mục gốc
 
-1. Mở **Docker Desktop** trên Windows.
-2. Trong Ubuntu (WSL2), cài `nuctl` v1.18.0:
+```bash
+cp .env.example .env
+```
+
+*(Đảm bảo có `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `DATABASE_URL`, `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `FRONTEND_URL`.)*
+
+### Bước 2: Bật PostgreSQL bằng Docker
+
+```bash
+docker compose up -d db
+```
+
+### Bước 3: Cài `nuctl` & Deploy Nuclio (`paddleocr-vietocr`)
+
+1. Cài `nuctl` v1.18.0 (chỉ làm 1 lần trên máy mới):
 
    ```bash
    curl -fL https://github.com/nuclio/nuclio/releases/download/1.18.0/nuctl-1.18.0-linux-amd64 -o /tmp/nuctl
@@ -27,29 +41,32 @@ Tài liệu hướng dẫn cài đặt, khởi chạy hạ tầng Nuclio AI (`pa
    nuctl version
    ```
 
-### Bước 2: Bật Nuclio Dashboard & deploy `paddleocr-vietocr`
+2. Bật Nuclio Dashboard & deploy model `paddleocr-vietocr`:
 
-Chạy 1 lệnh duy nhất từ WSL2:
+   ```bash
+   bash nuclio/deploy.sh
+   ```
+
+   *(Lần đầu build image sẽ mất ~10–15 phút để cài thư viện và tải weights; các lần sau rất nhanh. Nếu lỡ tắt máy giữa chừng khiến function bị kẹt trạng thái `provisioning`, chạy `docker compose -f nuclio/docker-compose.nuclio.yml down -v` rồi chạy lại `bash nuclio/deploy.sh`.)*
+
+### Bước 4: Chạy Backend Django
 
 ```bash
-bash nuclio/deploy.sh
+cd backend
+uv sync
+uv run python manage.py migrate
+uv run python manage.py runserver 127.0.0.1:8000
 ```
 
-*(Lần đầu build image sẽ mất ~10–15 phút để cài thư viện và tải weights; các lần sau rất nhanh).*
+### Bước 5: Chạy Frontend (React + Vite)
 
-1. **Backend Django**:
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
-   ```bash
-   cd backend
-   uv run python manage.py runserver 127.0.0.1:8000
-   ```
-
-2. **Nuclio (tùy chọn)**:
-
-   ```bash
-   cd nuclio
-   docker compose -f docker-compose.nuclio.yml up -d
-   ```
+*(Lưu ý: Khi khởi động lại máy ở các lần sau, chỉ cần chạy `docker compose up -d db`, `docker compose -f nuclio/docker-compose.nuclio.yml up -d` (hoặc `bash nuclio/deploy.sh`), rồi bật Backend và Frontend.)*
 
 ---
 
@@ -57,10 +74,11 @@ bash nuclio/deploy.sh
 
 | Dịch vụ | URL |
 | :--- | :--- |
+| **Frontend (FE)** | `http://localhost:5173/` |
+| **Backend (BE)** | `http://127.0.0.1:8000/` |
 | **Swagger UI (API Docs)** | `http://127.0.0.1:8000/api/docs/` |
 | **OpenAPI Schema** | `http://127.0.0.1:8000/api/schema/` |
-| **Demo UI** | `http://127.0.0.1:5500` |
-| **Nuclio Dashboard** | `http://localhost:8070` |
+| **Nuclio Dashboard (`paddleocr-vietocr`)** | `http://127.0.0.1:8070/` |
 
 ---
 

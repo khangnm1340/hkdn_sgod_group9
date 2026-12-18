@@ -16,6 +16,7 @@ frontend/dist/
 # Django uploads and generated files
 backend/media/
 backend/staticfiles/
+backend/storage/
 migrations/
 
 # Editor

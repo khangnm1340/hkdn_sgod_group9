@@ -269,7 +269,7 @@ STORAGE_FOLDER_EXPORTS = "exports"
 
 # Nuclio / AI Auto-Annotation
 NUCLIO_HOST = env("NUCLIO_HOST", default="http://127.0.0.1:8070")
-NUCLIO_FUNCTION_TIMEOUT = env.int("NUCLIO_FUNCTION_TIMEOUT", default=60)
+NUCLIO_FUNCTION_TIMEOUT = env.int("NUCLIO_FUNCTION_TIMEOUT", default=600)
 NUCLIO_LOCAL_FUNCTIONS = {
     "paddleocr-vietocr": {
         "id": "paddleocr-vietocr",
