@@ -40,3 +40,15 @@ class FaceDetectResponseSerializer(serializers.Serializer):
     status = serializers.CharField()
     faces_detected = serializers.IntegerField()
     annotations = AnnotationReadSerializer(many=True)
+
+
+class JobFaceDetectResponseSerializer(serializers.Serializer):
+    """Response payload returned after running batch face auto-annotation on a job."""
+
+    job_id = serializers.UUIDField()
+    status = serializers.CharField()
+    total_images = serializers.IntegerField()
+    processed_images = serializers.IntegerField()
+    skipped_images = serializers.IntegerField()
+    faces_detected = serializers.IntegerField()
+    mode = serializers.CharField()

@@ -1,0 +1,28 @@
+{
+  "format": "annotation-platform",
+  "version": 1,
+  "task_id": "b0404595-ea29-435d-8cf4-ca6d1318367e",
+  "image": {
+    "id": "a4d9ad3a-cbba-4b00-9580-3305d5cce627",
+    "file_name": "face_sample.jpg",
+    "width": 512,
+    "height": 512,
+    "storage": {
+      "folder": "raw-images",
+      "path": "raw-images/b0404595-ea29-435d-8cf4-ca6d1318367e/a4d9ad3a-cbba-4b00-9580-3305d5cce627.jpg"
+    }
+  },
+  "annotations": [
+    {
+      "id": "4ccf5650-d431-4863-aff2-ea61dc56838b",
+      "kind": "face",
+      "bbox": [
+        219.779,
+        200.77,
+        139.582,
+        187.566
+      ],
+      "attributes": {}
+    }
+  ]
+}

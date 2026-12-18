@@ -133,3 +133,89 @@ class FaceAIViewTests(APITestCase):
         req_log = FaceDetectionRequest.objects.filter(image_id=image_id).first()
         self.assertIsNotNone(req_log)
         self.assertEqual(req_log.status, FaceDetectionRequest.Status.FAILED)
+
+    @patch("face_ai.views.detect_faces_batch")
+    def test_job_detect_batches_all_images_and_supports_replace(self, mock_batch):
+        self.client.force_authenticate(self.owner)
+        task_res = self.client.post(
+            "/api/v1/tasks/",
+            {"name": "Batch Face Task", "description": "50 images batch"},
+            format="json",
+        )
+        self.assertEqual(task_res.status_code, 201)
+        task_id = task_res.data["id"]
+
+        uploads = [
+            SimpleUploadedFile("face1.png", _make_png_bytes(), content_type="image/png"),
+            SimpleUploadedFile("face2.png", _make_png_bytes(), content_type="image/png"),
+        ]
+        img_res = self.client.post(
+            f"/api/v1/tasks/{task_id}/images/",
+            {"files": uploads},
+            format="multipart",
+        )
+        self.assertEqual(img_res.status_code, 201)
+        img1_id = img_res.data["images"][0]["id"]
+        img2_id = img_res.data["images"][1]["id"]
+
+        job_res = self.client.post(
+            "/api/v1/jobs/",
+            {"task_id": task_id, "quantity": 2},
+            format="json",
+        )
+        self.assertEqual(job_res.status_code, 201)
+        job_id = job_res.data["id"]
+
+        mock_batch.return_value = {
+            "status": "finished",
+            "processed_images": 2,
+            "skipped_images": 0,
+            "result": {
+                "annotations": [
+                    {
+                        "image_file_name": f"{img1_id}.png",
+                        "kind": "face",
+                        "shape_type": "rectangle",
+                        "points": [[10.0, 20.0], [110.0, 120.0]],
+                        "bbox": [10.0, 20.0, 100.0, 100.0],
+                    },
+                    {
+                        "image_file_name": f"{img2_id}.png",
+                        "kind": "face",
+                        "shape_type": "rectangle",
+                        "points": [[30.0, 40.0], [150.0, 180.0]],
+                        "bbox": [30.0, 40.0, 120.0, 140.0],
+                    },
+                ]
+            },
+        }
+
+        res = self.client.post(
+            f"/api/v1/jobs/{job_id}/face-detect/",
+            {"threshold": 0.5, "mode": "replace"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["total_images"], 2)
+        self.assertEqual(res.data["processed_images"], 2)
+        self.assertEqual(res.data["faces_detected"], 2)
+        self.assertEqual(Annotation.objects.filter(image_id=img1_id, kind="face").count(), 1)
+        self.assertEqual(Annotation.objects.filter(image_id=img2_id, kind="face").count(), 1)
+
+        # Running again in replace mode should not duplicate annotations
+        res2 = self.client.post(
+            f"/api/v1/jobs/{job_id}/face-detect/",
+            {"threshold": 0.5, "mode": "replace"},
+            format="json",
+        )
+        self.assertEqual(res2.status_code, 200)
+        self.assertEqual(Annotation.objects.filter(image_id__in=[img1_id, img2_id], kind="face").count(), 2)
+
+        # Other user cannot trigger auto-label on this job
+        self.client.force_authenticate(self.other)
+        res_other = self.client.post(
+            f"/api/v1/jobs/{job_id}/face-detect/",
+            {},
+            format="json",
+        )
+        self.assertEqual(res_other.status_code, 404)

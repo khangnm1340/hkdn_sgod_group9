@@ -54,8 +54,16 @@ def _ai_face_result(file_name: str, width: int, height: int, boxes: list[tuple[f
 @override_settings(STORAGE_BACKEND="memory", REQUESTS_SYNC=True)
 class FaceAIContractTests(APITestCase):
     def setUp(self):
-        self.owner = User.objects.create_user(email="ai-owner@example.com", password="Pass-12345")
-        self.other = User.objects.create_user(email="ai-other@example.com", password="Pass-12345")
+        self.owner = User.objects.create_user(
+            username="ai_owner",
+            email="ai-owner@example.com",
+            password="Pass-12345",
+        )
+        self.other = User.objects.create_user(
+            username="ai_other",
+            email="ai-other@example.com",
+            password="Pass-12345",
+        )
         objects.reset()
         self.addCleanup(objects.reset)
         self.client.force_authenticate(self.owner)

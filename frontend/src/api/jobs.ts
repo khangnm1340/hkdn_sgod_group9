@@ -161,3 +161,27 @@ export async function exportJobAnnotationsApi(
   link.click();
   URL.revokeObjectURL(url);
 }
+
+export interface JobFaceDetectResponse {
+  job_id: string;
+  status: string;
+  total_images: number;
+  processed_images: number;
+  skipped_images: number;
+  faces_detected: number;
+  mode: 'merge' | 'replace';
+}
+
+export async function autoDetectJobFacesApi(
+  jobId: string,
+  options: { threshold?: number; mode?: 'merge' | 'replace' } = {},
+): Promise<JobFaceDetectResponse> {
+  const { data } = await apiClient.post<JobFaceDetectResponse>(
+    `/v1/jobs/${jobId}/face-detect/`,
+    {
+      threshold: options.threshold ?? 0.5,
+      mode: options.mode ?? 'replace',
+    },
+  );
+  return data;
+}

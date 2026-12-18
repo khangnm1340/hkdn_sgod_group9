@@ -1,0 +1,39 @@
+{
+  "format": "annotation-platform",
+  "version": 1,
+  "task_id": "b0404595-ea29-435d-8cf4-ca6d1318367e",
+  "image": {
+    "id": "85335e73-92ed-418b-97af-4e41a021fdcf",
+    "file_name": "test_real.jpg",
+    "width": 810,
+    "height": 1080,
+    "storage": {
+      "folder": "raw-images",
+      "path": "raw-images/b0404595-ea29-435d-8cf4-ca6d1318367e/85335e73-92ed-418b-97af-4e41a021fdcf.jpg"
+    }
+  },
+  "annotations": [
+    {
+      "id": "8213db2f-c875-4e8a-9e4c-06b69b505ea8",
+      "kind": "face",
+      "bbox": [
+        117.096,
+        417.273,
+        37.65,
+        51.892
+      ],
+      "attributes": {}
+    },
+    {
+      "id": "34548791-ce03-428c-ab30-c81818bf0f29",
+      "kind": "face",
+      "bbox": [
+        270.147,
+        421.661,
+        36.243,
+        52.593
+      ],
+      "attributes": {}
+    }
+  ]
+}

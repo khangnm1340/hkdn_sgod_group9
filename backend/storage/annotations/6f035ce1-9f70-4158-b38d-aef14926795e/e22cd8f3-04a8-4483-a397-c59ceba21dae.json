@@ -1,0 +1,28 @@
+{
+  "format": "annotation-platform",
+  "version": 1,
+  "task_id": "6f035ce1-9f70-4158-b38d-aef14926795e",
+  "image": {
+    "id": "e22cd8f3-04a8-4483-a397-c59ceba21dae",
+    "file_name": "lfw_020.jpg",
+    "width": 250,
+    "height": 250,
+    "storage": {
+      "folder": "raw-images",
+      "path": "raw-images/6f035ce1-9f70-4158-b38d-aef14926795e/e22cd8f3-04a8-4483-a397-c59ceba21dae.jpg"
+    }
+  },
+  "annotations": [
+    {
+      "id": "06cc017b-1610-4bd1-b90f-95b5989e3746",
+      "kind": "face",
+      "bbox": [
+        39.772,
+        50.402,
+        135.027,
+        193.9
+      ],
+      "attributes": {}
+    }
+  ]
+}

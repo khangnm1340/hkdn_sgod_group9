@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  autoDetectJobFacesApi,
   createJobApi,
   exportJobAnnotationsApi,
   getStoredJobStage,
@@ -44,6 +45,7 @@ export function JobsManagementPage() {
   const { taskId } = useParams();
   const queryClient = useQueryClient();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [autoLabelingJobId, setAutoLabelingJobId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const importTargetJobRef = useRef<BackendJob | null>(null);
@@ -126,6 +128,54 @@ export function JobsManagementPage() {
         tone: 'error',
         text: getApiErrorMessage(err, 'Failed to export job annotations.'),
       });
+    }
+  };
+
+  const handleAutoLabelJob = async (job: BackendJob, editorMode: 'ocr' | 'face') => {
+    if (autoLabelingJobId) return;
+    if (editorMode !== 'face') {
+      setFeedback({
+        tone: 'info',
+        text: `Auto-Label is currently available for Face jobs only (Job #${job.seq} is OCR).`,
+      });
+      return;
+    }
+    if (job.image_count === 0) {
+      setFeedback({
+        tone: 'error',
+        text: `Job #${job.seq} has no images to auto-label.`,
+      });
+      return;
+    }
+
+    setFeedback({
+      tone: 'info',
+      text: `Running Face AI Auto-Label on Job #${job.seq} (${job.image_count} images)...`,
+    });
+    setAutoLabelingJobId(job.id);
+    try {
+      const res = await autoDetectJobFacesApi(job.id, {
+        threshold: 0.5,
+        mode: 'replace',
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+        queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+        queryClient.invalidateQueries({ queryKey: ['job', job.id] }),
+        queryClient.invalidateQueries({ queryKey: ['job-image-ordinal', job.id] }),
+      ]);
+      const skippedSuffix = res.skipped_images > 0 ? ` (${res.skipped_images} skipped)` : '';
+      setFeedback({
+        tone: 'info',
+        text: `Auto-labeled Job #${job.seq} (${job.task.name}): detected ${res.faces_detected} faces across ${res.processed_images}/${res.total_images} images${skippedSuffix}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: getApiErrorMessage(err, `Failed to auto-label Job #${job.seq}.`),
+      });
+    } finally {
+      setAutoLabelingJobId(null);
     }
   };
 
@@ -259,14 +309,10 @@ export function JobsManagementPage() {
                     <button
                       type="button"
                       className="job-btn job-btn--dark"
-                      onClick={() =>
-                        setFeedback({
-                          tone: 'info',
-                          text: `Auto-Label is not enabled on backend yet (Job #${job.seq}).`,
-                        })
-                      }
+                      disabled={autoLabelingJobId !== null || !job.can_edit}
+                      onClick={() => void handleAutoLabelJob(job, editorMode)}
                     >
-                      Auto-Label
+                      {autoLabelingJobId === job.id ? 'Auto-Labeling...' : 'Auto-Label'}
                     </button>
                   </div>
                 </div>
