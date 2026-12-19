@@ -5,7 +5,7 @@ metadata:
     name: YOLOv8n-face (Face Detection)
     type: detector
     framework: ultralytics
-    spec: |
+  spec: |
       [
         { "id": 1, "name": "face", "type": "rectangle" }
       ]
@@ -15,6 +15,9 @@ spec:
   runtime: python:3.10
   handler: main:handler
   eventTimeout: 120s
+  resources:
+    limits:
+      nvidia.com/gpu: 1
   build:
     directives:
       postCopy:
