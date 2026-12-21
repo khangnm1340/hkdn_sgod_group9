@@ -18,7 +18,9 @@ import {
 } from '../../api/annotations';
 import {
   invokeLambdaFunctionApi,
+  invokeNativeFunctionApi,
   listLambdaFunctionsApi,
+  listNativeFunctionsApi,
   type LambdaInferenceMetrics,
 } from '../../api/ai';
 import { getJobApi, getJobImageByOrdinalApi, updateJobApi } from '../../api/jobs';
@@ -303,11 +305,20 @@ function AnnotatorEditorWorkspace({
     queryFn: listLambdaFunctionsApi,
   });
 
+  const { data: nativeFunctions = [] } = useQuery({
+    queryKey: ['native-functions'],
+    queryFn: listNativeFunctionsApi,
+  });
+
   useEffect(() => {
-    if (!aiModelId && lambdaModels.length > 0) {
-      setAiModelId(lambdaModels[0].id);
+    if (!aiModelId) {
+      if (lambdaModels.length > 0) {
+        setAiModelId(`lambda:${lambdaModels[0].id}`);
+      } else if (nativeFunctions.length > 0) {
+        setAiModelId(`native:${nativeFunctions[0].id}`);
+      }
     }
-  }, [lambdaModels, aiModelId]);
+  }, [lambdaModels, nativeFunctions, aiModelId]);
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [interaction, setInteraction] = useState<DragInteraction | null>(null);
   const [fitSize, setFitSize] = useState({
@@ -469,10 +480,17 @@ function AnnotatorEditorWorkspace({
     setIsRunningAi(true);
     setSaveError(null);
     try {
-      const res = await invokeLambdaFunctionApi(aiModelId, {
-        imageId: imageMeta.id,
-        saveToDb: saveAiToDb,
-      });
+      const isNative = aiModelId.startsWith('native:');
+      const rawId = aiModelId.replace(/^(lambda|native):/, '');
+      const res = isNative
+        ? await invokeNativeFunctionApi(rawId, {
+            imageId: imageMeta.id,
+            saveToDb: saveAiToDb,
+          })
+        : await invokeLambdaFunctionApi(rawId, {
+            imageId: imageMeta.id,
+            saveToDb: saveAiToDb,
+          });
       setAiMetrics(res.metrics ?? null);
 
       const newItems: AnnotationItem[] = [];
@@ -1167,12 +1185,19 @@ function AnnotatorEditorWorkspace({
                 style={{ width: '100%', justifyContent: 'flex-start' }}
                 value={aiModelId}
                 onChange={(e) => setAiModelId(e.target.value)}
-                disabled={isRunningAi || lambdaModels.length === 0}
+                disabled={isRunningAi || (lambdaModels.length === 0 && nativeFunctions.length === 0)}
               >
-                {lambdaModels.length === 0 ? <option value="">No Nuclio models</option> : null}
+                {lambdaModels.length === 0 && nativeFunctions.length === 0 ? (
+                  <option value="">No AI models</option>
+                ) : null}
                 {lambdaModels.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name || m.id}
+                  <option key={`lambda:${m.id}`} value={`lambda:${m.id}`}>
+                    {m.name || m.id} (Nuclio)
+                  </option>
+                ))}
+                {nativeFunctions.map((fn) => (
+                  <option key={`native:${fn.id}`} value={`native:${fn.id}`}>
+                    {fn.name} ({fn.provider || 'Native'})
                   </option>
                 ))}
               </select>

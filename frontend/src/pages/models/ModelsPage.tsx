@@ -8,6 +8,7 @@ import {
   getNativeFunctionApi,
   getNativeFunctionPreviewUrl,
   invokeLambdaFunctionApi,
+  invokeNativeFunctionApi,
   listLambdaFunctionsApi,
   listNativeFunctionsApi,
   type LambdaFunction,
@@ -284,6 +285,7 @@ function CreateFunctionModal({
   const [provider, setProvider] = useState('nuclio');
   const [kind, setKind] = useState('ocr');
   const [url, setUrl] = useState('');
+  const [apiKey, setApiKey] = useState('');
   const [description, setDescription] = useState('');
   const [previewFile, setPreviewFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -303,6 +305,7 @@ function CreateFunctionModal({
         provider: provider.trim() || 'nuclio',
         kind,
         url: url.trim() || undefined,
+        apiKey: apiKey.trim() || undefined,
         description: description.trim() || undefined,
         previewImage: previewFile,
       });
@@ -374,7 +377,18 @@ function CreateFunctionModal({
               className="task-modal__input"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              placeholder="http://127.0.0.1:8080"
+              placeholder="https://router.huggingface.co/hf-inference/models/..."
+            />
+          </div>
+
+          <div className="task-modal__field">
+            <label className="task-modal__label">API Token (optional, e.g. Hugging Face hf_...)</label>
+            <input
+              type="password"
+              className="task-modal__input"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder="hf_..."
             />
           </div>
 
@@ -450,12 +464,15 @@ function ModelDetailModal({
   });
 
   const handleTestImage = async () => {
-    if (!testFile || target.source !== 'lambda') return;
+    if (!testFile) return;
     setTesting(true);
     setTestError(null);
     setTestResult(null);
     try {
-      const res = await invokeLambdaFunctionApi(target.id, { file: testFile });
+      const res =
+        target.source === 'lambda'
+          ? await invokeLambdaFunctionApi(target.id, { file: testFile })
+          : await invokeNativeFunctionApi(target.id, { file: testFile });
       setTestResult(res);
     } catch (err) {
       setTestError(getApiErrorMessage(err, 'Failed to run test inference.'));
@@ -509,18 +526,23 @@ function ModelDetailModal({
                 <div className="task-card__stats">URL: {data.url}</div>
               ) : null}
 
-              {target.source === 'lambda' ? (
-                <div
-                  style={{
-                    borderTop: '1px solid #e2e8f0',
-                    paddingTop: '12px',
-                    marginTop: '8px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '10px',
-                  }}
-                >
-                  <label className="task-modal__label">Test 1 ảnh (POST /api/lambda/functions/{target.id}/invoke)</label>
+              <div
+                style={{
+                  borderTop: '1px solid #e2e8f0',
+                  paddingTop: '12px',
+                  marginTop: '8px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                }}
+              >
+                <label className="task-modal__label">
+                  Test 1 ảnh (
+                  {target.source === 'lambda'
+                    ? `POST /api/lambda/functions/${target.id}/invoke`
+                    : `POST /api/functions/${target.id}/invoke`}
+                  )
+                </label>
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                     <input
                       type="file"
@@ -635,8 +657,7 @@ function ModelDetailModal({
                       ) : null}
                     </>
                   ) : null}
-                </div>
-              ) : null}
+              </div>
             </>
           ) : null}
 

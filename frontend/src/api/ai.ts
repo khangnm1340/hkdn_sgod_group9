@@ -61,6 +61,7 @@ export interface NativeFunction {
   name: string;
   provider: string;
   url: string;
+  has_api_key?: boolean;
   kind: string;
   description: string;
   labels: unknown[];
@@ -155,6 +156,7 @@ export async function createNativeFunctionApi(payload: {
   name: string;
   provider?: string;
   url?: string;
+  apiKey?: string;
   kind?: string;
   description?: string;
   labels?: unknown[];
@@ -165,6 +167,7 @@ export async function createNativeFunctionApi(payload: {
     formData.append('name', payload.name);
     if (payload.provider) formData.append('provider', payload.provider);
     if (payload.url) formData.append('url', payload.url);
+    if (payload.apiKey) formData.append('api_key', payload.apiKey);
     if (payload.kind) formData.append('kind', payload.kind);
     if (payload.description) formData.append('description', payload.description);
     formData.append('preview_image', payload.previewImage);
@@ -176,10 +179,39 @@ export async function createNativeFunctionApi(payload: {
     name: payload.name,
     provider: payload.provider,
     url: payload.url,
+    api_key: payload.apiKey,
     kind: payload.kind,
     description: payload.description,
     labels: payload.labels ?? [],
   });
+  return data;
+}
+
+// POST /api/functions/<function_id>/invoke
+export async function invokeNativeFunctionApi(
+  functionId: string,
+  payload: { imageId?: string; file?: File; saveToDb?: boolean },
+): Promise<LambdaInvokeResponse> {
+  if (payload.file) {
+    const formData = new FormData();
+    formData.append('image', payload.file);
+    if (payload.saveToDb) {
+      formData.append('save_to_db', 'true');
+    }
+    const { data } = await apiClient.post<LambdaInvokeResponse>(
+      `/functions/${encodeURIComponent(functionId)}/invoke`,
+      formData,
+    );
+    return data;
+  }
+
+  const { data } = await apiClient.post<LambdaInvokeResponse>(
+    `/functions/${encodeURIComponent(functionId)}/invoke`,
+    {
+      image_id: payload.imageId,
+      save_to_db: Boolean(payload.saveToDb),
+    },
+  );
   return data;
 }
 

@@ -12,6 +12,7 @@ class NativeFunction(models.Model):
     name = models.CharField(max_length=150)
     provider = models.CharField(max_length=64, default="nuclio")
     url = models.URLField(max_length=500, blank=True, default="")
+    api_key = models.CharField(max_length=255, blank=True, default="")
     kind = models.CharField(max_length=32, default="ocr")
     description = models.TextField(blank=True, default="")
     labels = models.JSONField(default=list, blank=True)
