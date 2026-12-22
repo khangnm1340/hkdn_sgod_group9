@@ -151,6 +151,10 @@ def _read_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> byt
     return None if len(data) > limit else data
 
 
+class ImageLimitExceeded(ValueError):
+    pass
+
+
 def _decode_image(data: bytes) -> tuple[str, int, int]:
     """Return (mime, width, height) or raise ValueError for a bad image."""
     try:
@@ -160,14 +164,16 @@ def _decode_image(data: bytes) -> tuple[str, int, int]:
         with PILImage.open(io.BytesIO(data)) as img:
             width, height = img.size
             img.load()
-    except Exception as exc:  # Pillow raises many types, incl. bomb errors
+    except PILImage.DecompressionBombError as exc:
+        raise ImageLimitExceeded("Ảnh vượt giới hạn số pixel cho phép.") from exc
+    except Exception as exc:  # Pillow raises several errors for invalid image data.
         raise ValueError("Không giải mã được ảnh (tệp hỏng hoặc không phải ảnh).") from exc
     if fmt not in ALLOWED_FORMATS:
         raise ValueError(f"Định dạng ảnh '{fmt}' không được hỗ trợ (chỉ JPEG/PNG).")
     if width < 1 or height < 1:
         raise ValueError("Kích thước ảnh không hợp lệ.")
     if max(width, height) > settings.IMPORT_MAX_IMAGE_SIDE:
-        raise ValueError(
+        raise ImageLimitExceeded(
             f"Ảnh quá lớn ({width}x{height}); tối đa {settings.IMPORT_MAX_IMAGE_SIDE}px mỗi cạnh."
         )
     return ALLOWED_FORMATS[fmt], width, height
@@ -256,12 +262,11 @@ def analyze_archive(zf: zipfile.ZipFile, fmt: str = FMT_LABEL_SPACE, *,
             image_infos[name] = info
         else:
             other = F.detect([name])
-            hint = ""
             if F.archive_entry_type(other, name) == "ann" and other != fmt:
-                hint = f' Tệp này giống format "{other}": hãy chọn Import format = {other} (hoặc Auto).'
-            result.error(name, "wrong_format" if hint else "unsupported_file",
-                         f'Tệp không được hỗ trợ trong gói ZIP: "{name}" (format {fmt}: ảnh JPG/PNG và '
-                         f'{F.EXPECTED[fmt]}).' + hint)
+                result.error(name, "wrong_format",
+                             f'Tệp này giống format "{other}": hãy chọn Import format = {other} (hoặc Auto).')
+            else:
+                result.warn(name, "unsupported_file_skipped", f'Bỏ qua tệp không được hỗ trợ: "{name}".')
 
     # ---- pass 2: decode images with bounded reads ------------------------
     total = 0
@@ -269,7 +274,11 @@ def analyze_archive(zf: zipfile.ZipFile, fmt: str = FMT_LABEL_SPACE, *,
         if info.compress_size and info.file_size / info.compress_size > settings.IMPORT_MAX_RATIO:
             result.error(name, "suspicious_ratio", f'Tỉ lệ nén bất thường ở "{name}" (nghi ngờ zip bomb).')
             continue
-        data = _read_bounded(zf, info, settings.IMPORT_MAX_IMAGE_BYTES)
+        try:
+            data = _read_bounded(zf, info, settings.IMPORT_MAX_IMAGE_BYTES)
+        except (OSError, zipfile.BadZipFile) as exc:
+            result.warn(name, "invalid_image_skipped", f'Bỏ qua ảnh không đọc được "{name}": {exc}')
+            continue
         if data is None:
             result.error(name, "image_too_large", f'Ảnh "{name}" vượt giới hạn dung lượng.')
             continue
@@ -279,8 +288,11 @@ def analyze_archive(zf: zipfile.ZipFile, fmt: str = FMT_LABEL_SPACE, *,
             break
         try:
             mime, width, height = _decode_image(data)
-        except ValueError as exc:
+        except ImageLimitExceeded as exc:
             result.error(name, "invalid_image", f'"{name}": {exc}')
+            continue
+        except ValueError as exc:
+            result.warn(name, "invalid_image_skipped", f'Bỏ qua ảnh không đọc được "{name}": {exc}')
             continue
         result.images.append(
             ImagePlan(
@@ -295,8 +307,8 @@ def analyze_archive(zf: zipfile.ZipFile, fmt: str = FMT_LABEL_SPACE, *,
             )
         )
 
-    if not image_infos:
-        result.error("archive", "no_images", "Gói ZIP không chứa ảnh JPG/PNG nào.")
+    if not result.images:
+        result.error("archive", "no_images", "Gói ZIP không chứa ảnh JPG/PNG hợp lệ.")
 
     # ---- pass 3: annotation files of the chosen format --------------------
     if fmt == FMT_LABEL_SPACE:
@@ -742,6 +754,9 @@ def import_into_task(zf, analysis: Analysis, task: dict, user_id: int, rq_id: st
         # database order numbers until the final locked transaction.
         image_docs, anns = _upload_images(zf, analysis, task_id, user_id, rq_id, 0, t, uploaded, progress)
         with transaction.atomic():
+            from datasets.workflow import assert_bulk_annotation_write
+
+            assert_bulk_annotation_write(task, user_id, ())
             repo.lock_empty_task(task_id)
             first = repo.reserve_image_orders(task_id, len(image_docs))
             for i, image in enumerate(image_docs):
@@ -974,6 +989,7 @@ def _load_existing_annotations(raw: bytes | None, filename: str, result: Analysi
     return _load_annotation_doc(raw, result)
 
 
+@transaction.atomic
 def import_annotations(task: dict, user_id: int, raw: bytes | None, mode: str, job: dict | None = None,
                        *, filename: str = ""):
     """Validate and apply JSON or CVAT XML to a task or job.
@@ -982,6 +998,9 @@ def import_annotations(task: dict, user_id: int, raw: bytes | None, mode: str, j
     ``replace`` deletes the current annotations of the scope first. Nothing is
     written unless the whole file is valid. Returns (analysis, added, skipped, deleted).
     """
+    from datasets.workflow import assert_bulk_annotation_write
+
+    assert_bulk_annotation_write(task, user_id, ())
     image_docs = _scoped_images(task, job)
     result = Analysis()
     doc = _load_existing_annotations(raw, filename, result)
@@ -1014,12 +1033,13 @@ def import_annotations(task: dict, user_id: int, raw: bytes | None, mode: str, j
         fresh.append(docu)
 
     deleted = 0
-    with transaction.atomic():
-        if mode == MODE_REPLACE and ids:
-            deleted = repo.delete_annotations(ids)
-        if fresh:
-            repo.insert_annotations(fresh)
-        repo.touch(task["_id"])
+    changed_images = ids if mode == MODE_REPLACE else {doc["image_id"] for doc in fresh}
+    assert_bulk_annotation_write(task, user_id, changed_images)
+    if mode == MODE_REPLACE and ids:
+        deleted = repo.delete_annotations(ids)
+    if fresh:
+        repo.insert_annotations(fresh)
+    repo.touch(task["_id"])
     if job is not None:
         refresh_job_status(job["_id"])
     write_annotation_snapshots(image_docs)

@@ -8,6 +8,7 @@ import re
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.http import FileResponse, Http404, HttpResponse
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -82,12 +83,13 @@ def task_json(
         "id": d["_id"],
         "name": d["name"],
         "description": d.get("description", ""),
+        "organization_id": d.get("organization_id"),
         "attributes": d.get("attributes", {}),
         "created_by": d["created_by"],
         "created_by_user": users.get(d["created_by"]),
         "created_at": d["created_at"],
         "updated_at": d["updated_at"],
-        "can_manage": repo.is_creator(d, user_id),
+        "can_manage": repo.manages_task(d, user_id),
         "image_count": s.get("image_count", 0),
 
         "status": (
@@ -120,9 +122,11 @@ class TaskListView(APIView):
     )
     def get(self, request):
 
+        raw_org = request.query_params.get("organization_id")
+        organization_id = serializers.UUIDField().run_validation(raw_org) if raw_org is not None else None
         docs = repo.tasks_for(
             request.user.id,
-            request.query_params.get("search")
+            request.query_params.get("search"), organization_id=organization_id,
         )
 
         paginator = PageNumberPagination()
@@ -263,6 +267,7 @@ class TaskDetailView(APIView):
             409: OpenApiTypes.OBJECT
         }
     )
+    @transaction.atomic
     def delete(self, request, task_id):
         """DELETE /tasks/{id}/: owner only, cannot be undone."""
 
@@ -271,12 +276,19 @@ class TaskDetailView(APIView):
             task_id
         )
 
-        if not repo.is_creator(d, request.user.id):
+        if not repo.manages_task(d, request.user.id):
             return _error(
                 403,
                 "permission_denied",
                 "Chỉ người tạo task mới xóa được task."
             )
+
+        if d.get("organization_id"):
+            from organizations.models import Organization
+
+            Organization.objects.select_for_update().get(pk=d["organization_id"])
+            if not repo.manages_task(d, request.user.id):
+                return _error(403, "permission_denied", "You can no longer manage this task.")
 
         from imports.rq import fail_stale
 
@@ -486,7 +498,7 @@ class TaskExportView(APIView):
             task_id
         )
 
-        if not repo.is_creator(task, request.user.id):
+        if not repo.manages_task(task, request.user.id):
 
             return _error(
                 403,
@@ -523,7 +535,7 @@ class AnnotationsImportView(APIView):
             task_id
         )
 
-        if not repo.is_creator(task, request.user.id):
+        if not repo.manages_task(task, request.user.id):
 
             return _error(
                 403,

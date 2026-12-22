@@ -197,10 +197,21 @@ class ValidateTests(ImportExportBase):
         z = make_zip({"images/a.png": png_bytes()}, "{not json")
         self.assertEqual(self.validate(z)["errors"][0]["code"], "invalid_json")
 
-    def test_text_file_renamed_to_jpg_rejected(self):
+    def test_corrupt_image_is_skipped_and_valid_images_are_imported(self):
+        content = make_zip({"images/a.png": png_bytes(), "images/broken.jpg": b"not an image",
+                            "notes.txt": b"keep this note out of the dataset"})
+        body = self.validate(content)
+        self.assertEqual(body["status"], "validated", body["errors"])
+        self.assertEqual(body["summary"]["images_found"], 1)
+        self.assertEqual({item["code"] for item in body["warnings"]},
+                         {"invalid_image_skipped", "unsupported_file_skipped"})
+        self.assertEqual(image_count(self.import_good_task(content=content)), 1)
+
+    def test_text_file_renamed_to_jpg_leaves_no_valid_images(self):
         body = self.validate(make_zip({"images/fake.jpg": b"this is not an image"}))
         self.assertEqual(body["status"], "failed")
-        self.assertEqual(body["errors"][0]["code"], "invalid_image")
+        self.assertIn("no_images", [entry["code"] for entry in body["errors"]])
+        self.assertEqual(body["warnings"][0]["code"], "invalid_image_skipped")
 
     def test_zip_of_a_folder_is_accepted(self):
         z = make_zip({"dataset/Screenshot 1.png": png_bytes(), "dataset/sub/Screenshot 2.png": png_bytes(),
@@ -220,9 +231,7 @@ class ValidateTests(ImportExportBase):
         self.assertEqual(body["status"], "validated", body["errors"])
         self.assertEqual(body["summary"]["annotations_found"], 2)
 
-    def test_unsupported_file_and_missing_images_dir(self):
-        body = self.validate(make_zip({"images/a.png": png_bytes(), "notes.txt": b"x"}))
-        self.assertEqual(body["errors"][0]["code"], "unsupported_file")
+    def test_zip_without_images_still_fails(self):
         body = self.validate(make_zip({"readme.txt": b"x"}))
         self.assertIn("no_images", [e["code"] for e in body["errors"]])
 

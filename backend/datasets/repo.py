@@ -25,6 +25,9 @@ from django.db import transaction
 from django.db.models import Count, F, Q, Sum
 
 from annotations.models import Annotation
+from organizations.access import assigned_filter, manager_filter
+from organizations.access import manages_task as manages_task
+
 from store.db import as_uuid, new_id, now
 from store.objects import key_of, storage_ref
 
@@ -53,7 +56,7 @@ def r3(v) -> float:
 def task_doc(d: Task) -> dict:
     return {
         "_id": str(d.id), "name": d.name, "description": d.description,
-        "attributes": d.attributes,
+        "attributes": d.attributes, "organization_id": _sid(d.organization_id),
         "created_by": d.created_by_id, "created_at": d.created_at, "updated_at": d.updated_at,
         "job_seq": d.job_seq, "image_seq": d.image_seq,
     }
@@ -65,6 +68,7 @@ def image_doc(m: Image) -> dict:
         "original_filename": m.original_filename, "width": m.width, "height": m.height,
         "mime_type": m.mime_type, "size_bytes": m.size_bytes, "sha256": m.sha256,
         "storage": storage_ref(m.file_path), "job_id": _sid(m.job_id),
+        "qc_status": m.qc_status, "ai_tag": m.ai_tag, "ai_reviewed_empty": m.ai_reviewed_empty,
         "uploaded_by": m.uploaded_by_id, "import_request_id": m.import_request_id, "created_at": m.created_at,
     }
 
@@ -87,7 +91,8 @@ def annotation_doc(a: Annotation) -> dict:
 def job_doc(j: Job) -> dict:
     return {
         "_id": str(j.id), "task_id": str(j.task_id), "seq": j.seq,
-        "status": j.status, "quantity": j.quantity, "created_by": j.created_by_id,
+        "status": j.status, "mode": j.mode, "stage": j.stage, "state": j.state,
+        "assignee_id": j.assignee_id, "quantity": j.quantity, "created_by": j.created_by_id,
         "last_image_id": _sid(j.last_image_id),
         "created_at": j.created_at, "updated_at": j.updated_at,
     }
@@ -122,22 +127,24 @@ def _annotation_row(doc: dict) -> Annotation:
 
 def create_task(name: str, description: str, owner_id: int,
                    image_count: int = 0, task_id: str | None = None,
-                   *, attributes: dict | None = None) -> dict:
+                   *, attributes: dict | None = None, organization_id=None) -> dict:
     """Insert a task with its creator and validated attribute definitions."""
     t = now()
     with transaction.atomic():
         d = Task.objects.create(
             id=task_id or new_id(), name=name, description=description,
-            attributes={} if attributes is None else attributes,
+            attributes={} if attributes is None else attributes, organization_id=organization_id,
             created_by_id=owner_id, created_at=t, updated_at=t, image_seq=image_count,
         )
     return task_doc(d)
 
 
-def tasks_for(user_id: int, search: str | None = None) -> list[dict]:
-    qs = Task.objects.filter(created_by_id=user_id)
+def tasks_for(user_id: int, search: str | None = None, *, organization_id=None) -> list[dict]:
+    qs = Task.objects.filter(manager_filter(user_id))
     if search and search.strip():
         qs = qs.filter(name__icontains=search.strip())
+    if organization_id is not None:
+        qs = qs.filter(organization_id=organization_id)
     qs = qs.order_by("-created_at", "id")
     return [task_doc(d) for d in qs]
 
@@ -150,11 +157,11 @@ def get_task(task_id) -> dict | None:
 
 
 def task_for(user_id: int, task_id) -> dict | None:
-    """Return the task only to its creator."""
+    """Return a personal task to its creator or an organization task to a manager."""
     pk = as_uuid(task_id)
     if pk is None:
         return None
-    d = Task.objects.filter(pk=pk, created_by_id=user_id).first()
+    d = Task.objects.filter(manager_filter(user_id), pk=pk).first()
     return task_doc(d) if d else None
 
 
@@ -173,10 +180,6 @@ def task_stats(task_ids: list[str]) -> dict[str, dict]:
     for row in Job.objects.filter(task_id__in=task_ids).values("task_id").annotate(n=Count("id")):
         stats[str(row["task_id"])]["job_count"] = row["n"]
     return stats
-
-
-def is_creator(task: dict, user_id: int) -> bool:
-    return task.get("created_by") == user_id
 
 
 def touch(task_id: str) -> None:
@@ -238,14 +241,15 @@ def get_image(image_id) -> dict | None:
 
 
 def image_for(user_id: int, image_id) -> tuple[dict, dict] | None:
-    """Return image only to its task creator."""
-    image = get_image(image_id)
-    if image is None:
+    pk = as_uuid(image_id)
+    if pk is None:
         return None
-    task = task_for(user_id, image["task_id"])
-    if task is None:
-        return None
-    return image, task
+    image = Image.objects.select_related("task").filter(
+        manager_filter(user_id, "task__") |
+        (assigned_filter(user_id, "job__") & Q(job__task_id=F("task_id"))),
+        pk=pk,
+    ).first()
+    return (image_doc(image), task_doc(image.task)) if image else None
 
 
 def insert_image(docs: list[dict]) -> None:
@@ -326,15 +330,17 @@ def annotation_key(image_id: str, a: dict) -> tuple:
 # ---------------------------------------------------------------- jobs
 
 
+def visible_jobs(user_id):
+    return Job.objects.select_related("task").filter(
+        manager_filter(user_id, "task__") | assigned_filter(user_id),
+    )
+
+
 def jobs_for(user_id: int, task_id: str | None = None) -> list[tuple[dict, dict]]:
-    """Return jobs belonging to tasks created by this user."""
-    tasks = {d["_id"]: d for d in tasks_for(user_id)}
+    jobs = visible_jobs(user_id)
     if task_id is not None:
-        tasks = {k: v for k, v in tasks.items() if k == str(task_id)}
-    if not tasks:
-        return []
-    jobs = Job.objects.filter(task_id__in=list(tasks)).order_by("-created_at", "-seq")
-    return [(job_doc(j), tasks[str(j.task_id)]) for j in jobs]
+        jobs = jobs.filter(task_id=task_id)
+    return [(job_doc(job), task_doc(job.task)) for job in jobs.order_by("-created_at", "-seq")]
 
 
 def get_job(job_id) -> dict | None:
@@ -344,13 +350,9 @@ def get_job(job_id) -> dict | None:
 
 
 def job_for(user_id: int, job_id) -> tuple[dict, dict] | None:
-    job = get_job(job_id)
-    if job is None:
-        return None
-    task = task_for(user_id, job["task_id"])
-    if task is None:
-        return None
-    return job, task
+    pk = as_uuid(job_id)
+    job = visible_jobs(user_id).filter(pk=pk).first() if pk else None
+    return (job_doc(job), task_doc(job.task)) if job else None
 
 
 def update_job(job_id: str, **changes) -> None:
@@ -358,25 +360,21 @@ def update_job(job_id: str, **changes) -> None:
 
 
 def save_job_position(job_id, image_id, user_id: int) -> bool:
-    """Remember an image belonging to this job and its owner's task.
-
-    Return False for invalid IDs, an image outside the job, or denied access.
-    Viewing an image does not change the annotation data or task timestamps.
-    """
     job_pk, image_pk = as_uuid(job_id), as_uuid(image_id)
     if job_pk is None or image_pk is None:
         return False
     with transaction.atomic():
-        # Lock the image so it cannot be deleted while saving the reference.
-        image = (Image.objects.select_for_update(of=("self",))
-                 .filter(pk=image_pk, job_id=job_pk,
-                         job__task_id=F("task_id"), task__created_by_id=user_id)
-                 .first())
+        job = visible_jobs(user_id).select_for_update(of=("self",)).filter(pk=job_pk).first()
+        if job is None:
+            return False
+        image = Image.objects.select_for_update(of=("self",)).filter(
+            pk=image_pk, job_id=job_pk, task_id=job.task_id,
+        ).first()
         if image is None:
             return False
-        return bool(Job.objects.filter(pk=job_pk, task_id=image.task_id,
-                                       task__created_by_id=user_id)
-                    .update(last_image_id=image.pk))
+        job.last_image = image
+        job.save(update_fields=["last_image"])
+        return True
 
 
 def job_progress(job_ids) -> dict[str, dict[str, int | None]]:

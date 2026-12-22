@@ -16,6 +16,36 @@ from django.utils import timezone
 from .constants import JobStatus
 
 
+class JobStage(models.TextChoices):
+    ANNOTATION = "annotation", "Annotation"
+    VALIDATION = "validation", "Validation"
+    ACCEPTANCE = "acceptance", "Acceptance"
+
+
+class JobMode(models.TextChoices):
+    MANUAL = "manual", "Manual"
+    AI_LABEL = "ai_label", "AI Label"
+
+
+class AILabelTag(models.TextChoices):
+    CORRECT = "correct", "Correct"
+    RETURN = "return", "Return"
+
+
+class JobState(models.TextChoices):
+    NEW = "new", "New"
+    IN_PROGRESS = "in_progress", "In progress"
+    REJECTED = "rejected", "Rejected"
+    COMPLETED = "completed", "Completed"
+
+
+class QCStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    ACCEPTED = "accepted", "Accepted"
+    REJECTED = "rejected", "Rejected"
+    RESUBMITTED = "resubmitted", "Resubmitted"
+
+
 def image_upload_to(instance, filename):
     """Kept only because migration 0001_initial references it; no longer used."""
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "bin"
@@ -33,6 +63,9 @@ class Task(models.Model):
 
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True, default="")
+    organization = models.ForeignKey(
+        "organizations.Organization", on_delete=models.PROTECT, null=True, blank=True, related_name="tasks",
+    )
 
     # User-defined attribute definitions grouped by kind (ocr / face).
     attributes = models.JSONField(default=dict, blank=True)
@@ -90,6 +123,13 @@ class Job(models.Model):
     )
 
     quantity = models.PositiveIntegerField()
+    assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="assigned_organization_jobs",
+    )
+    mode = models.CharField(max_length=8, choices=JobMode.choices, default=JobMode.MANUAL)
+    stage = models.CharField(max_length=12, choices=JobStage.choices, default=JobStage.ANNOTATION)
+    state = models.CharField(max_length=12, choices=JobState.choices, default=JobState.NEW)
 
     # Last image opened in this job; used to resume the annotation workspace.
     last_image = models.ForeignKey(
@@ -171,6 +211,9 @@ class Image(models.Model):
     )
 
     created_at = models.DateTimeField(default=timezone.now)
+    qc_status = models.CharField(max_length=12, choices=QCStatus.choices, default=QCStatus.PENDING)
+    ai_tag = models.CharField(max_length=7, choices=AILabelTag.choices, null=True, blank=True)
+    ai_reviewed_empty = models.BooleanField(default=False)
 
     class Meta:
         db_table = "images"
@@ -183,3 +226,31 @@ class Image(models.Model):
                 name="image_task_order_idx"
             )
         ]
+
+
+class JobAssignment(models.Model):
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="assignment_history")
+    stage = models.CharField(max_length=12, choices=JobStage.choices)
+    assignee = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    assigned_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class JobWorkflowEvent(models.Model):
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="workflow_history")
+    action = models.CharField(max_length=24)
+    stage = models.CharField(max_length=12, choices=JobStage.choices)
+    state = models.CharField(max_length=12, choices=JobState.choices)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class ImageQCEvent(models.Model):
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="qc_history")
+    image = models.ForeignKey(Image, on_delete=models.CASCADE, related_name="qc_history")
+    status = models.CharField(max_length=12, choices=QCStatus.choices)
+    comment = models.TextField(blank=True)
+    # Keep the reference in history even if a worker replaces the annotation.
+    annotation_id = models.UUIDField(null=True, blank=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
