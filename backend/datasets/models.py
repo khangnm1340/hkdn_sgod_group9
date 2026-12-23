@@ -63,6 +63,7 @@ class Task(models.Model):
 
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True, default="")
+    segment_size = models.PositiveSmallIntegerField(null=True, blank=True)
     organization = models.ForeignKey(
         "organizations.Organization", on_delete=models.PROTECT, null=True, blank=True, related_name="tasks",
     )

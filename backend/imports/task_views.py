@@ -1,7 +1,7 @@
 """CVAT-style task dataset API (docs/database-and-api-spec.md section 13).
 
     GET  /server/annotation/formats/                 importers + exporters
-    GET  /tasks/            POST /tasks/       list / create (name, description, attributes)
+    GET  /tasks/            POST /tasks/       list / create (name, description, attributes, segment_size)
     GET  /tasks/{id}/
     POST /tasks/{id}/dataset/uploads/              chunked upload (imports/uploads.py)
     POST /tasks/{id}/dataset/import/?format=&filename=&upload_id=  or multipart "file" -> 202 {rq_id}
@@ -31,6 +31,7 @@ from rest_framework.views import APIView
 
 from datasets import repo
 from datasets.attributes import AttributeValidationError, validate_attribute_definitions
+from datasets.constants import MAX_JOB_QUANTITY
 from datasets.views import (
     TaskDetailView as BaseTaskDetailView,
     TaskListView,
@@ -63,6 +64,10 @@ class TaskCreateRequestSerializer(serializers.Serializer):
     organization_id = serializers.UUIDField(required=False, allow_null=True)
     name = serializers.CharField(max_length=150)
     description = serializers.CharField(required=False, allow_blank=True)
+    segment_size = serializers.IntegerField(
+        min_value=1, max_value=MAX_JOB_QUANTITY, required=False, allow_null=True,
+        help_text="Số ảnh mỗi Job. Khi tải ảnh thành công, backend tự chia Job theo số này.",
+    )
     attributes = serializers.DictField(
         child=serializers.ListField(child=serializers.DictField()),
         required=False,
@@ -168,6 +173,12 @@ class TaskListCreateView(TaskListView):
             return _error(400, "validation_error", "Tên task là bắt buộc (tối đa 150 ký tự).", field="name")
         description = str(request.data.get("description") or "")[:2000]
         try:
+            segment_size = TaskCreateRequestSerializer().fields["segment_size"].run_validation(
+                request.data.get("segment_size"),
+            )
+        except serializers.ValidationError as exc:
+            return _error(400, "validation_error", str(exc.detail[0]), field="segment_size")
+        try:
             attributes = validate_attribute_definitions(
                 request.data.get("attributes", {})
             )
@@ -183,7 +194,7 @@ class TaskListCreateView(TaskListView):
             name,
             description,
             request.user.id,
-            attributes=attributes, organization_id=organization_id,
+            attributes=attributes, organization_id=organization_id, segment_size=segment_size,
         )
         return Response(task_json(doc, request.user.id, repo.task_stats([doc["_id"]])), status=201)
 

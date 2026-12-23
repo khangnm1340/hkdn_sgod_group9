@@ -44,10 +44,10 @@ Các endpoint trong bảng có tiền tố `/api/v1`.
 | Mời người tham gia | `POST /organizations/{organization_id}/invitations/` với `{"email":"worker@example.com","role":"worker"}` | `201`, lưu `id` lời mời |
 | Nhận hoặc từ chối lời mời | Với tài khoản được mời, `GET /invitations/` rồi `POST /invitations/{invitation_id}/respond/` với `{"decision":"accept"}` hoặc `{"decision":"decline"}` | `200`, accept tạo Membership |
 | Quản lý danh sách và lời mời | `GET /organizations/{organization_id}/members/`, `PATCH/DELETE /organizations/{organization_id}/members/{user_id}/`, hoặc `POST /organizations/{organization_id}/invitations/{invitation_id}/revoke/` | Owner đổi role hoặc thu hồi lời mời |
-| Tạo Task | `POST /tasks/` với `{"name":"Test QC","organization_id":"<organization_id>"}` | `201`, Task có Organization. Lọc bằng `GET /tasks/?organization_id=<id>` |
-| Thêm ảnh vào Task trống | `POST /tasks/{task_id}/images/` với multipart `files`, hoặc `POST /tasks/{task_id}/dataset/import/?format=auto` với multipart `file` | Upload trực tiếp `201`. Import ZIP `202` và kiểm tra `GET /requests/{rq_id}/` |
-| Chia toàn bộ ảnh chưa phân Job | `POST /tasks/{task_id}/jobs/split/` với `{"images_per_job":10,"mode":"manual"}` | `201`, danh sách Job theo thứ tự. 95 ảnh tạo 9 Job × 10 và 1 Job × 5. |
-| Chia Job và chạy AI Label | Gọi cùng endpoint với `{"images_per_job":10,"mode":"ai_label"}` | `201`, Job có `ai_progress`. Sau khi lưu toàn bộ Job, backend chạy AI nếu đã cấu hình provider. |
+| Tạo Task | `POST /tasks/` với `{"name":"Test QC","organization_id":"<organization_id>","segment_size":10}` | `201`, lưu số ảnh mỗi Job (1–100). Lọc bằng `GET /tasks/?organization_id=<id>`. |
+| Thêm ảnh vào Task trống | `POST /tasks/{task_id}/images/` với multipart `files`, hoặc `POST /tasks/{task_id}/dataset/import/?format=auto` với multipart `file` | Upload trực tiếp trả `201`. Import ZIP trả `202`, kiểm tra `GET /requests/{rq_id}/`. Nếu Task có `segment_size`, ảnh và Job được lưu cùng lúc. 95 ảnh với size 10 tạo 9 Job × 10 và 1 Job × 5. |
+| Chia ảnh cho Task chưa đặt segment size | `POST /tasks/{task_id}/jobs/split/` với `{"images_per_job":10}` | `201`, danh sách Job thủ công theo thứ tự. |
+| Chạy Auto-Label cấp Task | `POST /tasks/{task_id}/auto-label/` không cần body | `202` khi đưa ảnh đang chờ vào xử lý, `200` khi đã xử lý xong, `409` nếu chưa sẵn sàng. Job giữ nguyên ID và ảnh. |
 | Tạo một Job qua API cũ | `POST /jobs/` với `{"task_id":"<task_id>","quantity":3,"assignee_id":2}` | `201`, Stage `annotation`, State `new` |
 | Đổi người được giao | `POST /jobs/{job_id}/assign/` với `{"assignee_id":3}` | `200`. Chọn ID từ danh sách thành viên của chính Organization |
 | Xem lịch sử | `GET /jobs/{job_id}/history/` | `assignments` ghi người giao, người nhận, Stage và thời điểm. `workflow` ghi các lần chuyển trạng thái |
@@ -71,9 +71,9 @@ Job detail trả `qc_progress` theo bốn trạng thái `pending`, `accepted`, `
 
 ## Kiểm tra AI Label
 
-1. Tạo Task Organization, upload ảnh hoặc đợi import ZIP hoàn tất. Chọn `mode: ai_label` khi gọi endpoint chia Job. Mỗi Job có từ 1 đến 100 ảnh. Chọn AI Label trước khi tạo Job thủ công và dùng tập ảnh chưa có annotation.
+1. Tạo Task Organization với `segment_size` rồi upload ảnh hoặc đợi import ZIP hoàn tất. Supervisor gọi `POST /tasks/{task_id}/auto-label/` sau khi ảnh đã được chia hết vào Job. Job thủ công phải chưa bắt đầu và ảnh chưa có annotation. Nếu đã giao người làm thì Job giữ người được giao.
 2. Supervisor gọi `POST /jobs/{job_id}/assign/` để giao từng Job. Theo dõi `ai_progress` gồm `pending`, `correct`, `return` trong Job Detail. Worker bắt đầu sửa khi Job hết ảnh `pending`.
-3. Với ảnh có dưới 25% annotation đạt confidence thấp hơn 0,90, backend giữ annotation và gắn `correct`. Nếu tỷ lệ từ 25% hoặc AI trả danh sách rỗng, backend gắn `return` và để ảnh trống.
+3. Với ảnh có dưới 25% annotation có confidence thấp hơn 0,90, backend giữ annotation và gắn `correct`. Nếu tỷ lệ từ 25% hoặc AI trả danh sách rỗng, backend gắn `return` và để ảnh trống.
 4. Dùng `GET /jobs/{job_id}/images/{ordinal}/?prioritize_tag=return` để đưa nhóm Return lên đầu, hoặc chọn `correct` để xem nhóm Correct trước. Dùng cùng query khi bấm ảnh trước, ảnh sau hoặc jump. Khi đổi tag ưu tiên, bắt đầu từ `ordinal=0`.
 5. Worker giữ hoặc sửa ảnh Correct, đánh nhãn ảnh Return rồi gửi `{"action":"done"}` qua `POST /jobs/{job_id}/workflow/`. Nếu ảnh Return thực sự không có đối tượng, thêm ID vào `empty_image_ids` trong lần Done để xác nhận đã kiểm tra ảnh trống. Job chuyển thẳng sang `completed` và không có Validation hay Acceptance.
 
@@ -81,7 +81,7 @@ Job detail trả `qc_progress` theo bốn trạng thái `pending`, `accepted`, `
 
 Đặt `AI_LABEL_PROVIDER=your_module.predict` trong `.env` sau khi thêm module AI vào backend. Backend gọi cùng một hàm cho mọi ảnh của Task qua `predict(image_bytes, *, image_id, job_id, task_id)`. Hàm trả về danh sách dict theo định dạng ghi annotation hiện có, mỗi dict có thêm `confidence` từ 0 đến 1. Ví dụ `[{"kind":"face","bbox":[10,20,40,50],"confidence":0.97}]`. Danh sách `[]` có nghĩa là AI đã xử lý ảnh và không phát hiện đối tượng. Khi xử lý thất bại, hàm cần báo lỗi để ảnh tiếp tục ở trạng thái chờ.
 
-Khi chưa đặt `AI_LABEL_PROVIDER`, API vẫn chia Job và giữ ảnh ở trạng thái chờ. Sau khi cấu hình AI hoặc cần chạy lại những ảnh còn chờ, dùng `python manage.py run_ai_label <task_id>` trong terminal. Lệnh chỉ xử lý ảnh chưa có tag nên có thể chạy lại sau khi khởi động lại Django.
+Khi chưa đặt `AI_LABEL_PROVIDER`, Auto-Label trả `409`. Task vẫn dùng được theo luồng thủ công. Sau khi cấu hình provider, gọi API Auto-Label để kích hoạt hoặc thử lại ảnh đang chờ. Với Task đã chuyển sang AI, cũng có thể dùng `python manage.py run_ai_label <task_id>`. Cả hai cách thử lại chỉ xử lý ảnh chưa có tag.
 
 ## Import và Export
 

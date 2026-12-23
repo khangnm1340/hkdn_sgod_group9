@@ -253,6 +253,7 @@ class OrganizationTests(TestCase):
         route = f"/tasks/{task['id']}/jobs/split/"
         self.as_user(self.supervisor)
         body = {"images_per_job": 10}
+        self.send("post", route, {**body, "mode": "ai_label"}, 400)
         jobs = self.send("post", route, body, 201)["jobs"]
         self.assertEqual([job["seq"] for job in jobs], list(range(1, 11)))
         self.assertEqual([job["image_count"] for job in jobs], [10] * 9 + [5])
@@ -265,16 +266,28 @@ class OrganizationTests(TestCase):
         self.members()
         task = self.create_task(20)
         self.as_user(self.supervisor)
+        split_url = f"/tasks/{task['id']}/jobs/split/"
+        auto_url = f"/tasks/{task['id']}/auto-label/"
+        self.send("post", auto_url, expected=409)
+        jobs = self.send("post", split_url, {"images_per_job": 10}, 201)["jobs"]
+        self.assertEqual([job["mode"] for job in jobs], ["manual", "manual"])
+        with self.settings(AI_LABEL_PROVIDER=""):
+            self.send("post", auto_url, expected=409)
+        self.assertFalse(Job.objects.filter(task_id=task["id"], mode="ai_label").exists())
         with (
             self.settings(AI_LABEL_PROVIDER="test.provider"),
             patch("datasets.ai_label.enqueue_task_predictions") as enqueue,
             self.captureOnCommitCallbacks(execute=True),
         ):
-            jobs = self.send("post", f"/tasks/{task['id']}/jobs/split/",
-                             {"images_per_job": 10, "mode": "ai_label"}, 201)["jobs"]
+            result = self.send("post", auto_url, expected=202)
             enqueue.assert_not_called()
         self.assertEqual(str(enqueue.call_args.args[0]), task["id"])
         enqueue.assert_called_once()
+        self.assertEqual(result, {"task_id": task["id"], "job_count": 2, "pending": 20, "status": "queued"})
+        activated = self.send("get", "/jobs/", {"task_id": task["id"]})
+        self.assertCountEqual([job["id"] for job in activated], [job["id"] for job in jobs])
+        self.assertTrue(all(job["mode"] == "ai_label" for job in activated))
+        jobs = [next(item for item in activated if item["id"] == job["id"]) for job in jobs]
         job = jobs[0]
         self.assertEqual(job["ai_progress"], {"pending": 10, "correct": 0, "return": 0})
         self.assertNotIn("stage", job)
@@ -283,6 +296,7 @@ class OrganizationTests(TestCase):
         image_ids = list(Image.objects.filter(task_id=task["id"]).order_by("order").values_list("pk", flat=True))
         correct_image, empty_image = map(str, image_ids[:2])
         self.as_user(self.worker)
+        self.send("post", auto_url, expected=404)
         self.send("post", base + "workflow/", {"action": "done"}, 409)
         face = {"kind": "face", "shape_type": "rectangle", "points": [[1, 1], [40, 30]]}
         self.send("post", f"/images/{correct_image}/annotations/", face, 403)
@@ -306,6 +320,7 @@ class OrganizationTests(TestCase):
         self.assertEqual(provider.call_count, 20)
         self.assertEqual(self.send("get", base)["ai_progress"], {"pending": 0, "correct": 9, "return": 1})
         self.as_user(self.supervisor)
+        self.assertEqual(self.send("post", auto_url)["status"], "finished")
         self.assertEqual(self.send("get", f"/jobs/{jobs[1]['id']}/")["ai_progress"],
                          {"pending": 0, "correct": 5, "return": 5})
         self.assertEqual(apply_prediction(correct_image, []), "correct")
@@ -337,3 +352,22 @@ class OrganizationTests(TestCase):
             "action": "done", "empty_image_ids": [str(image_id) for image_id in return_ids],
         })
         self.assertEqual(Image.objects.filter(job_id=jobs[1]["id"], ai_reviewed_empty=True).count(), 5)
+
+    def test_auto_label_preserves_jobs_with_manual_work(self):
+        self.members()
+        task = self.create_task(4)
+        self.as_user(self.supervisor)
+        url = f"/tasks/{task['id']}/"
+        jobs = self.send("post", url + "jobs/split/", {"images_per_job": 2}, 201)["jobs"]
+        first_job_url = f"/jobs/{jobs[0]['id']}/"
+        self.send("post", first_job_url + "assign/", {"assignee_id": self.worker.id})
+        image_id = self.send("get", first_job_url + "images/0/")["image"]["id"]
+        self.as_user(self.worker)
+        face = {"kind": "face", "shape_type": "rectangle", "points": [[1, 1], [40, 30]]}
+        self.send("post", f"/images/{image_id}/annotations/", face, 201)
+
+        self.as_user(self.supervisor)
+        with self.settings(AI_LABEL_PROVIDER="test.provider"):
+            self.send("post", url + "auto-label/", expected=409)
+        self.assertEqual(Job.objects.filter(task_id=task["id"], mode="manual").count(), 2)
+        self.assertEqual(Image.objects.get(pk=image_id).annotations.count(), 1)

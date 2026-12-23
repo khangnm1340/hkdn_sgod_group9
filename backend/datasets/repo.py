@@ -57,6 +57,7 @@ def task_doc(d: Task) -> dict:
     return {
         "_id": str(d.id), "name": d.name, "description": d.description,
         "attributes": d.attributes, "organization_id": _sid(d.organization_id),
+        "segment_size": d.segment_size,
         "created_by": d.created_by_id, "created_at": d.created_at, "updated_at": d.updated_at,
         "job_seq": d.job_seq, "image_seq": d.image_seq,
     }
@@ -127,13 +128,14 @@ def _annotation_row(doc: dict) -> Annotation:
 
 def create_task(name: str, description: str, owner_id: int,
                    image_count: int = 0, task_id: str | None = None,
-                   *, attributes: dict | None = None, organization_id=None) -> dict:
+                   *, attributes: dict | None = None, organization_id=None, segment_size=None) -> dict:
     """Insert a task with its creator and validated attribute definitions."""
     t = now()
     with transaction.atomic():
         d = Task.objects.create(
             id=task_id or new_id(), name=name, description=description,
             attributes={} if attributes is None else attributes, organization_id=organization_id,
+            segment_size=segment_size,
             created_by_id=owner_id, created_at=t, updated_at=t, image_seq=image_count,
         )
     return task_doc(d)

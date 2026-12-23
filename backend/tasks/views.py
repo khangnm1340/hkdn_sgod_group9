@@ -145,10 +145,11 @@ class TaskImageUploadView(APIView):
             # Lock the same Task row used by dataset import and job creation.
             # Keep the lock until image rows and order counters are committed.
             with transaction.atomic():
+                from datasets.job_services import split_initial_images
                 from datasets.workflow import assert_bulk_annotation_write
 
                 assert_bulk_annotation_write(task, request.user.id, ())
-                repo.lock_empty_task(task_id)
+                locked_task = repo.lock_empty_task(task_id)
 
                 first = repo.reserve_image_orders(task_id, len(prepared))
 
@@ -195,6 +196,7 @@ class TaskImageUploadView(APIView):
 
 
                 repo.insert_image(images)
+                split_initial_images(locked_task, request.user.id)
 
                 repo.touch(task_id)
 

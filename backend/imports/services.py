@@ -754,15 +754,17 @@ def import_into_task(zf, analysis: Analysis, task: dict, user_id: int, rq_id: st
         # database order numbers until the final locked transaction.
         image_docs, anns = _upload_images(zf, analysis, task_id, user_id, rq_id, 0, t, uploaded, progress)
         with transaction.atomic():
+            from datasets.job_services import split_initial_images
             from datasets.workflow import assert_bulk_annotation_write
 
             assert_bulk_annotation_write(task, user_id, ())
-            repo.lock_empty_task(task_id)
+            locked_task = repo.lock_empty_task(task_id)
             first = repo.reserve_image_orders(task_id, len(image_docs))
             for i, image in enumerate(image_docs):
                 image["order"] = first + i
             repo.insert_image(image_docs)
             repo.insert_annotations(anns)
+            split_initial_images(locked_task, user_id)
     except Exception:
         delete_quietly(uploaded)
         raise

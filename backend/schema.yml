@@ -1883,6 +1883,41 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/v1/tasks/{task_id}/auto-label/:
+    post:
+      operationId: create_v1_tasks_auto_label
+      description: Run or retry AI predictions on the task's existing jobs.
+      parameters:
+      - in: path
+        name: task_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskAutoLabelResponse'
+          description: ''
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskAutoLabelResponse'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/v1/tasks/{task_id}/dataset/download/:
     get:
       operationId: retrieve_v1_tasks_dataset_download
@@ -2747,11 +2782,8 @@ components:
     JobSplitModeEnum:
       enum:
       - manual
-      - ai_label
       type: string
-      description: |-
-        * `manual` - Manual
-        * `ai_label` - AI Label
+      description: '* `manual` - manual'
     JobSplitRequest:
       type: object
       properties:
@@ -3165,6 +3197,31 @@ components:
         * `in_progress` - In progress
         * `rejected` - Rejected
         * `completed` - Completed
+    TaskAutoLabelResponse:
+      type: object
+      properties:
+        task_id:
+          type: string
+          format: uuid
+        job_count:
+          type: integer
+        pending:
+          type: integer
+        status:
+          $ref: '#/components/schemas/TaskAutoLabelResponseStatusEnum'
+      required:
+      - job_count
+      - pending
+      - status
+      - task_id
+    TaskAutoLabelResponseStatusEnum:
+      enum:
+      - queued
+      - finished
+      type: string
+      description: |-
+        * `queued` - queued
+        * `finished` - finished
     TaskCreateRequestRequest:
       type: object
       properties:
@@ -3178,6 +3235,13 @@ components:
           maxLength: 150
         description:
           type: string
+        segment_size:
+          type: integer
+          maximum: 100
+          minimum: 1
+          nullable: true
+          description: Số ảnh mỗi Job. Khi tải ảnh thành công, backend tự chia Job
+            theo số này.
         attributes:
           type: object
           additionalProperties:

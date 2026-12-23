@@ -23,7 +23,7 @@ from store.objects import ObjectNotFound, delete_quietly, get_store, key_of
 
 from . import repo
 from .constants import MAX_JOB_QUANTITY, JobStatus, Kind
-from .job_services import NotEnoughImages, create_job, refresh_job_status, split_task_jobs
+from .job_services import NotEnoughImages, auto_label_task, create_job, refresh_job_status, split_task_jobs
 from .models import AILabelTag, Image, JobMode, JobStage, QCStatus
 from .workflow import EDITABLE_STATES, WorkflowConflict, can_annotate
 from .views import (
@@ -145,7 +145,14 @@ class JobUpdateSerializer(serializers.Serializer):
 
 class JobSplitSerializer(serializers.Serializer):
     images_per_job = serializers.IntegerField(min_value=1, max_value=MAX_JOB_QUANTITY)
-    mode = serializers.ChoiceField(choices=JobMode.choices, default=JobMode.MANUAL)
+    mode = serializers.ChoiceField(choices=[JobMode.MANUAL], default=JobMode.MANUAL)
+
+
+class TaskAutoLabelResponseSerializer(serializers.Serializer):
+    task_id = serializers.UUIDField()
+    job_count = serializers.IntegerField()
+    pending = serializers.IntegerField()
+    status = serializers.ChoiceField(choices=["queued", "finished"])
 
 
 def _first_error(errors) -> str:
@@ -209,11 +216,27 @@ class JobSplitView(APIView):
         if task is None:
             raise Http404
         data = serializer.validated_data
-        jobs = split_task_jobs(task, user_id, data["images_per_job"], data["mode"])
+        jobs = split_task_jobs(task, user_id, data["images_per_job"])
         return Response({
             "mode": data["mode"],
             "jobs": _jobs_json([(job, task) for job in jobs], user_id),
         }, status=201)
+
+
+class TaskAutoLabelView(APIView):
+    """Run or retry AI predictions on the task's existing jobs."""
+
+    @extend_schema(
+        request=None,
+        responses={200: TaskAutoLabelResponseSerializer, 202: TaskAutoLabelResponseSerializer,
+                   409: OpenApiTypes.OBJECT},
+    )
+    def post(self, request, task_id):
+        task = repo.task_for(request.user.id, task_id)
+        if task is None:
+            raise Http404
+        result = auto_label_task(task, request.user.id)
+        return Response(result, status=202 if result["pending"] else 200)
 
 
 class JobDetailView(APIView):

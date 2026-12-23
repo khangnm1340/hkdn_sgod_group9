@@ -16,7 +16,7 @@ from rest_framework.test import APIClient
 from accounts.models import User
 from annotations.models import Annotation
 from datasets import repo
-from datasets.models import Task, Image
+from datasets.models import Image, Job, Task
 from imports.models import BackgroundRequest
 from imports import rq, services
 from store.db import now
@@ -576,6 +576,40 @@ class AnnotationImportTests(TaskMaker, ImportExportBase):
 
 
 class CreateTaskFlowTests(TaskMaker, ImportExportBase):
+    def test_segment_size_splits_direct_upload_and_zip_import(self):
+        for import_zip in (False, True):
+            with self.subTest(import_zip=import_zip):
+                response = self.client.post(reverse("task-list"), {
+                    "name": f"Auto split {import_zip}", "segment_size": 2,
+                }, format="json")
+                self.assertEqual(response.status_code, 201, response.content)
+                self.assertEqual(response.json()["segment_size"], 2)
+                task = SimpleNamespace(id=response.json()["id"])
+                files = {f"{i}.png": png_bytes() for i in range(5)}
+                if import_zip:
+                    status = self.run_import(task, make_zip(files))
+                    self.assertEqual(status["status"], "finished", status)
+                else:
+                    upload = self.client.post(reverse("task-images", args=[task.id]), {
+                        "files": [SimpleUploadedFile(name, data, "image/png") for name, data in files.items()],
+                    }, format="multipart")
+                    self.assertEqual(upload.status_code, 201, upload.content)
+                jobs = Job.objects.filter(task_id=task.id).order_by("seq")
+                self.assertEqual(list(jobs.values_list("quantity", "mode")),
+                                 [(2, "manual"), (2, "manual"), (1, "manual")])
+                self.assertEqual(list(Image.objects.filter(task_id=task.id).order_by("order").values_list(
+                    "job__seq", flat=True)), [1, 1, 2, 2, 3])
+                detail = self.client.get(reverse("task-detail", args=[task.id])).json()
+                self.assertEqual((detail["segment_size"], detail["job_count"], detail["unassigned_count"]), (2, 3, 0))
+
+    def test_task_rejects_invalid_segment_size(self):
+        for segment_size in (0, 101, 1.5):
+            response = self.client.post(reverse("task-list"), {
+                "name": "Invalid segment", "segment_size": segment_size,
+            }, format="json")
+            self.assertEqual(response.status_code, 400, response.content)
+        self.assertFalse(Task.objects.filter(name="Invalid segment").exists())
+
     def upload_loose(self, task, files):
         return self.client.post(reverse("task-dataset-import", args=[task.id]), {"files": files}, format="multipart")
 
