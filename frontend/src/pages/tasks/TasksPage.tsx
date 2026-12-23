@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Search, Trash2 } from 'lucide-react';
+import { BarChart3, Search, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { createJobApi } from '../../api/jobs';
 import {
+  autoLabelTaskApi,
   createTaskApi,
   deleteTaskApi,
   exportTaskZipApi,
@@ -16,6 +17,8 @@ import {
   type BackendTask,
 } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
+import { useOrg } from '../../lib/org-context';
+import { canManageTasksAndJobs } from '../../lib/org-store';
 import { CreateTaskModal, type NewTaskInput } from './CreateTaskModal';
 import './TasksPage.css';
 
@@ -32,14 +35,17 @@ function formatRelativeTime(isoDate: string): string {
 
 export function TasksPage() {
   const queryClient = useQueryClient();
+  const { activeOrg, activeRole } = useOrg();
+  const canManage = canManageTasksAndJobs(activeRole);
   const [query, setQuery] = useState('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [autoLabelingTaskId, setAutoLabelingTaskId] = useState<string | null>(null);
   const [exportingTaskId, setExportingTaskId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
 
   const { data: tasks = [], isLoading, error } = useQuery({
-    queryKey: ['tasks', query.trim()],
-    queryFn: () => listTasksApi(query),
+    queryKey: ['tasks', query.trim(), activeOrg?.id ?? 'personal'],
+    queryFn: () => listTasksApi(query, activeOrg?.id),
   });
 
   const handleCreateTask = async (input: NewTaskInput) => {
@@ -47,6 +53,11 @@ export function TasksPage() {
     const created = await createTaskApi({
       name: input.name,
       description: input.description,
+      organization_id: activeOrg?.id ?? null,
+      segment_size:
+        input.segmentSize && input.segmentSize >= 1
+          ? Math.min(input.segmentSize, 100)
+          : undefined,
     });
     setStoredTaskMode(created.id, input.labelType);
 
@@ -63,11 +74,19 @@ export function TasksPage() {
       }
 
       const refreshed = await getTaskApi(created.id);
-      if (refreshed.unassigned_count > 0) {
+      // shortcut: split jobs via sequential POST /jobs calls (max 100/job); replace with backend segment_size when BE supports it
+      let remaining = refreshed.unassigned_count;
+      const chunkSize =
+        input.segmentSize && input.segmentSize >= 1
+          ? Math.min(input.segmentSize, 100)
+          : 100;
+      while (remaining > 0) {
+        const quantity = Math.min(remaining, chunkSize);
         await createJobApi({
           task_id: created.id,
-          quantity: Math.min(refreshed.unassigned_count, 100),
+          quantity,
         });
+        remaining -= quantity;
       }
     } catch (uploadError) {
       await queryClient.invalidateQueries({ queryKey: ['tasks'] });
@@ -108,6 +127,39 @@ export function TasksPage() {
     }
   };
 
+  const handleAutoLabel = async (task: BackendTask) => {
+    if (!activeOrg) {
+      setFeedback({
+        tone: 'error',
+        text: 'AI Label requires an organization task.',
+      });
+      return;
+    }
+    setFeedback(null);
+    setAutoLabelingTaskId(task.id);
+    try {
+      const res = await autoLabelTaskApi(task.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+        queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+      ]);
+      setFeedback({
+        tone: 'info',
+        text:
+          res.status === 'finished'
+            ? `AI Label finished for "${task.name}" (${res.job_count} ${res.job_count === 1 ? 'job' : 'jobs'}).`
+            : `Queued AI Label for "${task.name}" (${res.pending} pending ${res.pending === 1 ? 'image' : 'images'}).`,
+      });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: getApiErrorMessage(err, `Failed to run Auto-Label for "${task.name}".`),
+      });
+    } finally {
+      setAutoLabelingTaskId(null);
+    }
+  };
+
   return (
     <section className="tasks-page" aria-label="Tasks Dashboard">
       <div className="tasks-page__toolbar">
@@ -122,13 +174,15 @@ export function TasksPage() {
           />
         </label>
 
-        <button
-          type="button"
-          className="tasks-page__create-btn"
-          onClick={() => setIsCreateOpen(true)}
-        >
-          + Create Task
-        </button>
+        {canManage ? (
+          <button
+            type="button"
+            className="tasks-page__create-btn"
+            onClick={() => setIsCreateOpen(true)}
+          >
+            + Create Task
+          </button>
+        ) : null}
       </div>
 
       {feedback ? (
@@ -193,7 +247,7 @@ export function TasksPage() {
                 </div>
 
                 <div className="task-card__actions">
-                  {task.can_manage ? (
+                  {task.can_manage && canManage ? (
                     <button
                       type="button"
                       aria-label={`Delete ${task.name}`}
@@ -203,6 +257,13 @@ export function TasksPage() {
                       <Trash2 size={20} strokeWidth={1.8} aria-hidden="true" />
                     </button>
                   ) : null}
+                  <Link
+                    to={`/tasks/${task.id}/dashboard`}
+                    className="task-card__btn task-card__btn--dashboard"
+                  >
+                    <BarChart3 size={15} aria-hidden="true" />
+                    Dashboard
+                  </Link>
                   <Link
                     to={`/tasks/${task.id}/jobs`}
                     className="task-card__btn task-card__btn--open"
@@ -217,6 +278,16 @@ export function TasksPage() {
                   >
                     {exportingTaskId === task.id ? 'Exporting...' : 'Export ZIP'}
                   </button>
+                  {task.can_manage && canManage ? (
+                    <button
+                      type="button"
+                      className="task-card__btn task-card__btn--dashboard"
+                      disabled={autoLabelingTaskId === task.id}
+                      onClick={() => void handleAutoLabel(task)}
+                    >
+                      {autoLabelingTaskId === task.id ? 'Running AI...' : 'Auto-Label'}
+                    </button>
+                  ) : null}
                 </div>
               </article>
             );

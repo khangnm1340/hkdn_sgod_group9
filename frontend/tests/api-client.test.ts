@@ -51,6 +51,19 @@ test('getApiErrorMessage extracts DRF detail, field errors, and network fallback
     'Email already exists.',
   );
   assert.equal(
+    getApiErrorMessage(
+      makeAxiosError(400, {
+        error: {
+          code: 'validation_error',
+          message: 'The request contains invalid data.',
+          details: { email: ['Select the address of one active Label Space account.'] },
+        },
+      }),
+      'fallback',
+    ),
+    'Select the address of one active Label Space account.',
+  );
+  assert.equal(
     getApiErrorMessage(makeAxiosError(500, '<html>Server Error</html>'), 'fallback'),
     'fallback',
   );
