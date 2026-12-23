@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from datasets import repo
+from datasets.workflow import assert_annotation_write, can_annotate
 from datasets.job_services import refresh_job_status
 from imports.services import annotation_snapshot_key, write_annotation_snapshots
 from store.db import now
@@ -30,7 +31,8 @@ def _image_for(user, image_id):
 
 
 def _can_edit(image, task, user_id):
-    return repo.is_creator(task, user_id)
+    job = repo.get_job(image["job_id"]) if image.get("job_id") else None
+    return can_annotate(image, job, task, user_id)
 
 
 def _annotation_data(a):
@@ -180,9 +182,11 @@ class ImageAnnotationListCreateView(APIView):
         request=AnnotationWriteSerializer,
         responses={201: AnnotationReadSerializer}
     )
+    @transaction.atomic
     def post(self, request, image_id):
         image, task = _image_for(request.user, image_id)
 
+        assert_annotation_write(image["_id"], request.user.id)
         if not _can_edit(image, task, request.user.id):
             return Response({
                 "error": {
@@ -228,9 +232,11 @@ class ImageAnnotationListCreateView(APIView):
         request=ReplaceAnnotationsSerializer,
         responses=ImageAnnotationsResponseSerializer
     )
+    @transaction.atomic
     def put(self, request, image_id):
         image, task = _image_for(request.user, image_id)
 
+        assert_annotation_write(image["_id"], request.user.id)
         if not _can_edit(image, task, request.user.id):
             return Response({
                 "error": {
@@ -347,12 +353,14 @@ class AnnotationDetailView(APIView):
         request=AnnotationWriteSerializer,
         responses=AnnotationReadSerializer
     )
+    @transaction.atomic
     def patch(self, request, annotation_id):
         annotation, image, task = self._get(
             request,
             annotation_id
         )
 
+        assert_annotation_write(image["_id"], request.user.id)
         if not _can_edit(image, task, request.user.id):
             return Response(status=403)
 
@@ -461,12 +469,14 @@ class AnnotationDetailView(APIView):
         )
 
     @extend_schema(responses={204: None})
+    @transaction.atomic
     def delete(self, request, annotation_id):
         annotation, image, task = self._get(
             request,
             annotation_id
         )
 
+        assert_annotation_write(image["_id"], request.user.id)
         if not _can_edit(image, task, request.user.id):
             return Response(status=403)
 

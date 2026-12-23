@@ -5,6 +5,7 @@ from datasets.attributes import (
     resolve_annotation_attributes,
 )
 from datasets.constants import Kind
+from datasets.models import AILabelTag
 
 from .geometry import RECTANGLE, SHAPES, GeometryError, validate_shape
 
@@ -25,6 +26,9 @@ class AnnotationReadSerializer(serializers.Serializer):
 
 
 class ImageSummarySerializer(serializers.Serializer):
+    qc_status = serializers.CharField(required=False)
+    ai_tag = serializers.ChoiceField(choices=AILabelTag.choices, allow_null=True, required=False)
+    ai_reviewed_empty = serializers.BooleanField(required=False)
     id = serializers.UUIDField()
     original_filename = serializers.CharField()
     width = serializers.IntegerField()
