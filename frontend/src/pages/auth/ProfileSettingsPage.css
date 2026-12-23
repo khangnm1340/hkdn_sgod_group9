@@ -19,7 +19,7 @@
   background-color: #ecfdf5;
   border: 1px solid #86efac;
   color: #047857;
-  font-size: 13.5px;
+  font-size: 15.5px;
   font-weight: 500;
 }
 
@@ -45,7 +45,7 @@
 }
 
 .profile-label {
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 500;
   color: #1f2937;
 }
@@ -63,7 +63,7 @@
   border: 1.25px solid var(--auth-border);
   border-radius: 8px;
   background-color: #ffffff;
-  font-size: 15.5px;
+  font-size: 17.5px;
   color: var(--auth-text);
   outline: none;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
@@ -119,7 +119,7 @@
 
 .profile-error-text {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--auth-error);
 }
 
@@ -135,7 +135,7 @@
   padding: 0 22px;
   border: none;
   border-radius: 8px;
-  font-size: 15.5px;
+  font-size: 17.5px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 0.15s ease, transform 0.1s ease;

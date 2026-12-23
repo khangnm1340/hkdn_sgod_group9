@@ -19,7 +19,7 @@ test('validateCreateTask requires task name, label name, and at least one file',
   assert.deepEqual(validateCreateTask('License Plate OCR v2', 'Plate', 2), {});
 });
 
-test('parseAttributeValues and validateCreateTask validate CVAT-style label attributes', () => {
+test('parseAttributeValues and validateCreateTask validate label attributes', () => {
   assert.deepEqual(parseAttributeValues(' red, blue , red ,, green '), [
     'red',
     'blue',
@@ -64,4 +64,25 @@ test('hex and HSV/RGB conversions parse and round-trip Figma default #22194D', (
 
   const roundTrip = hsvToRgb(rgbToHsv(parsed!));
   assert.equal(rgbToHex(roundTrip), '22194D');
+});
+
+test('validateCreateTask validates image quality and segment size', () => {
+  assert.deepEqual(
+    validateCreateTask('OCR Task', 'Plate', 1, [], {
+      imageQuality: '70',
+      segmentSize: '',
+    }),
+    {},
+  );
+
+  assert.deepEqual(
+    validateCreateTask('OCR Task', 'Plate', 1, [], {
+      imageQuality: '101',
+      segmentSize: '0',
+    }),
+    {
+      imageQuality: 'Image quality must be an integer between 1 and 100.',
+      segmentSize: 'Segment size must be a positive integer.',
+    },
+  );
 });

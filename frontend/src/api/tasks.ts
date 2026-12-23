@@ -11,6 +11,7 @@ export interface BackendTask {
   id: string;
   name: string;
   description: string;
+  segment_size?: number | null;
   created_by: number;
   created_by_user: BackendUserBrief | null;
   created_at: string;
@@ -70,9 +71,15 @@ export function setStoredTaskMode(taskId: string, mode: EditorMode): void {
   }
 }
 
-export async function listTasksApi(search?: string): Promise<BackendTask[]> {
+export async function listTasksApi(
+  search?: string,
+  organizationId?: string | null,
+): Promise<BackendTask[]> {
+  const params: Record<string, string> = {};
+  if (search?.trim()) params.search = search.trim();
+  if (organizationId) params.organization_id = organizationId;
   const { data } = await apiClient.get<PaginatedResponse<BackendTask>>('/v1/tasks/', {
-    params: search?.trim() ? { search: search.trim() } : undefined,
+    params: Object.keys(params).length > 0 ? params : undefined,
   });
   return data.results ?? [];
 }
@@ -85,8 +92,25 @@ export async function getTaskApi(taskId: string): Promise<BackendTask> {
 export async function createTaskApi(payload: {
   name: string;
   description?: string;
+  organization_id?: string | null;
+  segment_size?: number | null;
 }): Promise<BackendTask> {
   const { data } = await apiClient.post<BackendTask>('/v1/tasks/', payload);
+  return data;
+}
+
+export async function autoLabelTaskApi(taskId: string): Promise<{
+  task_id: string;
+  job_count: number;
+  pending: number;
+  status: 'queued' | 'finished';
+}> {
+  const { data } = await apiClient.post<{
+    task_id: string;
+    job_count: number;
+    pending: number;
+    status: 'queued' | 'finished';
+  }>(`/v1/tasks/${taskId}/auto-label/`);
   return data;
 }
 

@@ -28,6 +28,8 @@ export interface NewTaskInput {
   name: string;
   description: string;
   labelType: EditorMode;
+  imageQuality: number;
+  segmentSize: number | null;
   labelName: string;
   labelShape: LabelShape;
   labelColor: string;
@@ -55,6 +57,8 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [labelType, setLabelType] = useState<EditorMode>('ocr');
+  const [imageQuality, setImageQuality] = useState('70');
+  const [segmentSize, setSegmentSize] = useState('');
   const [labelName, setLabelName] = useState('');
   const [labelShape, setLabelShape] = useState<LabelShape>('any');
   const [labelColor, setLabelColor] = useState(DEFAULT_COLOR);
@@ -236,6 +240,7 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
       labelName,
       files.length,
       flushedAttributes,
+      { imageQuality, segmentSize },
     );
     if (Object.keys(nextErrors).length > 0) {
       setAttributes(flushedAttributes);
@@ -256,6 +261,8 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
         name: name.trim(),
         description: description.trim(),
         labelType,
+        imageQuality: Number.parseInt(imageQuality.trim(), 10),
+        segmentSize: segmentSize.trim() ? Number.parseInt(segmentSize.trim(), 10) : null,
         labelName: labelName.trim(),
         labelShape,
         labelColor,
@@ -337,6 +344,71 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
               <option value="ocr">OCR</option>
               <option value="face">Face</option>
             </select>
+          </div>
+
+          <div className="task-modal__config-grid">
+            <div className="task-modal__field">
+              <label htmlFor="task-image-quality" className="task-modal__label">
+                Image quality <span className="task-modal__required">*</span>
+              </label>
+              <div
+                className={`task-modal__config-input-wrap${
+                  errors.imageQuality ? ' task-modal__config-input-wrap--error' : ''
+                }`}
+              >
+                <input
+                  id="task-image-quality"
+                  type="number"
+                  min={1}
+                  max={100}
+                  step={1}
+                  value={imageQuality}
+                  aria-invalid={Boolean(errors.imageQuality)}
+                  className="task-modal__config-input-inner"
+                  onChange={(event) => {
+                    setImageQuality(event.target.value);
+                    if (errors.imageQuality) {
+                      setErrors((prev) => ({ ...prev, imageQuality: undefined }));
+                    }
+                  }}
+                />
+                <span className="task-modal__input-suffix" aria-hidden="true">
+                  %
+                </span>
+              </div>
+              {errors.imageQuality ? (
+                <span className="task-modal__error">{errors.imageQuality}</span>
+              ) : null}
+            </div>
+
+            <div className="task-modal__field">
+              <label htmlFor="task-segment-size" className="task-modal__label">
+                Segment size
+              </label>
+              <input
+                id="task-segment-size"
+                type="number"
+                min={1}
+                step={1}
+                value={segmentSize}
+                aria-invalid={Boolean(errors.segmentSize)}
+                className={`task-modal__config-input${
+                  errors.segmentSize ? ' task-modal__config-input--error' : ''
+                }`}
+                onChange={(event) => {
+                  setSegmentSize(event.target.value);
+                  if (errors.segmentSize) {
+                    setErrors((prev) => ({
+                      ...prev,
+                      segmentSize: undefined,
+                    }));
+                  }
+                }}
+              />
+              {errors.segmentSize ? (
+                <span className="task-modal__error">{errors.segmentSize}</span>
+              ) : null}
+            </div>
           </div>
 
           <div className="task-modal__field">
