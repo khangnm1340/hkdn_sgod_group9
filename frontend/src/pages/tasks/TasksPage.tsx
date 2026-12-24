@@ -280,21 +280,13 @@ export function TasksPage() {
                   >
                     {exportingTaskId === task.id ? 'Exporting...' : 'Export ZIP'}
                   </button>
-                  <button
-                    type="button"
-                    className="task-card__btn task-card__btn--export"
-                    onClick={() => setAutoAnnotateTask(task)}
-                  >
-                    Auto-Annotate
-                  </button>
                   {task.can_manage && canManage ? (
                     <button
                       type="button"
                       className="task-card__btn task-card__btn--dashboard"
-                      disabled={autoLabelingTaskId === task.id}
-                      onClick={() => void handleAutoLabel(task)}
+                      onClick={() => setAutoAnnotateTask(task)}
                     >
-                      {autoLabelingTaskId === task.id ? 'Running AI...' : 'Auto-Label'}
+                      Auto-Label
                     </button>
                   ) : null}
                 </div>

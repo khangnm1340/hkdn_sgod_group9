@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Search, Trash2, X } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Search, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import {
   createNativeFunctionApi,
   deleteNativeFunctionApi,
@@ -283,6 +283,8 @@ function CreateFunctionModal({
 }) {
   const [name, setName] = useState('');
   const [provider, setProvider] = useState('nuclio');
+  const [isDraggingPreview, setIsDraggingPreview] = useState(false);
+  const previewInputRef = useRef<HTMLInputElement | null>(null);
   const [kind, setKind] = useState('ocr');
   const [url, setUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -405,11 +407,51 @@ function CreateFunctionModal({
 
           <div className="task-modal__field">
             <label className="task-modal__label">Preview Image (optional)</label>
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => setPreviewFile(e.target.files?.[0] ?? null)}
-            />
+            <div
+              role="button"
+              tabIndex={0}
+              className={`task-modal__dropzone${
+                isDraggingPreview ? ' task-modal__dropzone--active' : ''
+              }`}
+              onClick={() => previewInputRef.current?.click()}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  previewInputRef.current?.click();
+                }
+              }}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setIsDraggingPreview(true);
+              }}
+              onDragLeave={() => setIsDraggingPreview(false)}
+              onDrop={(event: DragEvent<HTMLDivElement>) => {
+                event.preventDefault();
+                setIsDraggingPreview(false);
+                const file = event.dataTransfer.files?.[0] ?? null;
+                if (file) {
+                  setPreviewFile(file);
+                }
+              }}
+            >
+              <input
+                ref={previewInputRef}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(e) => setPreviewFile(e.target.files?.[0] ?? null)}
+              />
+              <Upload size={22} aria-hidden="true" />
+              <span className="task-modal__dropzone-title">
+                Click or drag an image to this area
+              </span>
+              <span className="task-modal__dropzone-hint">
+                Upload an optional preview image for this function
+              </span>
+              {previewFile ? (
+                <span className="task-modal__file-summary">{previewFile.name}</span>
+              ) : null}
+            </div>
           </div>
 
           {error ? <p className="task-modal__error">{error}</p> : null}
@@ -438,6 +480,8 @@ function ModelDetailModal({
   onClose: () => void;
 }) {
   const [testFile, setTestFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [imgSize, setImgSize] = useState<{ width: number; height: number } | null>(null);
   const [testing, setTesting] = useState(false);
@@ -522,7 +566,7 @@ function ModelDetailModal({
               <p className="task-card__desc" style={{ margin: '4px 0' }}>
                 {data.description || 'No description provided.'}
               </p>
-              {'url' in data && data.url ? (
+              {target.source === 'native' && 'url' in data && data.url ? (
                 <div className="task-card__stats">URL: {data.url}</div>
               ) : null}
 
@@ -536,28 +580,51 @@ function ModelDetailModal({
                   gap: '10px',
                 }}
               >
-                <label className="task-modal__label">
-                  Test 1 ảnh (
-                  {target.source === 'lambda'
-                    ? `POST /api/lambda/functions/${target.id}/invoke`
-                    : `POST /api/functions/${target.id}/invoke`}
-                  )
-                </label>
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => setTestFile(e.target.files?.[0] ?? null)}
-                    />
-                    <button
-                      type="button"
-                      className="task-modal__submit-btn"
-                      disabled={!testFile || testing}
-                      onClick={() => void handleTestImage()}
-                    >
-                      {testing ? 'Running...' : 'Run Test'}
-                    </button>
-                  </div>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  className={`task-modal__dropzone${
+                    isDragging ? ' task-modal__dropzone--active' : ''
+                  }`}
+                  onClick={() => fileInputRef.current?.click()}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    setIsDragging(true);
+                  }}
+                  onDragLeave={() => setIsDragging(false)}
+                  onDrop={(event: DragEvent<HTMLDivElement>) => {
+                    event.preventDefault();
+                    setIsDragging(false);
+                    const file = event.dataTransfer.files?.[0] ?? null;
+                    if (file) {
+                      setTestFile(file);
+                    }
+                  }}
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={(e) => setTestFile(e.target.files?.[0] ?? null)}
+                  />
+                  <Upload size={22} aria-hidden="true" />
+                  <span className="task-modal__dropzone-title">
+                    Click or drag an image to this area
+                  </span>
+                  <span className="task-modal__dropzone-hint">
+                    Select a single image to run model inference
+                  </span>
+                  {testFile ? (
+                    <span className="task-modal__file-summary">{testFile.name}</span>
+                  ) : null}
+                </div>
                   {testError ? <p className="task-modal__error">{testError}</p> : null}
                   {testResult ? (
                     <>
@@ -665,6 +732,14 @@ function ModelDetailModal({
             <div className="task-modal__footer-actions" style={{ marginLeft: 'auto' }}>
               <button type="button" className="task-modal__cancel-btn" onClick={onClose}>
                 Close
+              </button>
+              <button
+                type="button"
+                className="task-modal__submit-btn"
+                disabled={!testFile || testing}
+                onClick={() => void handleTestImage()}
+              >
+                {testing ? 'Running...' : 'Run Test'}
               </button>
             </div>
           </div>
