@@ -2,8 +2,51 @@ import { apiClient } from '../lib/api-client';
 import type { BackendAnnotation } from './annotations';
 import type { BackendUserBrief } from './tasks';
 
-export type BackendJobStatus = 'in_progress' | 'completed';
+export type BackendJobStatus = 'in_progress' | 'rejected' | 'completed';
+export type BackendJobMode = 'manual' | 'ai_label';
+export type BackendAILabelTag = 'correct' | 'return';
 export type BackendJobStage = 'annotation' | 'validation' | 'acceptance';
+export type BackendJobState = 'new' | 'in_progress' | 'rejected' | 'completed';
+export type BackendWorkflowAction =
+  | 'start'
+  | 'submit'
+  | 'to_validation'
+  | 'return_to_annotation'
+  | 'to_acceptance'
+  | 'accept'
+  | 'done';
+export type BackendQCStatus = 'pending' | 'accepted' | 'rejected' | 'resubmitted';
+
+export interface BackendJobQCProgress {
+  pending: number;
+  accepted: number;
+  rejected: number;
+  resubmitted: number;
+}
+
+export interface BackendJobAIProgress {
+  pending: number;
+  correct: number;
+  return: number;
+}
+
+export interface BackendQCImage {
+  id: string;
+  original_filename: string;
+  order: number;
+  qc_status: BackendQCStatus;
+}
+
+export interface BackendQCEvent {
+  id: string;
+  job_id: string;
+  image_id: string;
+  status: BackendQCStatus;
+  comment: string;
+  annotation_id: string | null;
+  actor_id: number | null;
+  created_at: string;
+}
 
 export interface BackendJob {
   id: string;
@@ -15,6 +58,14 @@ export interface BackendJob {
   };
   created_by: BackendUserBrief | null;
   status: BackendJobStatus;
+  organization_id?: string | null;
+  assignee_id?: number | null;
+  assignee?: BackendUserBrief | null;
+  mode?: BackendJobMode;
+  stage?: BackendJobStage;
+  state?: BackendJobState;
+  qc_progress?: BackendJobQCProgress;
+  ai_progress?: BackendJobAIProgress;
   quantity: number;
   image_count: number;
   last_image_id: string | null;
@@ -34,6 +85,9 @@ export interface BackendJobImage {
   ocr_count: number;
   face_count: number;
   job_id: string | null;
+  qc_status?: BackendQCStatus;
+  ai_tag?: BackendAILabelTag | null;
+  ai_reviewed_empty?: boolean;
   can_edit: boolean;
   can_delete: boolean;
 }
@@ -47,6 +101,8 @@ export interface BackendOrdinalImage {
   size: number;
   checksum: string;
   file_url: string;
+  ai_tag?: BackendAILabelTag | null;
+  ai_reviewed_empty?: boolean;
 }
 
 export interface JobImageByOrdinalResponse {
@@ -92,6 +148,33 @@ export function setStoredJobStage(jobId: string, stage: BackendJobStage): void {
   }
 }
 
+const JOB_ASSIGNEES_STORAGE_KEY = 'label_space_job_assignees';
+
+// shortcut: backend Job model on main has no assignee column yet; persist edited assignee in localStorage
+export function getStoredJobAssignee(jobId: string, fallback = ''): string {
+  try {
+    const raw = window.localStorage.getItem(JOB_ASSIGNEES_STORAGE_KEY);
+    if (raw) {
+      const map = JSON.parse(raw) as Record<string, string>;
+      if (typeof map[jobId] === 'string') return map[jobId];
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+export function setStoredJobAssignee(jobId: string, assignee: string): void {
+  try {
+    const raw = window.localStorage.getItem(JOB_ASSIGNEES_STORAGE_KEY);
+    const map: Record<string, string> = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[jobId] = assignee;
+    window.localStorage.setItem(JOB_ASSIGNEES_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export async function listJobsApi(taskId?: string): Promise<BackendJob[]> {
   const { data } = await apiClient.get<BackendJob[]>('/v1/jobs/', {
     params: taskId ? { task_id: taskId } : undefined,
@@ -120,12 +203,18 @@ export async function updateJobApi(
   return data;
 }
 
+export async function deleteJobApi(jobId: string): Promise<void> {
+  await apiClient.delete(`/v1/jobs/${jobId}/`);
+}
+
 export async function getJobImageByOrdinalApi(
   jobId: string,
   ordinal: number,
+  prioritizeTag?: BackendAILabelTag,
 ): Promise<JobImageByOrdinalResponse> {
   const { data } = await apiClient.get<JobImageByOrdinalResponse>(
     `/v1/jobs/${jobId}/images/${ordinal}/`,
+    { params: prioritizeTag ? { prioritize_tag: prioritizeTag } : undefined },
   );
   return data;
 }
@@ -160,4 +249,55 @@ export async function exportJobAnnotationsApi(
   link.download = includeImages ? `job-${seq}-export.zip` : `job-${seq}-annotations.json`;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+export async function assignJobApi(jobId: string, assigneeId: number): Promise<BackendJob> {
+  const { data } = await apiClient.post<BackendJob>(`/v1/jobs/${jobId}/assign/`, {
+    assignee_id: assigneeId,
+  });
+  return data;
+}
+
+export async function transitionJobApi(
+  jobId: string,
+  payload: {
+    action: BackendWorkflowAction;
+    assignee_id?: number;
+    empty_image_ids?: string[];
+  },
+): Promise<BackendJob> {
+  const { data } = await apiClient.post<BackendJob>(`/v1/jobs/${jobId}/workflow/`, payload);
+  return data;
+}
+
+export async function listJobQcApi(
+  jobId: string,
+  status?: BackendQCStatus,
+): Promise<BackendQCImage[]> {
+  const { data } = await apiClient.get<BackendQCImage[]>(`/v1/jobs/${jobId}/qc/`, {
+    params: status ? { status } : undefined,
+  });
+  return data;
+}
+
+export async function listImageQcEventsApi(
+  jobId: string,
+  imageId: string,
+): Promise<BackendQCEvent[]> {
+  const { data } = await apiClient.get<BackendQCEvent[]>(
+    `/v1/jobs/${jobId}/images/${imageId}/qc/`,
+  );
+  return data;
+}
+
+export async function submitImageQcApi(
+  jobId: string,
+  imageId: string,
+  payload: { decision: 'accepted' | 'rejected' | 'resubmitted'; comment?: string },
+): Promise<BackendQCEvent> {
+  const { data } = await apiClient.post<BackendQCEvent>(
+    `/v1/jobs/${jobId}/images/${imageId}/qc/`,
+    payload,
+  );
+  return data;
 }

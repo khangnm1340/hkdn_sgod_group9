@@ -3,12 +3,14 @@ import hashlib
 from django.conf import settings
 from django.db import transaction
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import serializers
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from datasets import repo
+from datasets.models import AILabelTag, JobMode
 from imports import services
 from store import objects
 from store.db import new_id, now
@@ -70,7 +72,7 @@ class TaskImageUploadView(APIView):
                 TASK_404
             )
 
-        if not repo.is_creator(task, request.user.id):
+        if not repo.manages_task(task, request.user.id):
             return _error(
                 403,
                 "permission_denied",
@@ -143,7 +145,11 @@ class TaskImageUploadView(APIView):
             # Lock the same Task row used by dataset import and job creation.
             # Keep the lock until image rows and order counters are committed.
             with transaction.atomic():
-                repo.lock_empty_task(task_id)
+                from datasets.job_services import split_initial_images
+                from datasets.workflow import assert_bulk_annotation_write
+
+                assert_bulk_annotation_write(task, request.user.id, ())
+                locked_task = repo.lock_empty_task(task_id)
 
                 first = repo.reserve_image_orders(task_id, len(prepared))
 
@@ -190,6 +196,7 @@ class TaskImageUploadView(APIView):
 
 
                 repo.insert_image(images)
+                split_initial_images(locked_task, request.user.id)
 
                 repo.touch(task_id)
 
@@ -231,7 +238,10 @@ class JobImageByOrdinalView(APIView):
     GET stays read-only (prefetching must not change the resume position).
     """
 
-    @extend_schema(responses=OpenApiTypes.OBJECT)
+    @extend_schema(responses=OpenApiTypes.OBJECT, parameters=[
+        OpenApiParameter("prioritize_tag", str, enum=AILabelTag.values,
+                         description="AI Label only. Put images with the selected tag first."),
+    ])
     def get(self, request, job_id, ordinal):
 
         # 1. Find job and check access permission
@@ -257,6 +267,13 @@ class JobImageByOrdinalView(APIView):
             job_id=job["_id"]
         )
 
+        is_ai = job["mode"] == JobMode.AI_LABEL
+        priority = request.query_params.get("prioritize_tag")
+        if priority is not None:
+            if not is_ai:
+                raise serializers.ValidationError({"prioritize_tag": "Only AI Label jobs have image tags."})
+            priority = serializers.ChoiceField(choices=AILabelTag.values).run_validation(priority)
+            images.sort(key=lambda image: image["ai_tag"] != priority)
         total_images = len(images)
 
         # 3. Validate ordinal
@@ -305,12 +322,11 @@ class JobImageByOrdinalView(APIView):
                 else None
             ),
 
-            "image": image_read(
-                image,
-                ordinal,
-                request
-            ),
-
+            "image": {
+                **image_read(image, ordinal, request),
+                **({"ai_tag": image["ai_tag"], "ai_reviewed_empty": image["ai_reviewed_empty"]} if is_ai else {}),
+            },
+            **({} if is_ai else {"qc_status": image["qc_status"]}),
             "annotations": [
                 _annotation_data(item)
                 for item in annotations

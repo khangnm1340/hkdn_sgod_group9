@@ -13,11 +13,27 @@ export interface AttributeRowError {
   values?: string;
 }
 
+export interface AdvancedTaskConfigInput {
+  imageQuality: string;
+  segmentSize: string;
+}
+
 export interface CreateTaskErrors {
   name?: string;
   labelName?: string;
   files?: string;
+  imageQuality?: string;
+  segmentSize?: string;
   attributes?: Record<string, AttributeRowError>;
+}
+
+const INTEGER_RE = /^\d+$/;
+
+function parseNonNegativeInt(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!INTEGER_RE.test(trimmed)) return null;
+  const num = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(num) ? num : null;
 }
 
 export function parseAttributeValues(raw: string): string[] {
@@ -38,11 +54,28 @@ export function validateCreateTask(
   labelName: string,
   fileCount: number,
   attributes: LabelAttribute[] = [],
+  advanced?: AdvancedTaskConfigInput,
 ): CreateTaskErrors {
   const errors: CreateTaskErrors = {};
   if (!name.trim()) errors.name = 'Please specify a task name.';
   if (!labelName.trim()) errors.labelName = 'Please specify a name';
   if (fileCount <= 0) errors.files = 'Please upload at least one file.';
+
+  if (advanced) {
+    const qualityRaw = advanced.imageQuality.trim();
+    const quality = parseNonNegativeInt(qualityRaw);
+    if (!qualityRaw) {
+      errors.imageQuality = 'Please specify image quality.';
+    } else if (quality === null || quality < 1 || quality > 100) {
+      errors.imageQuality = 'Image quality must be an integer between 1 and 100.';
+    }
+
+    const segmentRaw = advanced.segmentSize.trim();
+    const segment = segmentRaw ? parseNonNegativeInt(segmentRaw) : null;
+    if (segmentRaw && (segment === null || segment < 1)) {
+      errors.segmentSize = 'Segment size must be a positive integer.';
+    }
+  }
 
   if (attributes.length > 0) {
     const attrErrors: Record<string, AttributeRowError> = {};

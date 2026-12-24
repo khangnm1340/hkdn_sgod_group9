@@ -23,9 +23,27 @@ import {
   listNativeFunctionsApi,
   type LambdaInferenceMetrics,
 } from '../../api/ai';
-import { getJobApi, getJobImageByOrdinalApi, updateJobApi } from '../../api/jobs';
+import {
+  getJobApi,
+  getJobImageByOrdinalApi,
+  getStoredJobStage,
+  listImageQcEventsApi,
+  listJobQcApi,
+  setStoredJobStage,
+  submitImageQcApi,
+  updateJobApi,
+  type BackendAILabelTag,
+  type BackendJob,
+} from '../../api/jobs';
 import { getStoredTaskMode } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
+import { useAuth } from '../../lib/auth-context';
+import {
+  getJobOrgMeta,
+  recordImageQc,
+  saveJobOrgMeta,
+  type JobOrgMeta,
+} from '../../lib/org-store';
 import {
   MIN_BOX_SIZE,
   clamp,
@@ -46,7 +64,28 @@ import {
 } from '../../lib/editor-utils';
 import './AnnotatorEditorPage.css';
 
-export type AnnotationStatus = 'in-progress' | 'completed';
+export type AnnotationStatus = 'in-progress' | 'approved' | 'rejected';
+
+const ANNOTATION_STATUS_META: Record<
+  AnnotationStatus,
+  { label: string; badgeClass: string; dotClass: string }
+> = {
+  'in-progress': {
+    label: 'In progress',
+    badgeClass: 'editor-status-badge--progress',
+    dotClass: 'editor-dot--amber',
+  },
+  approved: {
+    label: 'Approved',
+    badgeClass: 'editor-status-badge--approved',
+    dotClass: 'editor-dot--emerald',
+  },
+  rejected: {
+    label: 'Rejected',
+    badgeClass: 'editor-status-badge--rejected',
+    dotClass: 'editor-dot--rose',
+  },
+};
 
 export interface AnnotationItem extends BoundingBox {
   id: string;
@@ -152,6 +191,13 @@ export function AnnotatorEditorPage() {
       ? parsedOrdinal
       : (jobData?.resume_ordinal ?? 0);
 
+  const isAiJob = Boolean(jobData?.organization_id) && jobData?.mode === 'ai_label';
+  const rawPrioritizeTag = searchParams.get('prioritize_tag');
+  const prioritizeTag: BackendAILabelTag | undefined =
+    isAiJob && (rawPrioritizeTag === 'return' || rawPrioritizeTag === 'correct')
+      ? rawPrioritizeTag
+      : undefined;
+
   const hasJobImages = (jobData?.image_count ?? 0) > 0;
 
   const {
@@ -159,8 +205,8 @@ export function AnnotatorEditorPage() {
     isLoading: isImageLoading,
     error: imageError,
   } = useQuery({
-    queryKey: ['job-image-ordinal', jobId, activeOrdinal],
-    queryFn: () => getJobImageByOrdinalApi(jobId, activeOrdinal),
+    queryKey: ['job-image-ordinal', jobId, activeOrdinal, prioritizeTag ?? 'default'],
+    queryFn: () => getJobImageByOrdinalApi(jobId, activeOrdinal, prioritizeTag),
     enabled: Boolean(jobId) && Boolean(jobData) && hasJobImages,
   });
 
@@ -219,7 +265,7 @@ export function AnnotatorEditorPage() {
     ? `${jobData.task.name} — Job #${jobData.seq}`
     : null;
 
-  const workspaceKey = `${resolvedTaskId}-${jobId}-${activeImage?.id ?? 'none'}-${activeOrdinal}-${mode}`;
+  const workspaceKey = `${resolvedTaskId}-${jobId}-${activeImage?.id ?? 'none'}-${activeOrdinal}-${prioritizeTag ?? 'default'}-${mode}`;
 
   return (
     <AnnotatorEditorWorkspace
@@ -227,11 +273,14 @@ export function AnnotatorEditorPage() {
       mode={mode}
       taskId={resolvedTaskId}
       jobId={jobId}
+      jobData={jobData ?? null}
       initialJobTitle={jobTitle}
       ordinal={ordinalData?.ordinal ?? 0}
       totalImages={ordinalData?.total_images ?? 0}
       previousOrdinal={ordinalData?.previous_ordinal ?? null}
       nextOrdinal={ordinalData?.next_ordinal ?? null}
+      prioritizeTag={prioritizeTag}
+      aiTag={activeImage?.ai_tag ?? null}
       initialImageMeta={initialImageMeta}
       initialAnnotations={initialAnnotations}
     />
@@ -242,11 +291,14 @@ interface AnnotatorEditorWorkspaceProps {
   mode: EditorMode;
   taskId: string;
   jobId: string;
+  jobData: BackendJob | null;
   initialJobTitle: string | null;
   ordinal: number;
   totalImages: number;
   previousOrdinal: number | null;
   nextOrdinal: number | null;
+  prioritizeTag?: BackendAILabelTag;
+  aiTag: BackendAILabelTag | null;
   initialImageMeta: EditorImageMeta | null;
   initialAnnotations: AnnotationItem[];
 }
@@ -255,17 +307,110 @@ function AnnotatorEditorWorkspace({
   mode,
   taskId,
   jobId,
+  jobData,
   initialJobTitle,
   ordinal,
   totalImages,
   previousOrdinal,
   nextOrdinal,
+  prioritizeTag,
+  aiTag,
   initialImageMeta,
   initialAnnotations,
 }: AnnotatorEditorWorkspaceProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
+  const { user } = useAuth();
+
+  const isOrgJob = Boolean(jobData?.organization_id);
+  const isAiJob = isOrgJob && jobData?.mode === 'ai_label';
+  const [localJobStage, setLocalJobStage] = useState(() =>
+    jobId ? getStoredJobStage(jobId) : 'annotation',
+  );
+  const jobStage = isOrgJob ? (jobData?.stage ?? 'annotation') : localJobStage;
+
+  const jobQcQuery = useQuery({
+    queryKey: ['job-qc', jobId],
+    queryFn: () => listJobQcApi(jobId),
+    enabled: isOrgJob && !isAiJob && Boolean(jobId),
+  });
+  const imageQcEventsQuery = useQuery({
+    queryKey: ['image-qc-events', jobId, initialImageMeta?.id],
+    queryFn: () => listImageQcEventsApi(jobId, initialImageMeta!.id),
+    enabled: isOrgJob && !isAiJob && Boolean(jobId) && Boolean(initialImageMeta?.id),
+  });
+
+  const [jobOrgMeta, setJobOrgMeta] = useState<JobOrgMeta>(() => getJobOrgMeta(jobId));
+  const localCurrentQc = initialImageMeta
+    ? jobOrgMeta.qcByImage[initialImageMeta.id] ?? null
+    : null;
+  const backendQcImage = initialImageMeta
+    ? jobQcQuery.data?.find((img) => img.id === initialImageMeta.id) ?? null
+    : null;
+  const latestBackendQcEvent =
+    imageQcEventsQuery.data && imageQcEventsQuery.data.length > 0
+      ? imageQcEventsQuery.data[imageQcEventsQuery.data.length - 1]
+      : null;
+
+  const currentQcStatus = isOrgJob
+    ? (backendQcImage?.qc_status ?? 'pending')
+    : (localCurrentQc?.status ?? 'pending');
+  const currentQcComment = isOrgJob
+    ? (latestBackendQcEvent?.comment ?? '')
+    : (localCurrentQc?.comment ?? '');
+
+  const [qcComment, setQcComment] = useState(localCurrentQc?.comment ?? '');
+  const [qcError, setQcError] = useState<string | null>(null);
+  const [isQcBusy, setIsQcBusy] = useState(false);
+
+  const handleImageQc = async (decision: 'accepted' | 'rejected' | 'resubmitted') => {
+    if (!imageMeta) return;
+    setQcError(null);
+    if (isOrgJob) {
+      if (decision === 'rejected' && !qcComment.trim()) {
+        setQcError('QC comment is required when rejecting an image.');
+        return;
+      }
+      setIsQcBusy(true);
+      try {
+        await submitImageQcApi(jobId, imageMeta.id, {
+          decision,
+          comment: decision === 'rejected' ? qcComment.trim() : '',
+        });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['job-qc', jobId] }),
+          queryClient.invalidateQueries({ queryKey: ['image-qc-events', jobId, imageMeta.id] }),
+          queryClient.invalidateQueries({ queryKey: ['job', jobId] }),
+          queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+        ]);
+      } catch (err) {
+        setQcError(getApiErrorMessage(err, 'Failed to save QC decision.'));
+      } finally {
+        setIsQcBusy(false);
+      }
+      return;
+    }
+
+    if (decision === 'resubmitted') return;
+    try {
+      const updated = recordImageQc(jobOrgMeta, {
+        imageId: imageMeta.id,
+        ordinal,
+        status: decision,
+        comment: qcComment,
+        reviewer: user?.email ?? 'reviewer',
+      });
+      saveJobOrgMeta(jobId, updated);
+      setJobOrgMeta(updated);
+      if (decision === 'rejected' && jobStage === 'validation') {
+        setStoredJobStage(jobId, 'annotation');
+        setLocalJobStage('annotation');
+      }
+    } catch (err) {
+      setQcError(err instanceof Error ? err.message : 'Failed to save QC decision.');
+    }
+  };
 
   const isFace = mode === 'face';
   const modeTitle = isFace ? 'Face' : 'OCR';
@@ -334,6 +479,7 @@ function AnnotatorEditorWorkspace({
   const imageHeight = imageMeta?.height ?? 0;
   const hasImage = Boolean(imageMeta?.url && imageWidth > 0 && imageHeight > 0);
 
+  const [draftJump, setDraftJump] = useState<string | null>(null);
   const displayIndex = totalImages > 0 ? ordinal + 1 : 0;
 
   // Keep the canvas fitted inside the fullscreen viewport without causing page scroll
@@ -663,23 +809,26 @@ function AnnotatorEditorWorkspace({
     [annotations, applyAnnotationsChange, selectedId],
   );
 
-  const handleToggleLock = (targetId: string) => {
+  const handleStatusChange = (targetId: string, nextStatus: AnnotationStatus) => {
+    const nextLocked = nextStatus === 'approved';
     applyAnnotationsChange(
-      annotations.map((item) => {
-        if (item.id !== targetId) return item;
-        const nextLocked = !item.locked;
-        return {
-          ...item,
-          locked: nextLocked,
-          status: nextLocked ? 'completed' : 'in-progress',
-        };
-      }),
+      annotations.map((item) =>
+        item.id === targetId
+          ? { ...item, status: nextStatus, locked: nextLocked }
+          : item,
+      ),
     );
     if (selectedId === targetId) {
       setDraftCoords(null);
       setDraftLabel(null);
       setDraftText(null);
     }
+  };
+
+  const handleToggleLock = (targetId: string) => {
+    const target = annotations.find((item) => item.id === targetId);
+    if (!target) return;
+    handleStatusChange(targetId, target.locked ? 'in-progress' : 'approved');
   };
 
   useEffect(() => {
@@ -957,6 +1106,30 @@ function AnnotatorEditorWorkspace({
     navigate(`/tasks/${taskId}/jobs/${jobId}?${nextParams.toString()}`);
   };
 
+  const handlePrioritizeTagChange = (value: string) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (value === 'return' || value === 'correct') {
+      nextParams.set('prioritize_tag', value);
+    } else {
+      nextParams.delete('prioritize_tag');
+    }
+    nextParams.set('ordinal', '0');
+    navigate(`/tasks/${taskId}/jobs/${jobId}?${nextParams.toString()}`);
+  };
+
+  const commitJump = () => {
+    if (draftJump === null) return;
+    const raw = draftJump.trim();
+    setDraftJump(null);
+    if (!raw || totalImages <= 0) return;
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isInteger(parsed)) return;
+    const targetOrdinal = clamp(parsed, 1, totalImages) - 1;
+    if (targetOrdinal !== ordinal) {
+      navigateToOrdinal(targetOrdinal);
+    }
+  };
+
   const stageStyle = {
     width: `${Math.round((fitSize.width * zoom) / 100)}px`,
     height: `${Math.round((fitSize.height * zoom) / 100)}px`,
@@ -986,18 +1159,56 @@ function AnnotatorEditorWorkspace({
               {imageWidth} × {imageHeight}
             </span>
           ) : null}
+          {isAiJob ? (
+            <span
+              className="editor-topbar__dims"
+              style={{
+                color:
+                  aiTag === 'correct'
+                    ? '#86efac'
+                    : aiTag === 'return'
+                      ? '#fca5a5'
+                      : '#cbd5e1',
+                fontWeight: 600,
+              }}
+            >
+              AI: {aiTag ?? 'pending'}
+            </span>
+          ) : null}
         </div>
 
         <div className="editor-topbar__center">
-          <button
-            type="button"
-            className="editor-btn editor-btn--icon"
-            title="Jump to first image"
-            disabled={totalImages === 0 || ordinal === 0}
-            onClick={() => navigateToOrdinal(0)}
-          >
-            {displayIndex}
-          </button>
+          <input
+            type="text"
+            inputMode="numeric"
+            aria-label="Jump to image number"
+            title={
+              totalImages > 0
+                ? `Enter image number (1–${totalImages}) and press Enter`
+                : 'No images'
+            }
+            className="editor-jump-input"
+            disabled={totalImages === 0}
+            value={draftJump ?? String(displayIndex)}
+            onFocus={(event) => {
+              setDraftJump(String(displayIndex));
+              event.currentTarget.select();
+            }}
+            onChange={(event) => {
+              setDraftJump(event.target.value.replace(/[^0-9]/g, ''));
+            }}
+            onBlur={commitJump}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                commitJump();
+                event.currentTarget.blur();
+              } else if (event.key === 'Escape') {
+                setDraftJump(null);
+                event.currentTarget.blur();
+              }
+            }}
+          />
           <button
             type="button"
             className="editor-btn"
@@ -1017,6 +1228,19 @@ function AnnotatorEditorWorkspace({
           >
             Next ›
           </button>
+
+          {isAiJob ? (
+            <select
+              aria-label="Prioritize AI Label tag"
+              className="editor-btn"
+              value={prioritizeTag ?? ''}
+              onChange={(event) => handlePrioritizeTagChange(event.target.value)}
+            >
+              <option value="">Tag: Default</option>
+              <option value="return">Tag: Return first</option>
+              <option value="correct">Tag: Correct first</option>
+            </select>
+          ) : null}
 
           <span className="editor-topbar__divider" aria-hidden="true">
             |
@@ -1342,6 +1566,62 @@ function AnnotatorEditorWorkspace({
 
         {/* Right Inspector Panel */}
         <aside className="editor-inspector" aria-label="Annotation Inspector">
+          {!isAiJob && jobStage === 'validation' ? (
+            <section className="editor-qc-bar" aria-label="Image Quality Control">
+              <div className="editor-qc-bar__head">
+                <span>Validation QC</span>
+                <span className="editor-qc-bar__state">{currentQcStatus}</span>
+              </div>
+              {qcError ? (
+                <p className="editor-qc-bar__err" role="alert">
+                  {qcError}
+                </p>
+              ) : null}
+              <textarea
+                rows={2}
+                className="editor-relabel-field__input editor-ocr-textarea"
+                placeholder="Comment (required if rejecting)..."
+                aria-label="QC comment"
+                value={qcComment}
+                onChange={(event) => setQcComment(event.target.value)}
+              />
+              <div className="editor-qc-bar__actions">
+                <button
+                  type="button"
+                  className="editor-qc-bar__btn editor-qc-bar__btn--accept"
+                  disabled={!hasImage || isQcBusy}
+                  onClick={() => void handleImageQc('accepted')}
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  className="editor-qc-bar__btn editor-qc-bar__btn--reject"
+                  disabled={!hasImage || isQcBusy}
+                  onClick={() => void handleImageQc('rejected')}
+                >
+                  Reject
+                </button>
+              </div>
+            </section>
+          ) : !isAiJob && currentQcStatus === 'rejected' ? (
+            <div className="editor-qc-bar editor-qc-bar--rejected" role="alert">
+              <strong>Rejected in QC</strong>
+              <p>{currentQcComment || 'Please fix annotations and resubmit.'}</p>
+              {qcError ? <p className="editor-qc-bar__err">{qcError}</p> : null}
+              {isOrgJob ? (
+                <button
+                  type="button"
+                  className="editor-qc-bar__btn editor-qc-bar__btn--accept"
+                  disabled={!hasImage || isQcBusy}
+                  onClick={() => void handleImageQc('resubmitted')}
+                >
+                  Mark Resubmitted
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="editor-filters">
             <button
               type="button"
@@ -1377,21 +1657,15 @@ function AnnotatorEditorWorkspace({
                     Selected: {selectedAnnotation.label} #{selectedAnnotation.index}
                   </h2>
                   <span
-                    className={`editor-status-badge ${selectedAnnotation.locked
-                      ? 'editor-status-badge--completed'
-                      : 'editor-status-badge--progress'
-                      }`}
+                    className={`editor-status-badge ${ANNOTATION_STATUS_META[selectedAnnotation.status].badgeClass}`}
                   >
                     <span
-                      className={`editor-dot ${selectedAnnotation.locked
-                        ? 'editor-dot--emerald'
-                        : 'editor-dot--amber'
-                        }`}
+                      className={`editor-dot ${ANNOTATION_STATUS_META[selectedAnnotation.status].dotClass}`}
                       aria-hidden="true"
                     />
-                    {selectedAnnotation.locked
-                      ? 'Completed'
-                      : `In Progress · v${selectedAnnotation.version}`}
+                    {selectedAnnotation.status === 'in-progress'
+                      ? `In progress · v${selectedAnnotation.version}`
+                      : ANNOTATION_STATUS_META[selectedAnnotation.status].label}
                   </span>
                 </div>
 
@@ -1544,7 +1818,7 @@ function AnnotatorEditorWorkspace({
                             ? `Unlock ${item.label} #${item.index}`
                             : `Lock ${item.label} #${item.index}`
                         }
-                        title={item.locked ? 'Unlock annotation' : 'Mark completed & lock'}
+                        title={item.locked ? 'Unlock annotation' : 'Approve & lock'}
                         onClick={(event) => {
                           event.stopPropagation();
                           handleToggleLock(item.id);
@@ -1575,14 +1849,20 @@ function AnnotatorEditorWorkspace({
                         <Trash2 size={14} aria-hidden="true" />
                       </button>
 
-                      <span
-                        className={`editor-status-badge ${item.locked
-                          ? 'editor-status-badge--completed'
-                          : 'editor-status-badge--progress'
-                          }`}
+                      <select
+                        aria-label={`Status for ${item.label} #${item.index}`}
+                        className={`editor-status-badge editor-status-select ${ANNOTATION_STATUS_META[item.status].badgeClass}`}
+                        value={item.status}
+                        onClick={(event) => event.stopPropagation()}
+                        onKeyDown={(event) => event.stopPropagation()}
+                        onChange={(event) =>
+                          handleStatusChange(item.id, event.target.value as AnnotationStatus)
+                        }
                       >
-                        {item.locked ? 'Completed' : 'In progress'}
-                      </span>
+                        <option value="in-progress">In progress</option>
+                        <option value="approved">Approved</option>
+                        <option value="rejected">Rejected</option>
+                      </select>
                     </div>
                   </div>
                 );

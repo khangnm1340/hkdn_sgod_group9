@@ -79,6 +79,7 @@ INSTALLED_APPS = [
 
     # Your applications
     "accounts",
+    "organizations",
     "datasets",
     "annotations",
     "imports",
@@ -213,7 +214,12 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "1.0.0",
     "COMPONENT_SPLIT_REQUEST": True,
     "OPERATION_ID_METHOD_POSITION": "PRE",
-    "ENUM_NAME_OVERRIDES": {"ShapeEnum": "annotations.geometry.SHAPES"},
+    "ENUM_NAME_OVERRIDES": {
+        "ShapeEnum": "annotations.geometry.SHAPES",
+        "OrganizationRoleEnum": "organizations.models.Role",
+        "ImageQCStatusEnum": "datasets.models.QCStatus",
+        "AILabelTagEnum": "datasets.models.AILabelTag",
+    },
 }
 
 # ---------------------------------------------------------------------------
@@ -290,3 +296,6 @@ NUCLIO_LOCAL_FUNCTIONS = {
         "status": "ready",
     },
 }
+
+# Optional dotted path of the team's per-image prediction function.
+AI_LABEL_PROVIDER = env("AI_LABEL_PROVIDER", default="")

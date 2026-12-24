@@ -9,6 +9,8 @@ from datetime import timedelta
 from django.conf import settings
 from django.db import connections, transaction
 
+from organizations.access import manager_filter
+
 from datasets import repo
 from store import objects
 from store.db import as_uuid, new_id, now
@@ -122,18 +124,26 @@ def _get(rq_id: str) -> BackgroundRequest | None:
     return BackgroundRequest.objects.filter(pk=pk).first() if pk else None
 
 
+def _owned_requests(owner_id):
+    from django.db.models import Q
+
+    return BackgroundRequest.objects.filter(owner_id=owner_id).filter(
+        Q(task__isnull=True) | manager_filter(owner_id, "task__"),
+    )
+
+
 def get_request(owner_id: int, rq_id: str) -> dict | None:
     fail_lost_on_restart()
     fail_stale()
     pk = as_uuid(rq_id)
-    r = BackgroundRequest.objects.filter(pk=pk, owner_id=owner_id).first() if pk else None
+    r = _owned_requests(owner_id).filter(pk=pk).first() if pk else None
     return _doc(r) if r else None
 
 
 def list_requests(owner_id: int, limit: int = 50) -> list[dict]:
     fail_lost_on_restart()
     fail_stale()
-    return [_doc(r) for r in BackgroundRequest.objects.filter(owner_id=owner_id).order_by("-created_date")[:limit]]
+    return [_doc(r) for r in _owned_requests(owner_id).order_by("-created_date")[:limit]]
 
 
 def fail_stale() -> None:
@@ -175,7 +185,7 @@ def cancel_request(owner_id: int, rq_id: str) -> tuple[bool, dict | None]:
     next progress step and rolls back (an import writes nothing, an export keeps no ZIP).
     """
     pk = as_uuid(rq_id)
-    r = BackgroundRequest.objects.filter(pk=pk, owner_id=owner_id).first() if pk else None
+    r = _owned_requests(owner_id).filter(pk=pk).first() if pk else None
     if r is None:
         return False, None
     done = BackgroundRequest.objects.filter(pk=pk, status__in=[QUEUED, STARTED]).update(
@@ -238,7 +248,7 @@ def run_import(rq_id: str) -> None:
         task = repo.get_task(r.task_id)
         if task is None:
             raise LookupError("Task không còn tồn tại.")
-        if not repo.is_creator(task, r.owner_id):
+        if not repo.manages_task(task, r.owner_id):
             raise PermissionError("Chỉ người tạo task mới được import/export dữ liệu.")
         # A task may have received its initial images after this request was queued.
         if repo.count_images(task["_id"]):
@@ -346,7 +356,7 @@ def run_export(rq_id: str) -> None:
         task = repo.get_task(r.task_id)
         if task is None:
             raise LookupError("Task không còn tồn tại.")
-        if not repo.is_creator(task, r.owner_id):
+        if not repo.manages_task(task, r.owner_id):
             raise PermissionError("Chỉ người tạo task mới được import/export dữ liệu.")
         job = None
         if r.job_id:
@@ -376,4 +386,4 @@ def run_export(rq_id: str) -> None:
 
 
 def can_import(task: dict, user_id: int) -> bool:
-    return repo.is_creator(task, user_id)
+    return repo.manages_task(task, user_id)
