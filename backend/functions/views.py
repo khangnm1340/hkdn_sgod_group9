@@ -14,7 +14,7 @@ from django.http import HttpResponse
 from drf_spectacular.utils import extend_schema
 from PIL import Image, ImageOps
 from rest_framework import status
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -45,11 +45,11 @@ def _serialize_function(fn: NativeFunction) -> dict[str, Any]:
 
 
 class NativeFunctionsListCreateView(APIView):
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     @extend_schema(operation_id="functions_list")
     def get(self, request):
-        items = [_serialize_function(fn) for fn in NativeFunction.objects.all()]
+        items = [_serialize_function(fn) for fn in NativeFunction.objects.filter(owner=request.user)]
         return Response(items, status=status.HTTP_200_OK)
 
     @extend_schema(operation_id="functions_create")
@@ -80,6 +80,7 @@ class NativeFunctionsListCreateView(APIView):
                 return Response({"preview_image_base64": ["Invalid base64."]}, status=status.HTTP_400_BAD_REQUEST)
 
         fn = NativeFunction.objects.create(
+            owner=request.user,
             name=name,
             provider=provider,
             url=url,
@@ -93,12 +94,12 @@ class NativeFunctionsListCreateView(APIView):
 
 
 class NativeFunctionDetailView(APIView):
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     @extend_schema(operation_id="functions_retrieve")
     def get(self, request, function_id: str):
         try:
-            fn = NativeFunction.objects.get(id=function_id)
+            fn = NativeFunction.objects.get(id=function_id, owner=request.user)
         except NativeFunction.DoesNotExist:
             return Response({"detail": "Function not found."}, status=status.HTTP_404_NOT_FOUND)
         return Response(_serialize_function(fn), status=status.HTTP_200_OK)
@@ -106,7 +107,7 @@ class NativeFunctionDetailView(APIView):
     @extend_schema(operation_id="functions_destroy")
     def delete(self, request, function_id: str):
         try:
-            fn = NativeFunction.objects.get(id=function_id)
+            fn = NativeFunction.objects.get(id=function_id, owner=request.user)
         except NativeFunction.DoesNotExist:
             return Response({"detail": "Function not found."}, status=status.HTTP_404_NOT_FOUND)
         fn.delete()
@@ -114,12 +115,12 @@ class NativeFunctionDetailView(APIView):
 
 
 class NativeFunctionPreviewView(APIView):
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     @extend_schema(operation_id="functions_retrieve_preview")
     def get(self, request, function_id: str):
         try:
-            fn = NativeFunction.objects.get(id=function_id)
+            fn = NativeFunction.objects.get(id=function_id, owner=request.user)
         except NativeFunction.DoesNotExist:
             return Response({"detail": "Function not found."}, status=status.HTTP_404_NOT_FOUND)
         data = bytes(fn.preview_image) if fn.preview_image else _DEFAULT_PNG
@@ -187,12 +188,12 @@ def _normalize_external_response(payload: Any, default_kind: str) -> list[dict[s
 class NativeFunctionInvokeView(APIView):
     """Proxy image inference to an external Native Function URL (e.g. Hugging Face)."""
 
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     @extend_schema(operation_id="functions_invoke")
     def post(self, request, function_id: str):
         try:
-            fn = NativeFunction.objects.get(id=function_id)
+            fn = NativeFunction.objects.get(id=function_id, owner=request.user)
         except NativeFunction.DoesNotExist:
             return Response({"detail": "Function not found."}, status=status.HTTP_404_NOT_FOUND)
 
