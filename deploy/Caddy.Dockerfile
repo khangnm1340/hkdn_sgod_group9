@@ -1,5 +1,5 @@
 # Stage 1: build the React frontend (Vite) into frontend/dist
-FROM node:22-slim AS frontend
+FROM node:24-slim AS frontend
 WORKDIR /fe
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
