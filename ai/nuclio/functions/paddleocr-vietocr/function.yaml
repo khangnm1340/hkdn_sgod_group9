@@ -15,6 +15,9 @@ spec:
   runtime: python:3.10
   handler: main:handler
   eventTimeout: 60s
+  resources:
+    limits:
+      nvidia.com/gpu: 1
   build:
     directives:
       postCopy:

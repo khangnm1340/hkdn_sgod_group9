@@ -37,7 +37,7 @@ import {
 } from '../../api/jobs';
 import { getStoredTaskMode } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
-import { runOcrPipeline, runYoloFaceOnnx } from '@onnx/pipelines';
+import { runOcrPipeline, runPaddleDetTesseractOcr, runTesseractOcr, runYoloFaceOnnx } from '@onnx/pipelines';
 import { useAuth } from '../../lib/auth-context';
 import {
   getJobOrgMeta,
@@ -633,7 +633,11 @@ function AnnotatorEditorWorkspace({
       const res = isBrowser
         ? rawId === 'ocr'
           ? await runOcrPipeline(imageMeta.url)
-          : await runYoloFaceOnnx(imageMeta.url)
+          : rawId === 'paddle-tesseract'
+            ? await runPaddleDetTesseractOcr(imageMeta.url)
+            : rawId === 'tesseract'
+              ? await runTesseractOcr(imageMeta.url)
+              : await runYoloFaceOnnx(imageMeta.url)
         : isNative
           ? await invokeNativeFunctionApi(rawId, {
               imageId: imageMeta.id,
@@ -1424,6 +1428,12 @@ function AnnotatorEditorWorkspace({
                   YOLOv8n-face (Browser WebGPU/WASM)
                 </option>
                 <option value="browser:ocr">
+                  OCR Pipeline (ONNX: PaddleOCR)
+                </option>
+                <option value="browser:paddle-tesseract">
+                  OCR Hybrid (PaddleDet ONNX + Tesseract)
+                </option>
+                <option value="browser:tesseract">
                   OCR vie+eng (Browser WASM)
                 </option>
                 {lambdaModels.map((m) => (
