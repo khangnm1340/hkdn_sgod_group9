@@ -295,6 +295,15 @@ NUCLIO_LOCAL_FUNCTIONS = {
         "labels": [{"name": "face", "type": "rectangle"}],
         "status": "ready",
     },
+        "mineru-latex": {
+        "id": "mineru-latex",
+        "name": "MinerU 4.5 (Table & Math LaTeX OCR - ONNX)",
+        "kind": "ocr",
+        "framework": "mineru-onnx",
+        "description": "MinerU 4.5 ONNX pipeline for textbook layout, table, and math formula LaTeX recognition",
+        "labels": [{"name": "text", "type": "rectangle"}],
+        "status": "ready",
+    },
 }
 
 # Optional dotted path of the team's per-image prediction function.
