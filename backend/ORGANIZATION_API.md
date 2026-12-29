@@ -79,9 +79,9 @@ Job detail trả `qc_progress` theo bốn trạng thái `pending`, `accepted`, `
 
 ### Nối phần AI của nhóm
 
-Đặt `AI_LABEL_PROVIDER=your_module.predict` trong `.env` sau khi thêm module AI vào backend. Backend gọi cùng một hàm cho mọi ảnh của Task qua `predict(image_bytes, *, image_id, job_id, task_id)`. Hàm trả về danh sách dict theo định dạng ghi annotation hiện có, mỗi dict có thêm `confidence` từ 0 đến 1. Ví dụ `[{"kind":"face","bbox":[10,20,40,50],"confidence":0.97}]`. Danh sách `[]` có nghĩa là AI đã xử lý ảnh và không phát hiện đối tượng. Khi xử lý thất bại, hàm cần báo lỗi để ảnh tiếp tục ở trạng thái chờ.
+Mặc định `AI_LABEL_PROVIDER=datasets.nuclio_provider.predict`. Backend gọi Nuclio cho mọi ảnh của Task qua `predict(image_bytes, *, image_id, job_id, task_id)`. Nếu Task chỉ khai báo attribute `face` thì dùng `yolov8n-face`. Nếu chỉ khai báo `ocr` thì dùng `paddleocr-vietocr`. Task không giới hạn kind thì chạy cả hai model. Hàm trả về danh sách dict theo định dạng ghi annotation hiện có, mỗi dict có thêm `confidence` từ 0 đến 1. Ví dụ `[{"kind":"face","bbox":[10,20,40,50],"confidence":0.97}]`. Danh sách `[]` có nghĩa là AI đã xử lý ảnh và không phát hiện đối tượng. Khi xử lý thất bại, hàm cần báo lỗi để ảnh tiếp tục ở trạng thái chờ.
 
-Khi chưa đặt `AI_LABEL_PROVIDER`, Auto-Label trả `409`. Task vẫn dùng được theo luồng thủ công. Sau khi cấu hình provider, gọi API Auto-Label để kích hoạt hoặc thử lại ảnh đang chờ. Với Task đã chuyển sang AI, cũng có thể dùng `python manage.py run_ai_label <task_id>`. Cả hai cách thử lại chỉ xử lý ảnh chưa có tag.
+Có thể đổi provider trong `.env`. Nếu để trống `AI_LABEL_PROVIDER`, Auto-Label trả `409`. Task vẫn dùng được theo luồng thủ công. Sau khi cấu hình provider, gọi API Auto-Label để kích hoạt hoặc thử lại ảnh đang chờ. Với Task đã chuyển sang AI, cũng có thể dùng `python manage.py run_ai_label <task_id>`. Cả hai cách thử lại chỉ xử lý ảnh chưa có tag.
 
 ## Import và Export
 

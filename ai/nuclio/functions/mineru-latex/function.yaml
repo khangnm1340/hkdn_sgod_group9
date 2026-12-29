@@ -1,0 +1,36 @@
+metadata:
+  name: mineru-latex
+  namespace: nuclio
+  annotations:
+    name: MinerU 4.5 (Table & Math LaTeX OCR - ONNX)
+    type: ocr
+    framework: mineru-onnx
+    spec: |
+      [
+        { "id": 1, "name": "text", "type": "rectangle" }
+      ]
+
+spec:
+  description: MinerU 4.5 ONNX pipeline for textbook layout, table, and math formula LaTeX recognition
+  runtime: python:3.11
+  handler: main:handler
+  eventTimeout: 180s
+  build:
+    directives:
+      postCopy:
+        - kind: RUN
+          value: pip install --default-timeout=300 --no-cache-dir -r /opt/nuclio/requirements.txt
+        - kind: RUN
+          value: apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*
+  triggers:
+    myHttpTrigger:
+      maxWorkers: 1
+      kind: http
+      workerAvailabilityTimeoutMilliseconds: 10000
+      attributes:
+        maxRequestBodySize: 33554432 # 32MB
+  platform:
+    attributes:
+      restartPolicy:
+        name: always
+        maximumRetryCount: 3

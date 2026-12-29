@@ -37,11 +37,11 @@ services:
     # The repo does not commit migrations yet (see .gitignore), so they are created here and
     # kept in backend/*/migrations on the server. Remove makemigrations once they are committed.
     command: >
-      sh -c "python manage.py makemigrations accounts datasets annotations imports tasks --noinput &&
+      sh -c "python manage.py makemigrations accounts organizations datasets annotations imports tasks lambda_ai functions --noinput &&
       python manage.py migrate --noinput &&
       python manage.py collectstatic --noinput &&
       exec gunicorn config.wsgi:application --bind 0.0.0.0:8000
-      --workers 1 --threads 8 --timeout 300 --access-logfile -"
+      --workers 1 --threads 8 --timeout 600 --access-logfile -"
 
   caddy:
     build:

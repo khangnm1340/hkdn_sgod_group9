@@ -12,10 +12,18 @@ frontend/dist/
 .env
 .env.*
 !.env.example
+.ai-gateway.token
+deploy/ai-gateway.token
+deploy/models/ai-gateway.token
+
+# Local editor / agent files
+.claude/
+.cursor/
 
 # Django uploads and generated files
 backend/media/
 backend/staticfiles/
+backend/storage/
 migrations/
 
 # Editor
