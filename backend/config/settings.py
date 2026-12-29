@@ -156,15 +156,20 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+# Production: `collectstatic` copies admin / Swagger static files here.
+STATIC_ROOT = env("STATIC_ROOT", default=str(BASE_DIR / "staticfiles"))
 
 
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
+CORS_ALLOWED_ORIGINS = env.list(
+    "CORS_ALLOWED_ORIGINS",
+    default=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+)
 
 AUTH_USER_MODEL = "accounts.User"
 
@@ -203,10 +208,21 @@ SESSION_COOKIE_AGE = 60 * 60 * 24 * 7
 SESSION_SAVE_EVERY_REQUEST = True
 CSRF_COOKIE_HTTPONLY = False
 CSRF_COOKIE_SAMESITE = "Lax"
-CSRF_TRUSTED_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+CSRF_TRUSTED_ORIGINS = env.list(
+    "CSRF_TRUSTED_ORIGINS",
+    default=["http://localhost:5173", "http://127.0.0.1:5173"],
+)
 CORS_ALLOW_CREDENTIALS = True
 OPA_URL = env("OPA_URL", default=None)
 FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173")
+
+# Cloudflare Tunnel terminates HTTPS and forwards HTTP to this machine.
+# Django must trust X-Forwarded-Proto so session/CSRF cookies match https://ai-label.asia.
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    USE_X_FORWARDED_HOST = True
+    SESSION_COOKIE_SECURE = env.bool("SESSION_COOKIE_SECURE", default=True)
+    CSRF_COOKIE_SECURE = env.bool("CSRF_COOKIE_SECURE", default=True)
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "Label Space API",
@@ -260,7 +276,7 @@ from corsheaders.defaults import default_headers
 CORS_ALLOW_HEADERS = [*default_headers, "tus-resumable", "upload-length", "upload-offset", "upload-metadata"]
 
 # ---------------------------------------------------------------------------
-# File storage: a local folder (no MinIO / S3). The database only keeps paths.
+# File storage: a local folder, or an S3 bucket with STORAGE_BACKEND=s3. The database only keeps paths.
 #   storage/raw-images/<task_id>/<image_id>.jpg   ảnh gốc
 #   storage/raw-images/staging/<id>.zip              ZIP import tạm
 #   storage/raw-images/staging/uploads/<id>.upload   file đang tải lên từng phần
@@ -268,7 +284,16 @@ CORS_ALLOW_HEADERS = [*default_headers, "tus-resumable", "upload-length", "uploa
 #   storage/exports/<rq_id>.zip                      ZIP export (24 giờ)
 # ---------------------------------------------------------------------------
 STORAGE_DIR = env("STORAGE_DIR", default=str(BASE_DIR / "storage"))
-STORAGE_BACKEND = env("STORAGE_BACKEND", default="local")  # "memory" = in-process (tests)
+STORAGE_BACKEND = env("STORAGE_BACKEND", default="local")  # "local" | "s3" | "memory" (tests)
+# STORAGE_BACKEND=s3: files go to this bucket (AWS S3, Cloudflare R2, MinIO...). Staged import ZIPs and
+# chunked uploads stay in STORAGE_DIR (temporary). Leave S3_ENDPOINT_URL empty for AWS S3.
+S3_BUCKET = env("S3_BUCKET", default="")
+S3_PREFIX = env("S3_PREFIX", default="")
+S3_ENDPOINT_URL = env("S3_ENDPOINT_URL", default="")
+S3_REGION = env("S3_REGION", default="")
+S3_ACCESS_KEY_ID = env("S3_ACCESS_KEY_ID", default="")
+S3_SECRET_ACCESS_KEY = env("S3_SECRET_ACCESS_KEY", default="")
+S3_ADDRESSING_STYLE = env("S3_ADDRESSING_STYLE", default="auto")  # "path" for MinIO
 STORAGE_FOLDER_IMAGES = "raw-images"
 STORAGE_FOLDER_ANNOTATIONS = "annotations"
 STORAGE_FOLDER_EXPORTS = "exports"
@@ -276,6 +301,7 @@ STORAGE_FOLDER_EXPORTS = "exports"
 # Nuclio / AI Auto-Annotation
 NUCLIO_HOST = env("NUCLIO_HOST", default="http://127.0.0.1:8070")
 NUCLIO_FUNCTION_TIMEOUT = env.int("NUCLIO_FUNCTION_TIMEOUT", default=600)
+NUCLIO_AUTH_TOKEN = env("NUCLIO_AUTH_TOKEN", default="")
 NUCLIO_LOCAL_FUNCTIONS = {
     "paddleocr-vietocr": {
         "id": "paddleocr-vietocr",
@@ -295,7 +321,34 @@ NUCLIO_LOCAL_FUNCTIONS = {
         "labels": [{"name": "face", "type": "rectangle"}],
         "status": "ready",
     },
+    "easyocr": {
+        "id": "easyocr",
+        "name": "EasyOCR (Vietnamese + English)",
+        "kind": "ocr",
+        "framework": "easyocr-onnx",
+        "description": "EasyOCR ONNX → kind=ocr annotations (bbox, text_value, transcription)",
+        "labels": [{"name": "text", "type": "rectangle"}],
+        "status": "ready",
+    },
+    "latex-ocr": {
+        "id": "latex-ocr",
+        "name": "latex-ocr(pi2tex)",
+        "kind": "ocr",
+        "framework": "latex-ocr-onnx",
+        "description": "LaTeX-OCR ONNX → LaTeX string + annotation kind=ocr",
+        "labels": [{"name": "text", "type": "rectangle"}],
+        "status": "ready",
+    },
+    "mineru-latex": {
+        "id": "mineru-latex",
+        "name": "MinerU 4.5 (Table & Math LaTeX OCR - ONNX)",
+        "kind": "ocr",
+        "framework": "mineru-onnx",
+        "description": "MinerU 4.5 ONNX pipeline for textbook layout, table, and math formula LaTeX recognition",
+        "labels": [{"name": "text", "type": "rectangle"}],
+        "status": "ready",
+    },
 }
 
-# Optional dotted path of the team's per-image prediction function.
-AI_LABEL_PROVIDER = env("AI_LABEL_PROVIDER", default="")
+# Organization Auto-Label calls this per-image prediction function.
+AI_LABEL_PROVIDER = env("AI_LABEL_PROVIDER", default="datasets.nuclio_provider.predict")
