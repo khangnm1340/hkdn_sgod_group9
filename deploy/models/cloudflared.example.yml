@@ -1,0 +1,7 @@
+tunnel: autolabel
+credentials-file: /path/to/tunnel-credentials.json
+
+ingress:
+  - hostname: models.ai-label.asia
+    service: http://127.0.0.1:8090
+  - service: http_status:404
