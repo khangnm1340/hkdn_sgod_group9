@@ -33,6 +33,18 @@ class NuclioClient:
     ) -> None:
         self.host = (host or getattr(settings, "NUCLIO_HOST", "http://127.0.0.1:8070")).rstrip("/")
         self.timeout = int(timeout or getattr(settings, "NUCLIO_FUNCTION_TIMEOUT", 60))
+        self.auth_token = str(getattr(settings, "NUCLIO_AUTH_TOKEN", "") or "")
+
+    def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        headers = {"User-Agent": "LabelSpace-Backend/1.0"}
+        headers.update(extra or {})
+        if self.auth_token:
+            headers["Authorization"] = f"Bearer {self.auth_token}"
+        return headers
+
+    def _use_direct_function_ports(self) -> bool:
+        """Local dashboard invoke is broken, so this machine still calls function ports."""
+        return self.host in {"http://127.0.0.1:8070", "http://localhost:8070"}
 
     def _local_functions(self) -> list[dict[str, Any]]:
         local_map = getattr(settings, "NUCLIO_LOCAL_FUNCTIONS", {}) or {}
@@ -41,9 +53,9 @@ class NuclioClient:
     def list_functions(self) -> list[dict[str, Any]]:
         """List deployed Nuclio functions; fallback to NUCLIO_LOCAL_FUNCTIONS if offline."""
         url = f"{self.host}/api/functions"
-        req = urllib.request.Request(url, method="GET")
+        req = urllib.request.Request(url, headers=self._headers(), method="GET")
         try:
-            with urllib.request.urlopen(req, timeout=3) as resp:
+            with urllib.request.urlopen(req, timeout=15) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 if isinstance(data, dict):
                     items = []
@@ -61,7 +73,7 @@ class NuclioClient:
                             "labels": [],
                             "status": status.get("state", "ready"),
                         }
-                        if http_port:
+                        if http_port and self._use_direct_function_ports():
                             item["url"] = f"http://127.0.0.1:{http_port}"
                         items.append(item)
                     if items:
@@ -84,17 +96,18 @@ class NuclioClient:
     ) -> dict[str, Any]:
         """Invoke a Nuclio function with base64-encoded image bytes."""
         fn = self.get_function(func_id)
-        target_url = (fn or {}).get("url") or f"{self.host}/api/function_invocations"
+        direct_url = (fn or {}).get("url") if self._use_direct_function_ports() else None
+        target_url = direct_url or f"{self.host}/api/function_invocations"
 
         body_dict = {"image": base64.b64encode(image_bytes).decode("ascii")}
         if payload:
             body_dict.update(payload)
 
         data = json.dumps(body_dict).encode("utf-8")
-        headers = {
+        headers = self._headers({
             "Content-Type": "application/json",
             "x-nuclio-function-name": func_id,
-        }
+        })
         req = urllib.request.Request(target_url, data=data, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
