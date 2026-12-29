@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import urllib.error
 import urllib.request
 from typing import Any
 
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 
 class NuclioError(Exception):
@@ -33,7 +36,7 @@ class NuclioClient:
     ) -> None:
         self.host = (host or getattr(settings, "NUCLIO_HOST", "http://127.0.0.1:8070")).rstrip("/")
         self.timeout = int(timeout or getattr(settings, "NUCLIO_FUNCTION_TIMEOUT", 60))
-        self.auth_token = str(getattr(settings, "NUCLIO_AUTH_TOKEN", "") or "")
+        self.auth_token = str(getattr(settings, "NUCLIO_AUTH_TOKEN", "") or "").strip()
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         headers = {"User-Agent": "LabelSpace-Backend/1.0"}
@@ -78,8 +81,8 @@ class NuclioClient:
                         items.append(item)
                     if items:
                         return items
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Cannot list models from %s, showing the built-in list: %s", self.host, exc)
         return self._local_functions()
 
     def get_function(self, func_id: str) -> dict[str, Any] | None:
@@ -88,6 +91,21 @@ class NuclioClient:
                 return fn
         return None
 
+    @staticmethod
+    def _http_error(func_id: str, exc: urllib.error.HTTPError) -> NuclioError:
+        """Turn a gateway/Cloudflare status code into a message that names the cause."""
+        if exc.code in {504, 524}:  # 524: Cloudflare stops waiting after about 120 seconds
+            return NuclioTimeoutError(f"Nuclio function '{func_id}' timed out (HTTP {exc.code})")
+        reasons = {
+            401: "the model gateway rejected NUCLIO_AUTH_TOKEN",
+            404: "the function is not deployed or not ready on the model machine",
+            413: "the image is too large for the model gateway",
+            502: "the gateway cannot reach Nuclio on the model machine",
+            530: "the Cloudflare Tunnel on the model machine is offline",
+        }
+        reason = reasons.get(exc.code, str(exc.reason))
+        return NuclioConnectionError(f"Nuclio function '{func_id}' failed: {reason} (HTTP {exc.code})")
+
     def invoke_function(
         self,
         func_id: str,
@@ -95,8 +113,10 @@ class NuclioClient:
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Invoke a Nuclio function with base64-encoded image bytes."""
-        fn = self.get_function(func_id)
-        direct_url = (fn or {}).get("url") if self._use_direct_function_ports() else None
+        # Only the local dashboard needs a lookup (function port); the gateway resolves it itself.
+        direct_url = None
+        if self._use_direct_function_ports():
+            direct_url = (self.get_function(func_id) or {}).get("url")
         target_url = direct_url or f"{self.host}/api/function_invocations"
 
         body_dict = {"image": base64.b64encode(image_bytes).decode("ascii")}
@@ -114,6 +134,8 @@ class NuclioClient:
                 return json.loads(resp.read().decode("utf-8"))
         except TimeoutError as exc:
             raise NuclioTimeoutError(f"Nuclio function '{func_id}' timed out after {self.timeout}s") from exc
+        except urllib.error.HTTPError as exc:
+            raise self._http_error(func_id, exc) from exc
         except urllib.error.URLError as exc:
             if isinstance(exc.reason, TimeoutError):
                 raise NuclioTimeoutError(f"Nuclio function '{func_id}' timed out") from exc

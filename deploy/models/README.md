@@ -38,7 +38,16 @@ Backend trên Azure đặt:
 NUCLIO_HOST=https://models.ai-label.asia
 NUCLIO_AUTH_TOKEN=<token>
 AI_LABEL_PROVIDER=datasets.nuclio_provider.predict
-NUCLIO_FUNCTION_TIMEOUT=600
+NUCLIO_FUNCTION_TIMEOUT=110
+```
+
+Timeout để dưới 120 giây vì Cloudflare tự ngắt request quá lâu (lỗi 524).
+
+Kiểm tra kết nối từ Azure:
+
+```bash
+docker compose -f compose.prod.yaml up -d backend
+docker compose -f compose.prod.yaml exec backend python manage.py check_ai_gateway --invoke
 ```
 
 `cloudflared.example.yml` chỉ mở hostname model. Không đưa đường dẫn credentials của từng máy vào repo.

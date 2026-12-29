@@ -4,6 +4,7 @@ import base64
 import io
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from PIL import Image
 from rest_framework.test import APITestCase
 
@@ -17,6 +18,9 @@ def _png_base64() -> str:
 
 
 class LambdaFunctionsAPITests(APITestCase):
+    def setUp(self):
+        self.client.force_authenticate(get_user_model().objects.create_user(username="ai-user", email="ai@example.com"))
+
     def test_list_functions_fallback_to_local(self):
         resp = self.client.get("/api/lambda/functions")
         self.assertEqual(resp.status_code, 200)

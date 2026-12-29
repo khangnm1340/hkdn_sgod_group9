@@ -8,7 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from django.conf import settings
 from django.db import connections, transaction
 
-from datasets.repo import image_list
+from datasets.repo import get_task, image_list
+from datasets.workflow import assert_bulk_annotation_write
 from lambda_ai.adapters import normalize_to_sample_json, save_auto_annotations
 from lambda_ai.client import NuclioClient
 from lambda_ai.models import LambdaRequest
@@ -62,6 +63,7 @@ def _run_auto_annotation(request_id: str, user_id: int | None = None, in_thread:
 
     client = NuclioClient()
     store = get_store()
+    task = get_task(str(req.task_id)) or {}
     t_start = time.perf_counter()
 
     ram_samples: list[float] = []
@@ -93,7 +95,10 @@ def _run_auto_annotation(request_id: str, user_id: int | None = None, in_thread:
             )
             save_user_id = user_id or img.get("uploaded_by")
             if save_user_id:
-                save_auto_annotations(str(req.task_id), img, normalized, int(save_user_id), mode="replace")
+                with transaction.atomic():
+                    # Stop if the image was locked for QC, or the user lost the rights, during the run.
+                    assert_bulk_annotation_write(task, save_user_id, [img["_id"]])
+                    save_auto_annotations(str(req.task_id), img, normalized, int(save_user_id), mode="replace")
 
             all_results.extend(normalized)
 

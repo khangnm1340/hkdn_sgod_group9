@@ -18,9 +18,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from datasets.repo import get_image
 from functions.models import NativeFunction
-from lambda_ai.adapters import normalize_to_sample_json, save_auto_annotations
+from lambda_ai.access import image_for_user, save_image_annotations
+from lambda_ai.adapters import normalize_to_sample_json
 from store.objects import get_store, key_of
 
 # 1x1 transparent PNG fallback when a function has no custom preview image
@@ -209,11 +209,10 @@ class NativeFunctionInvokeView(APIView):
         width = 0
         height = 0
 
+        save_to_db = bool(request.data.get("save_to_db", False))
         image_id = request.data.get("image_id")
         if image_id:
-            image_doc = get_image(str(image_id))
-            if not image_doc:
-                return Response({"detail": f"Image '{image_id}' not found."}, status=status.HTTP_404_NOT_FOUND)
+            image_doc = image_for_user(request.user.id, image_id, write=save_to_db)
             try:
                 image_bytes = get_store().get(key_of(image_doc["storage"]))
             except FileNotFoundError:
@@ -288,11 +287,8 @@ class NativeFunctionInvokeView(APIView):
         raw_annotations = _normalize_external_response(payload, fn.kind)
         normalized = normalize_to_sample_json(raw_annotations, image_file_name, width, height)
 
-        save_to_db = bool(request.data.get("save_to_db", False))
         if save_to_db and image_doc is not None:
-            user_id = getattr(request.user, "id", None) or image_doc.get("uploaded_by")
-            if user_id:
-                save_auto_annotations(str(image_doc["task_id"]), image_doc, normalized, int(user_id), mode="replace")
+            save_image_annotations(request.user.id, image_doc, normalized)
 
         return Response(
             {
