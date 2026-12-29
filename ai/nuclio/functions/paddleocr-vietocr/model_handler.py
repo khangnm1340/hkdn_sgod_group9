@@ -85,18 +85,26 @@ class ModelHandler:
     def _build_detector() -> Any:
         from paddleocr import PaddleOCR
 
-        return PaddleOCR(
-            lang="vi",
-            enable_mkldnn=False,
-            use_doc_orientation_classify=False,
-            use_doc_unwarping=False,
-            use_textline_orientation=False,
-            text_det_thresh=0.25,
-            text_det_box_thresh=0.45,
-            text_det_unclip_ratio=1.4,
-            text_det_limit_side_len=1280,
-            text_det_limit_type="max",
-        )
+        detector_kwargs: dict[str, Any] = {
+            "lang": "vi",
+            "enable_mkldnn": False,
+            "use_doc_orientation_classify": False,
+            "use_doc_unwarping": False,
+            "use_textline_orientation": False,
+            "text_det_thresh": 0.25,
+            "text_det_box_thresh": 0.45,
+            "text_det_unclip_ratio": 1.4,
+            "text_det_limit_side_len": 1280,
+            "text_det_limit_type": "max",
+        }
+        try:
+            import paddle
+
+            if paddle.is_compiled_with_cuda() and paddle.device.cuda.device_count() > 0:
+                detector_kwargs["device"] = "gpu:0"
+        except Exception:
+            pass
+        return PaddleOCR(**detector_kwargs)
 
     @staticmethod
     def _build_recognizer() -> Any:
