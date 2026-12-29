@@ -52,7 +52,7 @@ def normalize_to_sample_json(
         if kind not in Kind.values:
             kind = Kind.OCR
 
-        shape = str(item.get("shape", RECTANGLE)).lower()
+        shape = str(item.get("shape") or item.get("shape_type") or RECTANGLE).lower()
         if shape not in (RECTANGLE, POLYGON):
             shape = RECTANGLE
 
