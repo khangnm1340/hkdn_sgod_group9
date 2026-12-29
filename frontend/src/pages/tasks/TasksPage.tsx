@@ -286,7 +286,17 @@ export function TasksPage() {
                       className="task-card__btn task-card__btn--dashboard"
                       onClick={() => setAutoAnnotateTask(task)}
                     >
-                      Auto-Label
+                      Auto Annotate
+                    </button>
+                  ) : null}
+                  {task.can_manage && canManage && activeOrg ? (
+                    <button
+                      type="button"
+                      className="task-card__btn task-card__btn--dashboard"
+                      disabled={autoLabelingTaskId === task.id}
+                      onClick={() => void handleAutoLabel(task)}
+                    >
+                      {autoLabelingTaskId === task.id ? 'Auto-Labeling...' : 'Auto-Label'}
                     </button>
                   ) : null}
                 </div>
