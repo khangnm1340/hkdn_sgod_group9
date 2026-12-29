@@ -77,13 +77,7 @@ urlpatterns = [
     path("api/v1/server/", include(server_urlpatterns)),
 
     # Upload Local Image, Next, Previous, Jump
-    path("api/v1/", include("tasks.urls"))    ,
-
-    # Nuclio AI Lambda API 
-    path("api/lambda/", include("lambda_ai.urls")),
-
-    # Native Functions API 
-    path("api/functions/", include("functions.urls")),
+    path("api/v1/", include("tasks.urls")),
 
     # OpenAPI Schema
     path(

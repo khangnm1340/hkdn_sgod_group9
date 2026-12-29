@@ -17,7 +17,6 @@ import {
   type BackendTask,
 } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
-import { AutoAnnotateModal } from './AutoAnnotateModal';
 import { useOrg } from '../../lib/org-context';
 import { canManageTasksAndJobs } from '../../lib/org-store';
 import { CreateTaskModal, type NewTaskInput } from './CreateTaskModal';
@@ -42,7 +41,6 @@ export function TasksPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [autoLabelingTaskId, setAutoLabelingTaskId] = useState<string | null>(null);
   const [exportingTaskId, setExportingTaskId] = useState<string | null>(null);
-  const [autoAnnotateTask, setAutoAnnotateTask] = useState<BackendTask | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
 
   const { data: tasks = [], isLoading, error } = useQuery({
@@ -284,19 +282,10 @@ export function TasksPage() {
                     <button
                       type="button"
                       className="task-card__btn task-card__btn--dashboard"
-                      onClick={() => setAutoAnnotateTask(task)}
-                    >
-                      Auto Annotate
-                    </button>
-                  ) : null}
-                  {task.can_manage && canManage && activeOrg ? (
-                    <button
-                      type="button"
-                      className="task-card__btn task-card__btn--dashboard"
                       disabled={autoLabelingTaskId === task.id}
                       onClick={() => void handleAutoLabel(task)}
                     >
-                      {autoLabelingTaskId === task.id ? 'Auto-Labeling...' : 'Auto-Label'}
+                      {autoLabelingTaskId === task.id ? 'Running AI...' : 'Auto-Label'}
                     </button>
                   ) : null}
                 </div>
@@ -310,17 +299,6 @@ export function TasksPage() {
         <CreateTaskModal
           onClose={() => setIsCreateOpen(false)}
           onCreate={handleCreateTask}
-        />
-      ) : null}
-
-      {autoAnnotateTask ? (
-        <AutoAnnotateModal
-          taskId={autoAnnotateTask.id}
-          taskName={autoAnnotateTask.name}
-          onClose={() => setAutoAnnotateTask(null)}
-          onCompleted={() => {
-            void queryClient.invalidateQueries({ queryKey: ['tasks'] });
-          }}
         />
       ) : null}
     </section>

@@ -52,10 +52,6 @@ DATABASES = {
 # Application definition
 
 INSTALLED_APPS = [
-
-    "lambda_ai",
-    "functions",
-
     # Django
     "django.contrib.admin",
     "django.contrib.auth",
@@ -209,13 +205,12 @@ CSRF_TRUSTED_ORIGINS = env.list(
     "CSRF_TRUSTED_ORIGINS",
     default=["http://localhost:5173", "http://127.0.0.1:5173"],
 )
-# Production behind HTTPS (Caddy hoặc Cloudflare Tunnel): gửi cookie qua HTTPS
-# và tin header X-Forwarded-Proto. Mặc định tắt để `runserver` local vẫn chạy được.
+# Production behind HTTPS (Caddy): send cookies over HTTPS only and trust the proxy's
+# X-Forwarded-Proto header. Both default to off, so local `runserver` works as before.
 SESSION_COOKIE_SECURE = env.bool("SESSION_COOKIE_SECURE", default=False)
 CSRF_COOKIE_SECURE = env.bool("CSRF_COOKIE_SECURE", default=False)
 if env.bool("TRUST_PROXY_HTTPS", default=False):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-    USE_X_FORWARDED_HOST = True
 CORS_ALLOW_CREDENTIALS = True
 OPA_URL = env("OPA_URL", default=None)
 FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173")
@@ -294,57 +289,5 @@ STORAGE_FOLDER_IMAGES = "raw-images"
 STORAGE_FOLDER_ANNOTATIONS = "annotations"
 STORAGE_FOLDER_EXPORTS = "exports"
 
-# Nuclio / AI Auto-Annotation
-NUCLIO_HOST = env("NUCLIO_HOST", default="http://127.0.0.1:8070")
-NUCLIO_FUNCTION_TIMEOUT = env.int("NUCLIO_FUNCTION_TIMEOUT", default=600)
-NUCLIO_AUTH_TOKEN = env("NUCLIO_AUTH_TOKEN", default="")
-NUCLIO_LOCAL_FUNCTIONS = {
-    "paddleocr-vietocr": {
-        "id": "paddleocr-vietocr",
-        "name": "PaddleOCR + VietOCR (Vietnamese OCR)",
-        "kind": "ocr",
-        "framework": "paddleocr+vietocr",
-        "description": "PP-OCRv4 text detection + VietOCR vgg_transformer Vietnamese recognition",
-        "labels": [{"name": "text", "type": "rectangle"}],
-        "status": "ready",
-    },
-    "yolov8n-face": {
-        "id": "yolov8n-face",
-        "name": "YOLOv8n-face (Face Detection)",
-        "kind": "face",
-        "framework": "ultralytics",
-        "description": "YOLOv8n face detection using arnabdhar/YOLOv8-Face-Detection",
-        "labels": [{"name": "face", "type": "rectangle"}],
-        "status": "ready",
-    },
-    "easyocr": {
-        "id": "easyocr",
-        "name": "EasyOCR (Vietnamese + English)",
-        "kind": "ocr",
-        "framework": "easyocr-onnx",
-        "description": "EasyOCR ONNX → kind=ocr annotations (bbox, text_value, transcription)",
-        "labels": [{"name": "text", "type": "rectangle"}],
-        "status": "ready",
-    },
-    "latex-ocr": {
-        "id": "latex-ocr",
-        "name": "latex-ocr(pi2tex)",
-        "kind": "ocr",
-        "framework": "latex-ocr-onnx",
-        "description": "LaTeX-OCR ONNX → LaTeX string + annotation kind=ocr",
-        "labels": [{"name": "text", "type": "rectangle"}],
-        "status": "ready",
-    },
-    "mineru-latex": {
-        "id": "mineru-latex",
-        "name": "MinerU 4.5 (Table & Math LaTeX OCR - ONNX)",
-        "kind": "ocr",
-        "framework": "mineru-onnx",
-        "description": "MinerU 4.5 ONNX pipeline for textbook layout, table, and math formula LaTeX recognition",
-        "labels": [{"name": "text", "type": "rectangle"}],
-        "status": "ready",
-    },
-}
-
-# Organization Auto-Label calls this per-image prediction function.
-AI_LABEL_PROVIDER = env("AI_LABEL_PROVIDER", default="datasets.nuclio_provider.predict")
+# Optional dotted path of the team's per-image prediction function.
+AI_LABEL_PROVIDER = env("AI_LABEL_PROVIDER", default="")
