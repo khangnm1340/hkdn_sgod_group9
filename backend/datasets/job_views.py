@@ -282,8 +282,6 @@ class JobExportView(APIView):
                    parameters=[OpenApiParameter("include_images", bool, required=False)])
     def get(self, request, job_id):
         job, task = _member_job(request.user, job_id)
-        if not repo.manages_task(task, request.user.id):
-            return _error(403, "permission_denied", "Only managers can export this job.")
         return export_response(request, task, job)
 
 

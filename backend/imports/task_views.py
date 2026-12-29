@@ -367,11 +367,12 @@ class TaskDatasetDownloadView(APIView):
                    400: OpenApiTypes.OBJECT, 410: OpenApiTypes.OBJECT},
     )
     def get(self, request, task_id):
-        member_task(request.user, task_id)
         doc = rq.get_request(request.user.id, request.query_params.get("rq_id", ""))
-        if doc is None or doc["operation"].get("task_id") != str(task_id) \
+        if doc is None or doc["operation"]["task_id"] != str(task_id) \
                 or doc["operation"]["type"] != rq.EXPORT_DATASET:
             raise Http404
+        if doc["operation"]["target"] != "job":
+            member_task(request.user, task_id)
         if doc["status"] != rq.FINISHED or not doc.get("result_key"):
             return _error(400, "not_ready", "Export chưa hoàn tất.")
         try:
@@ -430,10 +431,8 @@ class JobDatasetExportView(APIView):
     def post(self, request, job_id):
         found = repo.job_for(request.user.id, job_id)
         if found is None:
-            return _error(404, "job_not_found", f"Không tìm thấy job {job_id} (hoặc bạn không phải người tạo task của job).")
+            return _error(404, "job_not_found", f"Không tìm thấy job {job_id}.")
         job, task = found
-        if not repo.manages_task(task, request.user.id):
-            return _error(403, "permission_denied", "Only managers can export this job.")
         fmt = request.query_params.get("format") or FMT_LABEL_SPACE
         if fmt not in EXPORT_FORMATS:
             return _error(405, "format_not_available", f'Format "{fmt}" không được hỗ trợ để export.')

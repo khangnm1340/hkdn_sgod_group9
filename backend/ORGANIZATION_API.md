@@ -85,7 +85,7 @@ Có thể đổi provider trong `.env`. Nếu để trống `AI_LABEL_PROVIDER`,
 
 ## Import và Export
 
-Các endpoint ZIP và annotation import/export của bản merge vẫn dùng định dạng, thuộc tính và luồng `rq_id` như trước. Owner/Supervisor của đúng Organization thực hiện import hoặc export theo phạm vi Task/Job. Worker truy cập ảnh của Job qua API editor. Nếu một lần import annotation đụng vào ảnh bị khóa, toàn bộ thao tác trả `409` trước khi ghi dữ liệu. Đặc biệt, chế độ `replace` áp dụng cho toàn bộ phạm vi đã chọn.
+Các endpoint ZIP và annotation import/export của bản merge vẫn dùng định dạng, thuộc tính và luồng `rq_id` như trước. Owner/Supervisor của đúng Organization thực hiện import hoặc export theo phạm vi Task/Job. Worker truy cập ảnh của Job qua API editor và được export Job đang được giao. Nếu một lần import annotation đụng vào ảnh bị khóa, toàn bộ thao tác trả `409` trước khi ghi dữ liệu. Đặc biệt, chế độ `replace` áp dụng cho toàn bộ phạm vi đã chọn.
 
 Import ZIP ghi cảnh báo và bỏ qua ảnh hỏng hoặc tệp thừa. Nếu sau khi lọc không còn ảnh JPG/PNG hợp lệ, import báo `no_images`. Chọn sai định dạng annotation vẫn báo `wrong_format`.
 

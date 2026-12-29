@@ -125,10 +125,12 @@ def _get(rq_id: str) -> BackgroundRequest | None:
 
 
 def _owned_requests(owner_id):
-    from django.db.models import Q
+    from django.db.models import OuterRef, Q
 
+    visible_job_ids = repo.visible_jobs(owner_id).filter(task_id=OuterRef("task_id")).values("pk")
+    job_exports = Q(op_type=EXPORT_DATASET, target="job", job_id__in=visible_job_ids)
     return BackgroundRequest.objects.filter(owner_id=owner_id).filter(
-        Q(task__isnull=True) | manager_filter(owner_id, "task__"),
+        Q(task__isnull=True) | manager_filter(owner_id, "task__") | job_exports,
     )
 
 
@@ -356,13 +358,14 @@ def run_export(rq_id: str) -> None:
         task = repo.get_task(r.task_id)
         if task is None:
             raise LookupError("Task không còn tồn tại.")
-        if not repo.manages_task(task, r.owner_id):
-            raise PermissionError("Chỉ người tạo task mới được import/export dữ liệu.")
         job = None
-        if r.job_id:
-            job = repo.get_job(r.job_id)
-            if job is None or job["task_id"] != task["_id"]:
-                raise LookupError("Job không còn tồn tại.")
+        if r.target == "job":
+            found = repo.job_for(r.owner_id, r.job_id)
+            if found is None or found[1]["_id"] != task["_id"]:
+                raise PermissionError("Bạn không có quyền export job này.")
+            job, _ = found
+        elif not repo.manages_task(task, r.owner_id):
+            raise PermissionError("Bạn không có quyền export toàn bộ task này.")
         try:
             fh = services.export_archive(task, r.format, bool(r.save_images),
                                          progress=_progress_setter(rq_id, 0.05, 0.9), job=job)
