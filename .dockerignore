@@ -1,0 +1,12 @@
+# Build context of deploy/Caddy.Dockerfile is the repo root: keep it small.
+.git
+.env
+.env.*
+**/node_modules
+frontend/dist
+backend/.venv
+backend/storage
+backend/staticfiles
+backend/media
+**/__pycache__
+**/*.pyc

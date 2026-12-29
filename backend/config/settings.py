@@ -156,7 +156,7 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
-# Production: `collectstatic` copies admin / Swagger static files here.
+# Production: `collectstatic` copies admin / Swagger static files here; Caddy serves /static/ from it.
 STATIC_ROOT = env("STATIC_ROOT", default=str(BASE_DIR / "staticfiles"))
 
 
@@ -165,10 +165,7 @@ MEDIA_ROOT = BASE_DIR / "media"
 
 CORS_ALLOWED_ORIGINS = env.list(
     "CORS_ALLOWED_ORIGINS",
-    default=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    default=["http://localhost:5173", "http://127.0.0.1:5173"],
 )
 
 AUTH_USER_MODEL = "accounts.User"
@@ -212,17 +209,16 @@ CSRF_TRUSTED_ORIGINS = env.list(
     "CSRF_TRUSTED_ORIGINS",
     default=["http://localhost:5173", "http://127.0.0.1:5173"],
 )
+# Production behind HTTPS (Caddy hoặc Cloudflare Tunnel): gửi cookie qua HTTPS
+# và tin header X-Forwarded-Proto. Mặc định tắt để `runserver` local vẫn chạy được.
+SESSION_COOKIE_SECURE = env.bool("SESSION_COOKIE_SECURE", default=False)
+CSRF_COOKIE_SECURE = env.bool("CSRF_COOKIE_SECURE", default=False)
+if env.bool("TRUST_PROXY_HTTPS", default=False):
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    USE_X_FORWARDED_HOST = True
 CORS_ALLOW_CREDENTIALS = True
 OPA_URL = env("OPA_URL", default=None)
 FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173")
-
-# Cloudflare Tunnel terminates HTTPS and forwards HTTP to this machine.
-# Django must trust X-Forwarded-Proto so session/CSRF cookies match https://ai-label.asia.
-if not DEBUG:
-    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-    USE_X_FORWARDED_HOST = True
-    SESSION_COOKIE_SECURE = env.bool("SESSION_COOKIE_SECURE", default=True)
-    CSRF_COOKIE_SECURE = env.bool("CSRF_COOKIE_SECURE", default=True)
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "Label Space API",
