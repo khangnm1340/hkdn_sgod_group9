@@ -267,7 +267,7 @@ from corsheaders.defaults import default_headers
 CORS_ALLOW_HEADERS = [*default_headers, "tus-resumable", "upload-length", "upload-offset", "upload-metadata"]
 
 # ---------------------------------------------------------------------------
-# File storage: a local folder (no MinIO / S3). The database only keeps paths.
+# File storage: a local folder, or an S3 bucket with STORAGE_BACKEND=s3. The database only keeps paths.
 #   storage/raw-images/<task_id>/<image_id>.jpg   ảnh gốc
 #   storage/raw-images/staging/<id>.zip              ZIP import tạm
 #   storage/raw-images/staging/uploads/<id>.upload   file đang tải lên từng phần
@@ -275,7 +275,16 @@ CORS_ALLOW_HEADERS = [*default_headers, "tus-resumable", "upload-length", "uploa
 #   storage/exports/<rq_id>.zip                      ZIP export (24 giờ)
 # ---------------------------------------------------------------------------
 STORAGE_DIR = env("STORAGE_DIR", default=str(BASE_DIR / "storage"))
-STORAGE_BACKEND = env("STORAGE_BACKEND", default="local")  # "memory" = in-process (tests)
+STORAGE_BACKEND = env("STORAGE_BACKEND", default="local")  # "local" | "s3" | "memory" (tests)
+# STORAGE_BACKEND=s3: files go to this bucket (AWS S3, Cloudflare R2, MinIO...). Staged import ZIPs and
+# chunked uploads stay in STORAGE_DIR (temporary). Leave S3_ENDPOINT_URL empty for AWS S3.
+S3_BUCKET = env("S3_BUCKET", default="")
+S3_PREFIX = env("S3_PREFIX", default="")
+S3_ENDPOINT_URL = env("S3_ENDPOINT_URL", default="")
+S3_REGION = env("S3_REGION", default="")
+S3_ACCESS_KEY_ID = env("S3_ACCESS_KEY_ID", default="")
+S3_SECRET_ACCESS_KEY = env("S3_SECRET_ACCESS_KEY", default="")
+S3_ADDRESSING_STYLE = env("S3_ADDRESSING_STYLE", default="auto")  # "path" for MinIO
 STORAGE_FOLDER_IMAGES = "raw-images"
 STORAGE_FOLDER_ANNOTATIONS = "annotations"
 STORAGE_FOLDER_EXPORTS = "exports"
