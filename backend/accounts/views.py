@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import ensure_csrf_cookie
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import generics, permissions
 
@@ -15,6 +17,7 @@ from .serializers import UserSelfSerializer, UserUpdateSerializer
         401: OpenApiResponse(description="Chưa xác thực"),
     },
 )
+@method_decorator(ensure_csrf_cookie, name="dispatch")
 class UserSelfView(generics.RetrieveUpdateAPIView):
     """
     Xem và cập nhật thông tin hồ sơ của chính người dùng hiện tại (Bootstrap Check).
