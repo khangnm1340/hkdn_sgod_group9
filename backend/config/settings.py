@@ -53,7 +53,7 @@ DATABASES = {
 
 INSTALLED_APPS = [
 
-    "lambda_ai", 
+    "lambda_ai",
     "functions",
 
     # Django
