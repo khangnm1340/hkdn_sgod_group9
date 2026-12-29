@@ -20,3 +20,8 @@ nuctl deploy yolov8n-face \
   --platform local
 
 echo "Done. Check status with: nuctl get function --platform local"
+
+nuctl deploy mineru-latex \
+  --path "$SCRIPT_DIR/functions/mineru-latex" \
+  --project-name default \
+  --platform local
