@@ -66,7 +66,10 @@ def job_json(job, task, user_id, progress, users) -> dict:
     return {
         "id": job["_id"], "seq": job["seq"],
         "task_id": task["_id"],
-        "task": {"id": task["_id"], "name": task["name"]},
+        "task": {
+            "id": task["_id"], "name": task["name"],
+            "annotation_color": task.get("annotation_color"),
+        },
         "created_by": users.get(job["created_by"]),  # người tạo job
         "status": job["status"], "quantity": job["quantity"],
         **({
@@ -282,8 +285,6 @@ class JobExportView(APIView):
                    parameters=[OpenApiParameter("include_images", bool, required=False)])
     def get(self, request, job_id):
         job, task = _member_job(request.user, job_id)
-        if not repo.manages_task(task, request.user.id):
-            return _error(403, "permission_denied", "Only managers can export this job.")
         return export_response(request, task, job)
 
 

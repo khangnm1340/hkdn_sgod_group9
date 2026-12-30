@@ -3235,6 +3235,12 @@ components:
           maxLength: 150
         description:
           type: string
+        annotation_color:
+          type: string
+          maxLength: 7
+          nullable: true
+          pattern: ^#[0-9A-Fa-f]{6}$
+          description: 'Màu khung annotation của task, dạng #RRGGBB.'
         segment_size:
           type: integer
           maximum: 100

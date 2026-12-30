@@ -87,6 +87,7 @@ def task_json(
         "organization_id": d.get("organization_id"),
         "attributes": d.get("attributes", {}),
         "segment_size": d.get("segment_size"),
+        "annotation_color": d.get("annotation_color"),
         "created_by": d["created_by"],
         "created_by_user": users.get(d["created_by"]),
         "created_at": d["created_at"],

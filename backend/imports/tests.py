@@ -581,9 +581,11 @@ class CreateTaskFlowTests(TaskMaker, ImportExportBase):
             with self.subTest(import_zip=import_zip):
                 response = self.client.post(reverse("task-list"), {
                     "name": f"Auto split {import_zip}", "segment_size": 2,
+                    "annotation_color": "#12AB34",
                 }, format="json")
                 self.assertEqual(response.status_code, 201, response.content)
                 self.assertEqual(response.json()["segment_size"], 2)
+                self.assertEqual(response.json()["annotation_color"], "#12AB34")
                 task = SimpleNamespace(id=response.json()["id"])
                 files = {f"{i}.png": png_bytes() for i in range(5)}
                 if import_zip:
@@ -600,6 +602,9 @@ class CreateTaskFlowTests(TaskMaker, ImportExportBase):
                 self.assertEqual(list(Image.objects.filter(task_id=task.id).order_by("order").values_list(
                     "job__seq", flat=True)), [1, 1, 2, 2, 3])
                 detail = self.client.get(reverse("task-detail", args=[task.id])).json()
+                self.assertEqual(detail["annotation_color"], "#12AB34")
+                job_detail = self.client.get(reverse("job-detail", args=[jobs.first().id])).json()
+                self.assertEqual(job_detail["task"]["annotation_color"], "#12AB34")
                 self.assertEqual((detail["segment_size"], detail["job_count"], detail["unassigned_count"]), (2, 3, 0))
 
     def test_task_rejects_invalid_segment_size(self):
@@ -609,6 +614,13 @@ class CreateTaskFlowTests(TaskMaker, ImportExportBase):
             }, format="json")
             self.assertEqual(response.status_code, 400, response.content)
         self.assertFalse(Task.objects.filter(name="Invalid segment").exists())
+
+    def test_task_rejects_invalid_annotation_color(self):
+        response = self.client.post(reverse("task-list"), {
+            "name": "Invalid color", "annotation_color": "rgb(1, 2, 3)",
+        }, format="json")
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertFalse(Task.objects.filter(name="Invalid color").exists())
 
     def upload_loose(self, task, files):
         return self.client.post(reverse("task-dataset-import", args=[task.id]), {"files": files}, format="multipart")

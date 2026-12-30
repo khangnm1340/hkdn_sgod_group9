@@ -436,7 +436,8 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
               <div className="task-modal__color-anchor">
                 <button
                   type="button"
-                  aria-label="Select label color"
+                  aria-label="Select annotation frame color"
+                  title="Annotation frame color"
                   aria-expanded={pickerOpen}
                   className="task-modal__color-btn"
                   onClick={() => {
@@ -450,12 +451,13 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
                     style={{ backgroundColor: labelColor }}
                   />
                   <Pipette size={15} aria-hidden="true" />
+                  <span>Frame color</span>
                 </button>
 
                 {pickerOpen ? (
-                  <div className="color-popover" role="dialog" aria-label="Select color">
+                  <div className="color-popover" role="dialog" aria-label="Select annotation frame color">
                     <div className="color-popover__header">
-                      <span className="color-popover__title">Select color</span>
+                      <span className="color-popover__title">Annotation frame color</span>
                       <button
                         type="button"
                         aria-label="Close color picker"
