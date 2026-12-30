@@ -21,6 +21,7 @@ import {
   type LambdaInvokeResponse,
   type NativeFunction,
 } from '../../api/ai';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { getApiErrorMessage } from '../../lib/api-client';
 import '../tasks/TasksPage.css';
 
@@ -81,15 +82,23 @@ export function ModelsPage() {
     );
   }, [nativeFunctions, searchQuery]);
 
-  const handleDeleteNative = async (fn: NativeFunction) => {
-    if (!window.confirm(`Delete function "${fn.name}"?`)) return;
+  const [deleteTargetNative, setDeleteTargetNative] = useState<NativeFunction | null>(null);
+  const [isDeletingNative, setIsDeletingNative] = useState(false);
+
+  const handleConfirmDeleteNative = async () => {
+    if (!deleteTargetNative || isDeletingNative) return;
+    const target = deleteTargetNative;
+    setIsDeletingNative(true);
     setFeedback(null);
     try {
-      await deleteNativeFunctionApi(fn.id);
+      await deleteNativeFunctionApi(target.id);
       await queryClient.invalidateQueries({ queryKey: ['native-functions'] });
-      setFeedback({ tone: 'info', text: `Deleted function "${fn.name}".` });
+      setDeleteTargetNative(null);
+      setFeedback({ tone: 'info', text: `Deleted function "${target.name}".` });
     } catch (err) {
       setFeedback({ tone: 'error', text: getApiErrorMessage(err, 'Failed to delete function.') });
+    } finally {
+      setIsDeletingNative(false);
     }
   };
 
@@ -357,7 +366,7 @@ export function ModelsPage() {
                   type="button"
                   aria-label={`Delete ${fn.name}`}
                   className="task-card__delete-btn"
-                  onClick={() => void handleDeleteNative(fn)}
+                  onClick={() => setDeleteTargetNative(fn)}
                 >
                   <Trash2 size={20} strokeWidth={1.8} aria-hidden="true" />
                 </button>
@@ -466,6 +475,21 @@ export function ModelsPage() {
       {detailTarget ? (
         <ModelDetailModal target={detailTarget} onClose={() => setDetailTarget(null)} />
       ) : null}
+      <ConfirmDialog
+        open={Boolean(deleteTargetNative)}
+        title="Delete Function"
+        message={
+          deleteTargetNative ? (
+            <>
+              Are you sure you want to delete{' '}
+              <strong style={{ color: '#0f172a' }}>{deleteTargetNative.name}</strong>?
+            </>
+          ) : null
+        }
+        isLoading={isDeletingNative}
+        onCancel={() => setDeleteTargetNative(null)}
+        onConfirm={() => void handleConfirmDeleteNative()}
+      />
     </section>
   );
 }

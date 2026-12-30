@@ -16,6 +16,7 @@ import {
   type BackendTask,
 } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { AutoAnnotateModal } from './AutoAnnotateModal';
 import { useOrg } from '../../lib/org-context';
 import { canManageTasksAndJobs } from '../../lib/org-store';
@@ -42,6 +43,8 @@ export function TasksPage() {
   const [autoLabelingTaskId, setAutoLabelingTaskId] = useState<string | null>(null);
   const [exportingTaskId, setExportingTaskId] = useState<string | null>(null);
   const [autoAnnotateTask, setAutoAnnotateTask] = useState<BackendTask | null>(null);
+  const [deleteTargetTask, setDeleteTargetTask] = useState<BackendTask | null>(null);
+  const [isDeletingTask, setIsDeletingTask] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
 
   const { data: tasks = [], isLoading, error } = useQuery({
@@ -99,18 +102,23 @@ export function TasksPage() {
     ]);
   };
 
-  const handleDeleteTask = async (task: BackendTask) => {
-    if (!window.confirm(`Delete task "${task.name}"?`)) return;
+  const handleConfirmDeleteTask = async () => {
+    if (!deleteTargetTask || isDeletingTask) return;
+    const target = deleteTargetTask;
+    setIsDeletingTask(true);
     setFeedback(null);
     try {
-      await deleteTaskApi(task.id);
+      await deleteTaskApi(target.id);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['tasks'] }),
         queryClient.invalidateQueries({ queryKey: ['jobs'] }),
       ]);
-      setFeedback({ tone: 'info', text: `Deleted task "${task.name}".` });
+      setDeleteTargetTask(null);
+      setFeedback({ tone: 'info', text: `Deleted task "${target.name}".` });
     } catch (err) {
       setFeedback({ tone: 'error', text: getApiErrorMessage(err, 'Failed to delete task.') });
+    } finally {
+      setIsDeletingTask(false);
     }
   };
 
@@ -252,7 +260,7 @@ export function TasksPage() {
                       type="button"
                       aria-label={`Delete ${task.name}`}
                       className="task-card__delete-btn"
-                      onClick={() => void handleDeleteTask(task)}
+                      onClick={() => setDeleteTargetTask(task)}
                     >
                       <Trash2 size={20} strokeWidth={1.8} aria-hidden="true" />
                     </button>
@@ -321,6 +329,23 @@ export function TasksPage() {
           }}
         />
       ) : null}
+
+      <ConfirmDialog
+        open={Boolean(deleteTargetTask)}
+        title="Delete Task"
+        message={
+          deleteTargetTask ? (
+            <>
+              Are you sure you want to delete{' '}
+              <strong style={{ color: '#0f172a' }}>{deleteTargetTask.name}</strong> and all of its
+              jobs and annotations?
+            </>
+          ) : null
+        }
+        isLoading={isDeletingTask}
+        onCancel={() => setDeleteTargetTask(null)}
+        onConfirm={() => void handleConfirmDeleteTask()}
+      />
     </section>
   );
 }
