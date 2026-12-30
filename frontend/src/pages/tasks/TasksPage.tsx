@@ -12,7 +12,6 @@ import {
   getTaskApi,
   importTaskDatasetApi,
   listTasksApi,
-  setStoredTaskMode,
   uploadTaskImagesApi,
   type BackendTask,
 } from '../../api/tasks';
@@ -61,7 +60,6 @@ export function TasksPage() {
           ? Math.min(input.segmentSize, 100)
           : undefined,
     });
-    setStoredTaskMode(created.id, input.labelType);
 
     try {
       const files = input.files;
@@ -286,7 +284,17 @@ export function TasksPage() {
                       className="task-card__btn task-card__btn--dashboard"
                       onClick={() => setAutoAnnotateTask(task)}
                     >
-                      Auto-Label
+                      Auto Annotate
+                    </button>
+                  ) : null}
+                  {task.can_manage && canManage && activeOrg ? (
+                    <button
+                      type="button"
+                      className="task-card__btn task-card__btn--dashboard"
+                      disabled={autoLabelingTaskId === task.id}
+                      onClick={() => void handleAutoLabel(task)}
+                    >
+                      {autoLabelingTaskId === task.id ? 'Auto-Labeling...' : 'Auto-Label'}
                     </button>
                   ) : null}
                 </div>

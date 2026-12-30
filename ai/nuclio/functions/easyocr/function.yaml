@@ -1,0 +1,35 @@
+# Nuclio function — EasyOCR ONNX
+# Deploy: bash ai/nuclio/scripts/deploy_easyocr.sh
+apiVersion: nuclio.io/v1
+kind: NuclioFunction
+metadata:
+  name: easyocr
+  namespace: nuclio
+  labels:
+    app: annotation-ai
+    kind: ocr
+spec:
+  description: EasyOCR ONNX → kind=ocr annotations (bbox, text_value, transcription)
+  handler: main:handler
+  runtime: python:3.11
+  env:
+    - name: EASYOCR_LANGS
+      value: en,vi
+    - name: ONNX_GPU
+      value: "0"
+  readinessTimeoutSeconds: 600
+  resources:
+    limits:
+      memory: 6Gi
+    requests:
+      memory: 2Gi
+  build:
+    commands:
+      - pip install --no-cache-dir "numpy>=1.26.0,<2.3" "Pillow>=10.0.0" "opencv-python-headless>=4.10.0,<5" "scipy>=1.11.0" "onnxruntime>=1.17.0"
+  triggers:
+    http:
+      kind: http
+      numWorkers: 1
+      workerAvailabilityTimeoutMilliseconds: 300000
+      attributes:
+        port: 32010

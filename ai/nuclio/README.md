@@ -1,6 +1,14 @@
-# Nuclio Serverless AI Runbook (`paddleocr-vietocr`)
+# Nuclio Serverless AI Runbook
 
-Tài liệu hướng dẫn cài đặt, khởi chạy hạ tầng Nuclio AI (`paddleocr-vietocr`), Backend Django, Demo UI và danh sách API/Schema cho team.
+Tài liệu hướng dẫn cài đặt, khởi chạy hạ tầng Nuclio AI, Backend Django, Demo UI và danh sách API/Schema cho team.
+
+Model Nuclio trong repo:
+
+- `paddleocr-vietocr`
+- `yolov8n-face`
+- `easyocr`
+- `latex-ocr`
+- `mineru-latex`
 
 ---
 
@@ -41,13 +49,15 @@ docker compose up -d db
    nuctl version
    ```
 
-2. Bật Nuclio Dashboard & deploy model `paddleocr-vietocr`:
+2. Bật Nuclio Dashboard & deploy 4 model Nuclio:
 
    ```bash
-   bash nuclio/deploy.sh
+   bash ai/nuclio/deploy.sh
    ```
 
-   *(Lần đầu build image sẽ mất ~10–15 phút để cài thư viện và tải weights; các lần sau rất nhanh. Nếu lỡ tắt máy giữa chừng khiến function bị kẹt trạng thái `provisioning`, chạy `docker compose -f nuclio/docker-compose.nuclio.yml down -v` rồi chạy lại `bash nuclio/deploy.sh`.)*
+   Nếu máy có GPU NVIDIA, script tự deploy cả 4 model bằng `function-gpu.yaml`.
+
+   *(Lần đầu build image sẽ mất ~10–15 phút để cài thư viện và tải weights; các lần sau rất nhanh. Nếu lỡ tắt máy giữa chừng khiến function bị kẹt trạng thái `provisioning`, chạy `docker compose -f ai/nuclio/docker-compose.nuclio.yml down -v` rồi chạy lại `bash ai/nuclio/deploy.sh`.)*
 
 ### Bước 4: Chạy Backend Django
 
@@ -66,7 +76,7 @@ npm install
 npm run dev
 ```
 
-*(Lưu ý: Khi khởi động lại máy ở các lần sau, chỉ cần chạy `docker compose up -d db`, `docker compose -f nuclio/docker-compose.nuclio.yml up -d` (hoặc `bash nuclio/deploy.sh`), rồi bật Backend và Frontend.)*
+*(Lưu ý: Khi khởi động lại máy ở các lần sau, chỉ cần chạy `docker compose up -d db`, `docker compose -f ai/nuclio/docker-compose.nuclio.yml up -d` (hoặc `bash ai/nuclio/deploy.sh`), rồi bật Backend và Frontend.)*
 
 ---
 
@@ -78,7 +88,7 @@ npm run dev
 | **Backend (BE)** | `http://127.0.0.1:8000/` |
 | **Swagger UI (API Docs)** | `http://127.0.0.1:8000/api/docs/` |
 | **OpenAPI Schema** | `http://127.0.0.1:8000/api/schema/` |
-| **Nuclio Dashboard (`paddleocr-vietocr`)** | `http://127.0.0.1:8070/` |
+| **Nuclio Dashboard** | `http://127.0.0.1:8070/` |
 
 ---
 

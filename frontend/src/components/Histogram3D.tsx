@@ -2,7 +2,7 @@ import { RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { Histogram3DDataset } from '../pages/tasks/dashboard-mock';
+import type { Histogram3DDataset } from '../api/tasks';
 
 export type Chart3DType = 'histogram' | 'scatter';
 
@@ -315,11 +315,13 @@ export function Histogram3D({
         const colorHex = dataset.zColors[z] ?? '#38bdf8';
         for (let x = 0; x < numX; x += 1) {
           const value = dataset.values[z]?.[x] ?? 0;
-          const targetHeight = Math.max(0.22, (value / maxValue) * maxBarHeight);
+          const targetHeight = value > 0 ? Math.max(0.22, (value / maxValue) * maxBarHeight) : 0.04;
           const mat = new THREE.MeshStandardMaterial({
             color: colorHex,
             roughness: 0.32,
             metalness: 0.12,
+            transparent: value === 0,
+            opacity: value === 0 ? 0.2 : 1,
             emissive: new THREE.Color('#000000'),
             emissiveIntensity: 0,
           });

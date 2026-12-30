@@ -1,0 +1,35 @@
+# Nuclio function — LaTeX-OCR ONNX
+# Deploy: bash ai/nuclio/scripts/deploy_latex_ocr.sh
+apiVersion: nuclio.io/v1
+kind: NuclioFunction
+metadata:
+  name: latex-ocr
+  namespace: nuclio
+  labels:
+    app: annotation-ai
+    kind: latex
+  annotations:
+    name: latex-ocr(pi2tex)
+spec:
+  description: LaTeX-OCR ONNX → LaTeX string + annotation kind=ocr
+  handler: main:handler
+  runtime: python:3.11
+  env:
+    - name: ONNX_GPU
+      value: "0"
+  readinessTimeoutSeconds: 900
+  resources:
+    limits:
+      memory: 6Gi
+    requests:
+      memory: 2Gi
+  build:
+    commands:
+      - pip install --no-cache-dir "numpy>=1.26.0,<2.0" "Pillow>=10.0.0" "opencv-python-headless>=4.10.0,<5" "onnxruntime>=1.17.0" "tokenizers>=0.13.2" "PyYAML>=6.0"
+  triggers:
+    http:
+      kind: http
+      numWorkers: 1
+      workerAvailabilityTimeoutMilliseconds: 300000
+      attributes:
+        port: 32012

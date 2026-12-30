@@ -1,9 +1,25 @@
 from __future__ import annotations
 
+from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase
+
+User = get_user_model()
 
 
 class NativeFunctionsAPITests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="native-owner",
+            email="native-owner@example.com",
+            password="StrongPassword123!",
+        )
+        self.client.force_authenticate(self.user)
+
+    def test_create_requires_login(self):
+        self.client.force_authenticate(user=None)
+        resp = self.client.post("/api/functions/", {"name": "Nope"}, format="json")
+        self.assertEqual(resp.status_code, 403)
+
     def test_create_validation_error_400(self):
         resp = self.client.post("/api/functions/", {"name": ""}, format="json")
         self.assertEqual(resp.status_code, 400)
