@@ -51,7 +51,7 @@ def apply_prediction(image_id, predictions):
         raise ValidationError({"predictions": "Expected a list of annotation objects."})
 
     low = sum(_confidence(row) < Decimal("0.90") for row in predictions)
-    if not predictions or low * 4 >= len(predictions):
+    if not predictions or low * 10 > len(predictions):
         image.ai_tag = AILabelTag.RETURN
     else:
         image_doc = repo.image_doc(image)

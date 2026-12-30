@@ -64,6 +64,10 @@ class TaskCreateRequestSerializer(serializers.Serializer):
     organization_id = serializers.UUIDField(required=False, allow_null=True)
     name = serializers.CharField(max_length=150)
     description = serializers.CharField(required=False, allow_blank=True)
+    annotation_color = serializers.RegexField(
+        r"^#[0-9A-Fa-f]{6}$", max_length=7, required=False, allow_null=True,
+        help_text="Màu khung annotation của task, dạng #RRGGBB.",
+    )
     segment_size = serializers.IntegerField(
         min_value=1, max_value=MAX_JOB_QUANTITY, required=False, allow_null=True,
         help_text="Số ảnh mỗi Job. Khi tải ảnh thành công, backend tự chia Job theo số này.",
@@ -172,12 +176,13 @@ class TaskListCreateView(TaskListView):
         if not name or len(name) > 150:
             return _error(400, "validation_error", "Tên task là bắt buộc (tối đa 150 ký tự).", field="name")
         description = str(request.data.get("description") or "")[:2000]
-        try:
-            segment_size = TaskCreateRequestSerializer().fields["segment_size"].run_validation(
-                request.data.get("segment_size"),
-            )
-        except serializers.ValidationError as exc:
-            return _error(400, "validation_error", str(exc.detail[0]), field="segment_size")
+        fields = TaskCreateRequestSerializer().fields
+        settings = {}
+        for field in ("segment_size", "annotation_color"):
+            try:
+                settings[field] = fields[field].run_validation(request.data.get(field))
+            except serializers.ValidationError as exc:
+                return _error(400, "validation_error", str(exc.detail[0]), field=field)
         try:
             attributes = validate_attribute_definitions(
                 request.data.get("attributes", {})
@@ -194,7 +199,7 @@ class TaskListCreateView(TaskListView):
             name,
             description,
             request.user.id,
-            attributes=attributes, organization_id=organization_id, segment_size=segment_size,
+            attributes=attributes, organization_id=organization_id, **settings,
         )
         return Response(task_json(doc, request.user.id, repo.task_stats([doc["_id"]])), status=201)
 
@@ -367,11 +372,12 @@ class TaskDatasetDownloadView(APIView):
                    400: OpenApiTypes.OBJECT, 410: OpenApiTypes.OBJECT},
     )
     def get(self, request, task_id):
-        member_task(request.user, task_id)
         doc = rq.get_request(request.user.id, request.query_params.get("rq_id", ""))
-        if doc is None or doc["operation"].get("task_id") != str(task_id) \
+        if doc is None or doc["operation"]["task_id"] != str(task_id) \
                 or doc["operation"]["type"] != rq.EXPORT_DATASET:
             raise Http404
+        if doc["operation"]["target"] != "job":
+            member_task(request.user, task_id)
         if doc["status"] != rq.FINISHED or not doc.get("result_key"):
             return _error(400, "not_ready", "Export chưa hoàn tất.")
         try:
@@ -430,10 +436,8 @@ class JobDatasetExportView(APIView):
     def post(self, request, job_id):
         found = repo.job_for(request.user.id, job_id)
         if found is None:
-            return _error(404, "job_not_found", f"Không tìm thấy job {job_id} (hoặc bạn không phải người tạo task của job).")
+            return _error(404, "job_not_found", f"Không tìm thấy job {job_id}.")
         job, task = found
-        if not repo.manages_task(task, request.user.id):
-            return _error(403, "permission_denied", "Only managers can export this job.")
         fmt = request.query_params.get("format") or FMT_LABEL_SPACE
         if fmt not in EXPORT_FORMATS:
             return _error(405, "format_not_available", f'Format "{fmt}" không được hỗ trợ để export.')

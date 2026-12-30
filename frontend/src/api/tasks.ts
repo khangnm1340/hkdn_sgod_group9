@@ -12,6 +12,7 @@ export interface BackendTask {
   name: string;
   description: string;
   segment_size?: number | null;
+  annotation_color?: string | null;
   created_by: number;
   created_by_user: BackendUserBrief | null;
   created_at: string;
@@ -183,6 +184,7 @@ export async function createTaskApi(payload: {
   description?: string;
   organization_id?: string | null;
   segment_size?: number | null;
+  annotation_color?: string | null;
 }): Promise<BackendTask> {
   const { data } = await apiClient.post<BackendTask>('/v1/tasks/', payload);
   return data;
