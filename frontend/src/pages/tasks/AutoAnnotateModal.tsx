@@ -2,10 +2,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
-  runOcrPipeline,
-  runPaddleDetTesseractOcr,
-  runTesseractOcr,
-  runYoloFaceOnnx,
+  BROWSER_AI_MODELS,
+  runBrowserAiModel,
 } from '@onnx/pipelines';
 import {
   cancelLambdaRequestApi,
@@ -20,13 +18,6 @@ import {
   listJobsApi,
 } from '../../api/jobs';
 import { getApiErrorMessage } from '../../lib/api-client';
-
-const BROWSER_AUTO_MODELS = [
-  { id: 'browser:yolo-face', name: 'YOLOv8n-face (Browser WebGPU/WASM)' },
-  { id: 'browser:ocr-pipeline', name: 'OCR Pipeline (ONNX: PaddleOCR)' },
-  { id: 'browser:paddle-tesseract', name: 'OCR Hybrid (PaddleDet ONNX + Tesseract)' },
-  { id: 'browser:ocr-wasm', name: 'OCR vie+eng (Browser WASM)' },
-] as const;
 
 interface AutoAnnotateModalProps {
   taskId: string;
@@ -57,8 +48,8 @@ export function AutoAnnotateModal({
     if (!selectedModel) {
       if (models.length > 0) {
         setSelectedModel(models[0].id);
-      } else {
-        setSelectedModel(BROWSER_AUTO_MODELS[0].id);
+      } else if (BROWSER_AI_MODELS.length > 0) {
+        setSelectedModel(BROWSER_AI_MODELS[0].id);
       }
     }
   }, [models, selectedModel]);
@@ -123,16 +114,7 @@ export function AutoAnnotateModal({
             const imgData = await getJobImageByOrdinalApi(job.id, ordinal);
             const imgUrl = imgData.image_url;
             if (imgUrl) {
-              let res;
-              if (selectedModel === 'browser:yolo-face') {
-                res = await runYoloFaceOnnx(imgUrl);
-              } else if (selectedModel === 'browser:ocr-pipeline') {
-                res = await runOcrPipeline(imgUrl);
-              } else if (selectedModel === 'browser:paddle-tesseract') {
-                res = await runPaddleDetTesseractOcr(imgUrl);
-              } else {
-                res = await runTesseractOcr(imgUrl);
-              }
+              const res = await runBrowserAiModel(selectedModel, imgUrl);
 
               if (res.annotations.length > 0) {
                 const payload = {
@@ -257,7 +239,7 @@ export function AutoAnnotateModal({
                 </optgroup>
               ) : null}
               <optgroup label="Browser AI Models (ONNX / WASM)">
-                {BROWSER_AUTO_MODELS.map((m) => (
+                {BROWSER_AI_MODELS.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name}
                   </option>
