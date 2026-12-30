@@ -11,6 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { LatexPreview } from './LatexPreview';
 import {
   getImageFileUrl,
   replaceImageAnnotationsApi,
@@ -1732,28 +1733,31 @@ function AnnotatorEditorWorkspace({
                 </label>
 
                 {!isFace ? (
-                  <label className="editor-relabel-field">
-                    <span className="editor-coord-field__label">OCR Text</span>
-                    <textarea
-                      ref={ocrTextRef}
-                      rows={3}
-                      disabled={selectedAnnotation.locked}
-                      value={displayedText}
-                      placeholder="Nhập nội dung chữ trong khung..."
-                      aria-label="OCR text"
-                      className="editor-relabel-field__input editor-ocr-textarea"
-                      onChange={(event) => {
-                        setDraftText(event.target.value);
-                        setIsSaved(false);
-                      }}
-                      onBlur={() => commitText()}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape') {
-                          setDraftText(null);
-                        }
-                      }}
-                    />
-                  </label>
+                  <>
+                    <label className="editor-relabel-field">
+                      <span className="editor-coord-field__label">OCR Text</span>
+                      <textarea
+                        ref={ocrTextRef}
+                        rows={3}
+                        disabled={selectedAnnotation.locked}
+                        value={displayedText}
+                        placeholder="Nhập nội dung chữ trong khung..."
+                        aria-label="OCR text"
+                        className="editor-relabel-field__input editor-ocr-textarea"
+                        onChange={(event) => {
+                          setDraftText(event.target.value);
+                          setIsSaved(false);
+                        }}
+                        onBlur={() => commitText()}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') {
+                            setDraftText(null);
+                          }
+                        }}
+                      />
+                    </label>
+                    <LatexPreview text={displayedText} />
+                  </>
                 ) : null}
 
                 <div className="editor-coords-grid">

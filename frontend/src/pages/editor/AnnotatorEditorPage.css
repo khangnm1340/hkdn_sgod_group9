@@ -676,6 +676,75 @@
   font-family: inherit;
 }
 
+.editor-latex-preview {
+  background-color: #12151c;
+  border: 1px solid #2a2f3a;
+  border-radius: 6px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.editor-latex-preview__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.editor-latex-preview__body {
+  overflow-x: auto;
+  max-height: 180px;
+  overflow-y: auto;
+  color: #f8fafc;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.editor-latex-preview__formula .katex-display {
+  margin: 4px 0;
+}
+
+.editor-latex-preview__block-math {
+  display: block;
+  margin: 4px 0;
+}
+
+.editor-latex-preview__inline-math {
+  display: inline;
+}
+
+.editor-latex-preview__mixed {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.editor-latex-preview__empty {
+  color: #64748b;
+  font-style: italic;
+  font-size: 12px;
+}
+
+.editor-latex-preview__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.editor-latex-preview__table th,
+.editor-latex-preview__table td {
+  border: 1px solid #334155;
+  padding: 4px 6px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.editor-latex-preview__table th {
+  background-color: #1e293b;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
 .editor-coords-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
