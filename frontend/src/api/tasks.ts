@@ -84,8 +84,97 @@ export async function listTasksApi(
   return data.results ?? [];
 }
 
+export interface Scatter3DPoint {
+  id: string;
+  /** Normalized 0..1 coordinates inside the 3D volume */
+  x: number;
+  y: number;
+  z: number;
+  xDisplay: string;
+  yDisplay: string;
+  zLabel: string;
+  zIndex: number;
+  color: string;
+  sampleName: string;
+}
+
+export interface Histogram3DDataset {
+  mode: EditorMode;
+  title: string;
+  subtitle: string;
+  xAxisTitle: string;
+  zAxisTitle: string;
+  yAxisTitle: string;
+  xLabels: string[];
+  zLabels: string[];
+  zColors: string[];
+  /** Matrix indexed as values[zIndex][xIndex] */
+  values: number[][];
+  scatterAxes: {
+    xTitle: string;
+    yTitle: string;
+    zTitle: string;
+  };
+  scatterPoints: Scatter3DPoint[];
+  totalAnnotations: number;
+}
+
+export interface TaskDashboardAiRun {
+  id: string;
+  function_id: string;
+  status: string;
+  processed_images: number;
+  total_images: number;
+  metrics: {
+    total_time_sec?: number;
+    avg_time_per_image_sec?: number;
+    peak_ram_mb?: number;
+    peak_vram_mb?: number;
+  };
+  error: string;
+  created_at: string;
+}
+
+export interface LowConfidenceImageItem {
+  image_id: string;
+  job_id: string | null;
+  filename: string;
+  min_confidence: number;
+  low_box_count: number;
+}
+
+export interface TaskDashboardData {
+  task_id: string;
+  mode: EditorMode;
+  image_count: number;
+  annotation_count: number;
+  empty_image_count: number;
+  duplicate_image_count: number;
+  empty_ocr_count: number;
+  job_count: number;
+  completed_job_count: number;
+  kind_counts: Record<'ocr' | 'face', number>;
+  source_counts: Record<'ai' | 'manual' | 'import', number>;
+  ai_labeled_percent: number;
+  avg_confidence: number | null;
+  low_confidence_count: number;
+  low_confidence_images: LowConfidenceImageItem[];
+  histogram: Histogram3DDataset;
+  ai_runs: TaskDashboardAiRun[];
+}
+
 export async function getTaskApi(taskId: string): Promise<BackendTask> {
   const { data } = await apiClient.get<BackendTask>(`/v1/tasks/${taskId}/`);
+  return data;
+}
+
+export async function getTaskDashboardApi(
+  taskId: string,
+  mode?: EditorMode,
+): Promise<TaskDashboardData> {
+  const { data } = await apiClient.get<TaskDashboardData>(`/v1/tasks/${taskId}/dashboard/`, {
+    params: mode ? { mode } : undefined,
+  });
   return data;
 }
 

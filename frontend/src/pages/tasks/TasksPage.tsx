@@ -12,7 +12,6 @@ import {
   getTaskApi,
   importTaskDatasetApi,
   listTasksApi,
-  setStoredTaskMode,
   uploadTaskImagesApi,
   type BackendTask,
 } from '../../api/tasks';
@@ -61,7 +60,6 @@ export function TasksPage() {
           ? Math.min(input.segmentSize, 100)
           : undefined,
     });
-    setStoredTaskMode(created.id, input.labelType);
 
     try {
       const files = input.files;

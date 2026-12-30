@@ -361,3 +361,62 @@ class JobImportExportTests(JobTestBase):
         self.assertEqual(client.get(reverse("job-export", args=[self.job_id]),
                                     {"include_images": "false"}).status_code, 404)
         self.assertFalse(Annotation.objects.filter(task_id=self.task_id).exists())
+
+
+class TaskDashboardTests(JobTestBase):
+    def test_dashboard_handles_empty_mixed_ai_sources_and_outsider(self):
+        # Empty task
+        res_empty = self.client.get(reverse("task-dashboard", args=[self.task_id]))
+        self.assertEqual(res_empty.status_code, 200, res_empty.content)
+        body_empty = res_empty.json()
+        self.assertEqual(body_empty["image_count"], 5)
+        self.assertEqual(body_empty["empty_image_count"], 5)
+        self.assertEqual(body_empty["duplicate_image_count"], 4)
+        self.assertEqual(body_empty["annotation_count"], 0)
+        self.assertIsNone(body_empty["avg_confidence"])
+        self.assertEqual(body_empty["low_confidence_images"], [])
+
+        # Mix: manual, lambda_ai ("auto"), org ai_label ("ai"), and imported JSON with confidence ("import")
+        Annotation.objects.create(
+            task_id=self.task_id, image_id=self.images[0], n=1, kind="ocr",
+            x1=0, y1=0, x2=20, y2=10, transcription="Manual", source="manual",
+            created_by=self.owner,
+        )
+        Annotation.objects.create(
+            task_id=self.task_id, image_id=self.images[0], n=2, kind="ocr",
+            x1=25, y1=0, x2=60, y2=10, transcription="Lambda AI", source="auto",
+            attributes={"confidence": 0.94}, created_by=self.owner,
+        )
+        Annotation.objects.create(
+            task_id=self.task_id, image_id=self.images[1], n=1, kind="ocr",
+            x1=0, y1=15, x2=30, y2=25, transcription="Org AI", source="ai",
+            attributes={"confidence": 0.82}, created_by=self.owner,
+        )
+        Annotation.objects.create(
+            task_id=self.task_id, image_id=self.images[2], n=1, kind="ocr",
+            x1=0, y1=15, x2=15, y2=25, transcription="", source="import",
+            attributes={"confidence": 0.52}, created_by=self.owner,
+        )
+
+        res = self.client.get(reverse("task-dashboard", args=[self.task_id]))
+        self.assertEqual(res.status_code, 200, res.content)
+        body = res.json()
+        self.assertEqual(body["mode"], "ocr")
+        self.assertEqual(body["annotation_count"], 4)
+        self.assertEqual(body["empty_image_count"], 2)
+        self.assertEqual(body["empty_ocr_count"], 1)
+        self.assertEqual(body["source_counts"], {"ai": 2, "manual": 1, "import": 1})
+        self.assertEqual(body["ai_labeled_percent"], 75)
+        self.assertEqual(body["avg_confidence"], 76.0)
+        self.assertEqual(body["low_confidence_count"], 1)
+        self.assertEqual(len(body["low_confidence_images"]), 1)
+        self.assertEqual(body["low_confidence_images"][0]["min_confidence"], 52.0)
+        # Z tiers: [Manual/Import(no conf), AI >=90%, AI 70-89%, AI <70%]
+        row_totals = [sum(row) for row in body["histogram"]["values"]]
+        self.assertEqual(row_totals, [1, 1, 1, 1])
+
+        # Outsider gets 404
+        self.assertEqual(
+            self.as_user(self.other).get(reverse("task-dashboard", args=[self.task_id])).status_code,
+            404,
+        )

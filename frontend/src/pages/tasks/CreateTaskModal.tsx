@@ -8,7 +8,6 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { getApiErrorMessage } from '../../lib/api-client';
-import type { EditorMode } from '../../lib/editor-utils';
 import {
   hsvToRgb,
   parseAttributeValues,
@@ -27,7 +26,6 @@ export type LabelShape = 'any' | 'rectangle';
 export interface NewTaskInput {
   name: string;
   description: string;
-  labelType: EditorMode;
   imageQuality: number;
   segmentSize: number | null;
   labelName: string;
@@ -56,7 +54,6 @@ const PRESET_SWATCHES = [
 export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [labelType, setLabelType] = useState<EditorMode>('ocr');
   const [imageQuality, setImageQuality] = useState('70');
   const [segmentSize, setSegmentSize] = useState('');
   const [labelName, setLabelName] = useState('');
@@ -184,7 +181,7 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
 
   const handleAttrTypeChange = (attr: LabelAttribute, nextType: AttributeInputType) => {
     let nextValues = attr.values;
-    if ((nextType === 'text' || nextType === 'number') && attr.values.length > 1) {
+    if (nextType === 'text' && attr.values.length > 1) {
       nextValues = [attr.values[0]];
     }
     setAttrDrafts((prev) => ({ ...prev, [attr.id]: '' }));
@@ -260,7 +257,6 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
       await onCreate({
         name: name.trim(),
         description: description.trim(),
-        labelType,
         imageQuality: Number.parseInt(imageQuality.trim(), 10),
         segmentSize: segmentSize.trim() ? Number.parseInt(segmentSize.trim(), 10) : null,
         labelName: labelName.trim(),
@@ -329,21 +325,6 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
               className="task-modal__textarea"
               onChange={(event) => setDescription(event.target.value)}
             />
-          </div>
-
-          <div className="task-modal__field">
-            <label htmlFor="task-label-type" className="task-modal__label">
-              Label Type <span className="task-modal__required">*</span>
-            </label>
-            <select
-              id="task-label-type"
-              className="task-modal__input"
-              value={labelType}
-              onChange={(event) => setLabelType(event.target.value as EditorMode)}
-            >
-              <option value="ocr">OCR</option>
-              <option value="face">Face</option>
-            </select>
           </div>
 
           <div className="task-modal__config-grid">
@@ -659,7 +640,6 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
                       >
                         <option value="select">Select</option>
                         <option value="text">Text</option>
-                        <option value="number">Number</option>
                       </select>
 
                       <div className="task-modal__attr-values-col">
@@ -740,11 +720,7 @@ export function CreateTaskModal({ onClose, onCreate }: CreateTaskModalProps) {
                             type="text"
                             aria-label={`Attribute ${idx + 1} values`}
                             aria-invalid={Boolean(rowError?.values)}
-                            placeholder={
-                              attr.inputType === 'number'
-                                ? 'min;max;step (e.g. 0;100;1)'
-                                : 'Default value'
-                            }
+                            placeholder="Default value"
                             value={attr.values[0] ?? ''}
                             className={`task-modal__attr-single-input${
                               rowError?.values ? ' task-modal__label-input--error' : ''

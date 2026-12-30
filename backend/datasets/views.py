@@ -8,7 +8,8 @@ import re
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import DatabaseError, transaction
+from django.db.models import Count
 from django.http import FileResponse, Http404, HttpResponse
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -310,6 +311,304 @@ class TaskDetailView(APIView):
         delete_task(d)
 
         return Response(status=204)
+
+
+def _confidence_of(attrs) -> float | None:
+    if not isinstance(attrs, dict) or attrs.get("confidence") is None:
+        return None
+    try:
+        val = float(attrs["confidence"])
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, min(1.0, val))
+
+
+def _ocr_bucket(length: int) -> int:
+    if length <= 3:
+        return 0
+    if length <= 8:
+        return 1
+    if length <= 15:
+        return 2
+    if length <= 30:
+        return 3
+    return 4
+
+
+def _face_bucket(side_px: float) -> int:
+    if side_px < 32:
+        return 0
+    if side_px < 64:
+        return 1
+    if side_px < 128:
+        return 2
+    if side_px < 256:
+        return 3
+    return 4
+
+
+def _is_ai_scored(source: str, conf: float | None) -> bool:
+    return conf is not None or source in ("auto", "ai")
+
+
+def _tier_index(source: str, conf: float | None) -> int:
+    if not _is_ai_scored(source, conf):
+        return 0
+    if conf is not None and conf >= 0.9:
+        return 1
+    if conf is not None and conf >= 0.7:
+        return 2
+    return 3
+
+
+class TaskDashboardView(APIView):
+    """GET /api/v1/tasks/{task_id}/dashboard/: real analytics for one task."""
+
+    @extend_schema(
+        operation_id="retrieve_task_dashboard",
+        responses=OpenApiTypes.OBJECT,
+        parameters=[
+            OpenApiParameter("mode", str, required=False, description="ocr or face"),
+        ],
+    )
+    def get(self, request, task_id):
+        from annotations.models import Annotation
+        from datasets.models import Image, Job
+
+        task = member_task(request.user, task_id)
+        tid = task["_id"]
+
+        images_qs = Image.objects.filter(task_id=tid)
+        image_count = images_qs.count()
+        empty_image_count = images_qs.filter(annotations__isnull=True).count()
+        duplicate_image_count = sum(
+            row["n"] - 1
+            for row in images_qs.values("sha256").annotate(n=Count("id")).filter(n__gt=1)
+        )
+
+        jobs_qs = Job.objects.filter(task_id=tid)
+        job_count = jobs_qs.count()
+        completed_job_count = jobs_qs.filter(status="completed").count()
+
+        ann_rows = list(
+            Annotation.objects.filter(task_id=tid).values(
+                "id",
+                "kind",
+                "source",
+                "x1",
+                "y1",
+                "x2",
+                "y2",
+                "transcription",
+                "attributes",
+                "image_id",
+                "image__job_id",
+                "image__original_filename",
+            )
+        )
+
+        kind_counts = {"ocr": 0, "face": 0}
+        source_counts = {"ai": 0, "manual": 0, "import": 0}
+        empty_ocr_count = 0
+        confidences: list[float] = []
+        ai_scored_count = 0
+        low_confidence_count = 0
+        low_images_map: dict[str, dict] = {}
+
+        for row in ann_rows:
+            kind = row["kind"]
+            if kind in kind_counts:
+                kind_counts[kind] += 1
+
+            conf = _confidence_of(row["attributes"])
+            is_ai = _is_ai_scored(row["source"], conf)
+            if row["source"] in ("auto", "ai"):
+                source_counts["ai"] += 1
+            elif row["source"] == "import":
+                source_counts["import"] += 1
+            else:
+                source_counts["manual"] += 1
+
+            if kind == "ocr" and not (row["transcription"] or "").strip():
+                empty_ocr_count += 1
+
+            if is_ai:
+                ai_scored_count += 1
+                if conf is not None:
+                    confidences.append(conf)
+                if conf is None or conf < 0.7:
+                    low_confidence_count += 1
+                    img_id = str(row["image_id"])
+                    entry = low_images_map.get(img_id)
+                    conf_pct = round(conf * 100, 1) if conf is not None else 0.0
+                    if entry is None:
+                        low_images_map[img_id] = {
+                            "image_id": img_id,
+                            "job_id": str(row["image__job_id"]) if row["image__job_id"] else None,
+                            "filename": row["image__original_filename"] or "image",
+                            "min_confidence": conf_pct,
+                            "low_box_count": 1,
+                        }
+                    else:
+                        entry["low_box_count"] += 1
+                        if conf_pct < entry["min_confidence"]:
+                            entry["min_confidence"] = conf_pct
+
+        req_mode = (request.query_params.get("mode") or "").strip().lower()
+        if req_mode in ("ocr", "face"):
+            mode = req_mode
+        elif kind_counts["face"] > kind_counts["ocr"]:
+            mode = "face"
+        else:
+            mode = "ocr"
+
+        chart_rows = [r for r in ann_rows if r["kind"] == mode]
+        if not chart_rows and ann_rows:
+            chart_rows = ann_rows
+
+        if mode == "face":
+            x_labels = ["<32px", "32–64", "64–128", "128–256", "256+"]
+            x_axis_title = "Face BBox Size"
+            y_axis_title = "Face Boxes"
+            z_colors = ["#2563eb", "#14b8a6", "#f59e0b", "#ef4444"]
+            title = "Face Label Distribution (3D Histogram)"
+            subtitle = "Real face bounding-box sizes grouped by label source and AI confidence"
+            scatter_x_title = "BBox Size (px)"
+        else:
+            x_labels = ["0–3", "4–8", "9–15", "16–30", "30+"]
+            x_axis_title = "Text Length (chars)"
+            y_axis_title = "Annotations"
+            z_colors = ["#f97316", "#38bdf8", "#a855f7", "#ef4444"]
+            title = "OCR Label Distribution (3D Histogram)"
+            subtitle = "Real OCR text length buckets grouped by label source and AI confidence"
+            scatter_x_title = "Text Length (chars)"
+
+        z_labels = ["Manual / Import", "AI ≥90%", "AI 70–89%", "AI <70%"]
+        values = [[0 for _ in x_labels] for _ in z_labels]
+
+        for row in chart_rows:
+            conf = _confidence_of(row["attributes"])
+            z_idx = _tier_index(row["source"], conf)
+            if mode == "face":
+                side = max(abs(float(row["x2"]) - float(row["x1"])), abs(float(row["y2"]) - float(row["y1"])))
+                x_idx = _face_bucket(side)
+            else:
+                text_len = len((row["transcription"] or "").strip())
+                x_idx = _ocr_bucket(text_len)
+            values[z_idx][x_idx] += 1
+
+        max_scatter = 200
+        step = max(1, len(chart_rows) // max_scatter) if len(chart_rows) > max_scatter else 1
+        sampled = chart_rows[::step][:max_scatter]
+        scatter_points = []
+        for idx, row in enumerate(sampled):
+            conf = _confidence_of(row["attributes"])
+            is_ai = _is_ai_scored(row["source"], conf)
+            z_idx = _tier_index(row["source"], conf)
+            if mode == "face":
+                side = max(abs(float(row["x2"]) - float(row["x1"])), abs(float(row["y2"]) - float(row["y1"])))
+                x_norm = min(0.97, max(0.03, side / 320.0))
+                x_display = f"{round(side)} px"
+            else:
+                text_len = len((row["transcription"] or "").strip())
+                x_norm = min(0.97, max(0.03, text_len / 40.0))
+                x_display = f"{text_len} chars"
+
+            if is_ai:
+                y_norm = conf if conf is not None else 0.0
+                y_display = f"{round(y_norm * 100, 1)}% conf" if conf is not None else "No conf"
+            else:
+                y_norm = 1.0
+                y_display = "Manual" if row["source"] == "manual" else "Import"
+
+            z_norm = (z_idx + 0.18 + ((idx % 7) / 10.0)) / len(z_labels)
+            scatter_points.append(
+                {
+                    "id": str(row["id"]),
+                    "x": round(x_norm, 4),
+                    "y": round(y_norm, 4),
+                    "z": round(z_norm, 4),
+                    "xDisplay": x_display,
+                    "yDisplay": y_display,
+                    "zLabel": z_labels[z_idx],
+                    "zIndex": z_idx,
+                    "color": z_colors[z_idx],
+                    "sampleName": row["image__original_filename"] or "image",
+                }
+            )
+
+        ai_runs = []
+        try:
+            from lambda_ai.models import LambdaRequest
+
+            for req in LambdaRequest.objects.filter(task_id=tid).order_by("-created_at")[:10]:
+                ai_runs.append(
+                    {
+                        "id": str(req.id),
+                        "function_id": req.function_id,
+                        "status": req.status,
+                        "processed_images": req.processed_images,
+                        "total_images": req.total_images,
+                        "metrics": req.metrics or {},
+                        "error": req.error or "",
+                        "created_at": req.created_at.isoformat(),
+                    }
+                )
+        except DatabaseError:
+            ai_runs = []
+
+        low_confidence_images = sorted(
+            low_images_map.values(),
+            key=lambda item: (item["min_confidence"], -item["low_box_count"]),
+        )[:20]
+
+        annotation_count = len(ann_rows)
+        ai_labeled_percent = (
+            round((ai_scored_count / annotation_count) * 100) if annotation_count > 0 else 0
+        )
+        avg_confidence = (
+            round((sum(confidences) / len(confidences)) * 100, 1) if confidences else None
+        )
+
+        return Response(
+            {
+                "task_id": tid,
+                "mode": mode,
+                "image_count": image_count,
+                "annotation_count": annotation_count,
+                "empty_image_count": empty_image_count,
+                "duplicate_image_count": duplicate_image_count,
+                "empty_ocr_count": empty_ocr_count,
+                "job_count": job_count,
+                "completed_job_count": completed_job_count,
+                "kind_counts": kind_counts,
+                "source_counts": source_counts,
+                "ai_labeled_percent": ai_labeled_percent,
+                "avg_confidence": avg_confidence,
+                "low_confidence_count": low_confidence_count,
+                "low_confidence_images": low_confidence_images,
+                "histogram": {
+                    "mode": mode,
+                    "title": title,
+                    "subtitle": subtitle,
+                    "xAxisTitle": x_axis_title,
+                    "zAxisTitle": "Label Source / Confidence",
+                    "yAxisTitle": y_axis_title,
+                    "xLabels": x_labels,
+                    "zLabels": z_labels,
+                    "zColors": z_colors,
+                    "values": values,
+                    "scatterAxes": {
+                        "xTitle": scatter_x_title,
+                        "yTitle": "Confidence (%)",
+                        "zTitle": "Label Source / Confidence",
+                    },
+                    "scatterPoints": scatter_points,
+                    "totalAnnotations": len(chart_rows),
+                },
+                "ai_runs": ai_runs,
+            }
+        )
 
 
 def _safe_filename(
