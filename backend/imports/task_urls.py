@@ -2,6 +2,8 @@
 
 from django.urls import path
 
+from datasets.views import TaskDashboardView
+
 from .task_views import (
     AboutView,
     FormatsView,
@@ -27,6 +29,11 @@ task_urlpatterns = [
         "<uuid:task_id>/",
         TaskDetailView.as_view(),
         name="task-detail",
+    ),
+    path(
+        "<uuid:task_id>/dashboard/",
+        TaskDashboardView.as_view(),
+        name="task-dashboard",
     ),
     path(
         "<uuid:task_id>/dataset/uploads/",

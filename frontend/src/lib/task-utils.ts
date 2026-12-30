@@ -1,4 +1,4 @@
-export type AttributeInputType = 'select' | 'text' | 'number';
+export type AttributeInputType = 'select' | 'text';
 
 export interface LabelAttribute {
   id: string;
@@ -94,9 +94,7 @@ export function validateCreateTask(
         seenNames.add(key);
       }
 
-      const requiresValues =
-        attr.inputType === 'select' ||
-        attr.inputType === 'number';
+      const requiresValues = attr.inputType === 'select';
       if (requiresValues && attr.values.filter((v) => v.trim().length > 0).length === 0) {
         rowErr.values = 'Please specify attribute values';
       }
