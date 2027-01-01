@@ -6,10 +6,12 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type SyntheticEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { LatexPreview } from './LatexPreview';
 import {
   getImageFileUrl,
   replaceImageAnnotationsApi,
@@ -841,6 +843,13 @@ function AnnotatorEditorWorkspace({
     handleStatusChange(targetId, target.locked ? 'in-progress' : 'approved');
   };
 
+  const navigateToOrdinal = useCallback((targetOrdinal: number | null) => {
+    if (targetOrdinal === null || targetOrdinal < 0) return;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('ordinal', String(targetOrdinal));
+    navigate(`/tasks/${taskId}/jobs/${jobId}?${nextParams.toString()}`);
+  }, [jobId, navigate, searchParams, taskId]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
@@ -852,8 +861,27 @@ function AnnotatorEditorWorkspace({
         return;
       }
 
-      const targetTag = (event.target as HTMLElement | null)?.tagName;
-      if (targetTag === 'INPUT' || targetTag === 'TEXTAREA' || targetTag === 'SELECT') {
+      const target = event.target instanceof Element ? event.target : null;
+      if (
+        target?.closest('input, textarea, select, [role="textbox"], [role="slider"]') ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (key === 'arrowleft' || key === 'arrowright') {
+        if (
+          event.defaultPrevented || event.isComposing || event.repeat ||
+          hasModifier || event.altKey || event.shiftKey ||
+          isSaving || interaction || isAiPopoverOpen ||
+          target?.closest('dialog[open], [role="dialog"]')
+        ) return;
+
+        const targetOrdinal = key === 'arrowleft' ? previousOrdinal : nextOrdinal;
+        if (targetOrdinal !== null) {
+          event.preventDefault();
+          navigateToOrdinal(targetOrdinal);
+        }
         return;
       }
 
@@ -900,6 +928,12 @@ function AnnotatorEditorWorkspace({
     handleUndo,
     hasImage,
     isFace,
+    interaction,
+    isAiPopoverOpen,
+    isSaving,
+    navigateToOrdinal,
+    nextOrdinal,
+    previousOrdinal,
     selectedAnnotation,
   ]);
 
@@ -1109,13 +1143,6 @@ function AnnotatorEditorWorkspace({
     setIsSaved(false);
   };
 
-  const navigateToOrdinal = (targetOrdinal: number | null) => {
-    if (targetOrdinal === null || targetOrdinal < 0) return;
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.set('ordinal', String(targetOrdinal));
-    navigate(`/tasks/${taskId}/jobs/${jobId}?${nextParams.toString()}`);
-  };
-
   const handlePrioritizeTagChange = (value: string) => {
     const nextParams = new URLSearchParams(searchParams);
     if (value === 'return' || value === 'correct') {
@@ -1140,9 +1167,10 @@ function AnnotatorEditorWorkspace({
     }
   };
 
-  const stageStyle = {
+  const stageStyle: CSSProperties & { '--annotation-frame-color'?: string } = {
     width: `${Math.round((fitSize.width * zoom) / 100)}px`,
     height: `${Math.round((fitSize.height * zoom) / 100)}px`,
+    '--annotation-frame-color': jobData?.task.annotation_color ?? undefined,
   };
 
   const backLabel = jobTitle ?? (jobId ? `Job #${jobId}` : 'Back to Job');
@@ -1222,6 +1250,8 @@ function AnnotatorEditorWorkspace({
           <button
             type="button"
             className="editor-btn"
+            title="Previous image (←)"
+            aria-keyshortcuts="ArrowLeft"
             disabled={previousOrdinal === null}
             onClick={() => navigateToOrdinal(previousOrdinal)}
           >
@@ -1233,6 +1263,8 @@ function AnnotatorEditorWorkspace({
           <button
             type="button"
             className="editor-btn"
+            title="Next image (→)"
+            aria-keyshortcuts="ArrowRight"
             disabled={nextOrdinal === null}
             onClick={() => navigateToOrdinal(nextOrdinal)}
           >
@@ -1723,28 +1755,31 @@ function AnnotatorEditorWorkspace({
                 </label>
 
                 {!isFace ? (
-                  <label className="editor-relabel-field">
-                    <span className="editor-coord-field__label">OCR Text</span>
-                    <textarea
-                      ref={ocrTextRef}
-                      rows={3}
-                      disabled={selectedAnnotation.locked}
-                      value={displayedText}
-                      placeholder="Nhập nội dung chữ trong khung..."
-                      aria-label="OCR text"
-                      className="editor-relabel-field__input editor-ocr-textarea"
-                      onChange={(event) => {
-                        setDraftText(event.target.value);
-                        setIsSaved(false);
-                      }}
-                      onBlur={() => commitText()}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape') {
-                          setDraftText(null);
-                        }
-                      }}
-                    />
-                  </label>
+                  <>
+                    <label className="editor-relabel-field">
+                      <span className="editor-coord-field__label">OCR Text</span>
+                      <textarea
+                        ref={ocrTextRef}
+                        rows={3}
+                        disabled={selectedAnnotation.locked}
+                        value={displayedText}
+                        placeholder="Nhập nội dung chữ trong khung..."
+                        aria-label="OCR text"
+                        className="editor-relabel-field__input editor-ocr-textarea"
+                        onChange={(event) => {
+                          setDraftText(event.target.value);
+                          setIsSaved(false);
+                        }}
+                        onBlur={() => commitText()}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') {
+                            setDraftText(null);
+                          }
+                        }}
+                      />
+                    </label>
+                    <LatexPreview text={displayedText} />
+                  </>
                 ) : null}
 
                 <div className="editor-coords-grid">

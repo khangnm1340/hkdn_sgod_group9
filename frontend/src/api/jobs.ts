@@ -55,6 +55,7 @@ export interface BackendJob {
   task: {
     id: string;
     name: string;
+    annotation_color?: string | null;
   };
   created_by: BackendUserBrief | null;
   status: BackendJobStatus;

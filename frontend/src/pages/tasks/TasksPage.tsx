@@ -57,6 +57,7 @@ export function TasksPage() {
     const created = await createTaskApi({
       name: input.name,
       description: input.description,
+      annotation_color: input.labelColor,
       organization_id: activeOrg?.id ?? null,
       segment_size:
         input.segmentSize && input.segmentSize >= 1

@@ -1,4 +1,6 @@
+import io
 import json
+import zipfile
 from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
@@ -149,8 +151,24 @@ class OrganizationTests(TestCase):
         self.assertEqual([item["id"] for item in self.send("get", "/jobs/")], [job["id"]])
         self.send("get", f"/jobs/{other_job['id']}/", expected=404)
         self.send("get", f"/images/{other_image.id}/annotations/", expected=404)
-        self.send("get", f"/jobs/{job['id']}/export/", expected=403)
-        self.send("post", f"/jobs/{job['id']}/dataset/export/", expected=403)
+        export = self.send("get", f"/jobs/{job['id']}/export/", {"include_images": "false"})
+        self.assertEqual(len(export["images"]), 1)
+        self.send("get", f"/jobs/{other_job['id']}/export/", expected=404)
+        self.send("post", f"/jobs/{other_job['id']}/dataset/export/", expected=404)
+        self.send("get", f"/tasks/{task['id']}/export/", expected=404)
+        self.send("post", f"/tasks/{task['id']}/dataset/export/", expected=404)
+
+        queued = self.send("post", f"/jobs/{job['id']}/dataset/export/", expected=202)
+        result = self.send("get", f"/requests/{queued['rq_id']}/")
+        self.assertEqual(result["status"], "finished", result)
+        download = self.client.get(result["result_url"])
+        self.assertEqual(download.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(b"".join(download.streaming_content))) as archive:
+            self.assertEqual(json.loads(archive.read("annotations.json"))["images"], export["images"])
+
+        self.as_user(self.old_worker)
+        self.assertEqual(self.client.get(result["result_url"]).status_code, 404)
+        self.as_user(self.worker)
         self.send("post", "/tasks/", {"name": "Forbidden", "organization_id": self.org}, 403)
         self.send("post", f"/jobs/{job['id']}/assign/", {"assignee_id": self.worker.id}, 403)
         self.as_user(self.outsider)
@@ -159,6 +177,10 @@ class OrganizationTests(TestCase):
         self.as_user(self.owner)
         self.send("delete", self.org_url + f"members/{self.worker.id}/", expected=409)
         self.send("delete", self.org_url, expected=409)
+        self.as_user(self.supervisor)
+        self.send("post", f"/jobs/{job['id']}/assign/", {"assignee_id": self.old_worker.id})
+        self.as_user(self.worker)
+        self.assertEqual(self.client.get(result["result_url"]).status_code, 404)
 
     def test_full_qc_90_accepted_and_10_reworked_on_the_same_job(self):
         self.members()
@@ -309,8 +331,10 @@ class OrganizationTests(TestCase):
             if str(image_id) == empty_image:
                 return []
             if image_id in return_ids:
-                return [low, high, high, high]
-            return [low, high, high, high, high]
+                return [low] + [high] * 8  # 1/9 is above 10%.
+            if str(image_id) == correct_image:
+                return [low] + [high] * 9  # Exactly 10%.
+            return [low] + [high] * 10  # 1/11 is below 10%.
 
         provider = Mock(side_effect=predict)
         with patch("datasets.ai_label.get_store") as storage:
@@ -331,7 +355,7 @@ class OrganizationTests(TestCase):
         self.assertEqual(first["annotations"], [])
         next_image = self.send("get", base + "images/1/", {"prioritize_tag": "return"})
         self.assertEqual(next_image["image"]["id"], correct_image)
-        self.assertEqual(len(next_image["annotations"]), 5)
+        self.assertEqual(len(next_image["annotations"]), 10)
         self.send("post", f"/images/{correct_image}/annotations/", face, 201)
         self.send("get", base + "qc/", expected=409)
         self.send("post", base + "workflow/", {"action": "submit"}, 409)

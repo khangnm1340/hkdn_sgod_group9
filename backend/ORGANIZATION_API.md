@@ -73,7 +73,7 @@ Job detail trả `qc_progress` theo bốn trạng thái `pending`, `accepted`, `
 
 1. Tạo Task Organization với `segment_size` rồi upload ảnh hoặc đợi import ZIP hoàn tất. Supervisor gọi `POST /tasks/{task_id}/auto-label/` sau khi ảnh đã được chia hết vào Job. Job thủ công phải chưa bắt đầu và ảnh chưa có annotation. Nếu đã giao người làm thì Job giữ người được giao.
 2. Supervisor gọi `POST /jobs/{job_id}/assign/` để giao từng Job. Theo dõi `ai_progress` gồm `pending`, `correct`, `return` trong Job Detail. Worker bắt đầu sửa khi Job hết ảnh `pending`.
-3. Với ảnh có dưới 25% annotation có confidence thấp hơn 0,90, backend giữ annotation và gắn `correct`. Nếu tỷ lệ từ 25% hoặc AI trả danh sách rỗng, backend gắn `return` và để ảnh trống.
+3. Nếu hơn 10% annotation của ảnh có confidence dưới 0,90, backend gắn `return` và để ảnh trống. Nếu tỷ lệ bằng hoặc dưới 10%, backend giữ annotation và gắn `correct`. Ảnh không có annotation từ AI được gắn `return`.
 4. Dùng `GET /jobs/{job_id}/images/{ordinal}/?prioritize_tag=return` để đưa nhóm Return lên đầu, hoặc chọn `correct` để xem nhóm Correct trước. Dùng cùng query khi bấm ảnh trước, ảnh sau hoặc jump. Khi đổi tag ưu tiên, bắt đầu từ `ordinal=0`.
 5. Worker giữ hoặc sửa ảnh Correct, đánh nhãn ảnh Return rồi gửi `{"action":"done"}` qua `POST /jobs/{job_id}/workflow/`. Nếu ảnh Return thực sự không có đối tượng, thêm ID vào `empty_image_ids` trong lần Done để xác nhận đã kiểm tra ảnh trống. Job chuyển thẳng sang `completed` và không có Validation hay Acceptance.
 
@@ -85,7 +85,7 @@ Có thể đổi provider trong `.env`. Nếu để trống `AI_LABEL_PROVIDER`,
 
 ## Import và Export
 
-Các endpoint ZIP và annotation import/export của bản merge vẫn dùng định dạng, thuộc tính và luồng `rq_id` như trước. Owner/Supervisor của đúng Organization thực hiện import hoặc export theo phạm vi Task/Job. Worker truy cập ảnh của Job qua API editor. Nếu một lần import annotation đụng vào ảnh bị khóa, toàn bộ thao tác trả `409` trước khi ghi dữ liệu. Đặc biệt, chế độ `replace` áp dụng cho toàn bộ phạm vi đã chọn.
+Các endpoint ZIP và annotation import/export của bản merge vẫn dùng định dạng, thuộc tính và luồng `rq_id` như trước. Owner/Supervisor của đúng Organization thực hiện import hoặc export theo phạm vi Task/Job. Worker truy cập ảnh của Job qua API editor và được export Job đang được giao. Nếu một lần import annotation đụng vào ảnh bị khóa, toàn bộ thao tác trả `409` trước khi ghi dữ liệu. Đặc biệt, chế độ `replace` áp dụng cho toàn bộ phạm vi đã chọn.
 
 Import ZIP ghi cảnh báo và bỏ qua ảnh hỏng hoặc tệp thừa. Nếu sau khi lọc không còn ảnh JPG/PNG hợp lệ, import báo `no_images`. Chọn sai định dạng annotation vẫn báo `wrong_format`.
 
