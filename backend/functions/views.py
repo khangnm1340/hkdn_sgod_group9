@@ -20,6 +20,7 @@ from rest_framework.views import APIView
 
 from datasets.repo import get_image
 from functions.models import NativeFunction
+from functions.providers import build_provider_request, is_vlm_provider, normalize_provider_response
 from lambda_ai.adapters import normalize_to_sample_json, save_auto_annotations
 from store.objects import get_store, key_of
 
@@ -128,63 +129,6 @@ class NativeFunctionPreviewView(APIView):
         return HttpResponse(data, content_type=content_type)
 
 
-def _normalize_external_response(payload: Any, default_kind: str) -> list[dict[str, Any]]:
-    """Convert Hugging Face, Roboflow, or standard external inference JSON to raw annotation items."""
-    if isinstance(payload, dict) and isinstance(payload.get("annotations"), list):
-        return payload["annotations"]
-
-    if isinstance(payload, dict) and isinstance(payload.get("predictions"), list):
-        items: list[dict[str, Any]] = []
-        for pred in payload["predictions"]:
-            if not isinstance(pred, dict):
-                continue
-            if all(k in pred for k in ("x", "y", "width", "height")):
-                cx = float(pred["x"])
-                cy = float(pred["y"])
-                w = float(pred["width"])
-                h = float(pred["height"])
-                label = str(pred.get("class") or default_kind or "face").lower()
-                kind = "face" if "face" in label or default_kind == "face" else "ocr"
-                items.append(
-                    {
-                        "kind": kind,
-                        "shape": "rectangle",
-                        "points": [
-                            [cx - w / 2.0, cy - h / 2.0],
-                            [cx + w / 2.0, cy + h / 2.0],
-                        ],
-                        "confidence": float(pred.get("confidence", 1.0)),
-                        "transcription": None if kind == "face" else str(pred.get("class", "")),
-                    }
-                )
-        return items
-
-    if isinstance(payload, list):
-        items: list[dict[str, Any]] = []
-        for entry in payload:
-            if not isinstance(entry, dict):
-                continue
-            box = entry.get("box")
-            if isinstance(box, dict) and all(k in box for k in ("xmin", "ymin", "xmax", "ymax")):
-                label = str(entry.get("label") or default_kind or "face").lower()
-                kind = "face" if "face" in label or default_kind == "face" else "ocr"
-                items.append(
-                    {
-                        "kind": kind,
-                        "shape": "rectangle",
-                        "points": [
-                            [float(box["xmin"]), float(box["ymin"])],
-                            [float(box["xmax"]), float(box["ymax"])],
-                        ],
-                        "confidence": float(entry.get("score", 1.0)),
-                        "transcription": None if kind == "face" else str(entry.get("label", "")),
-                    }
-                )
-        return items
-
-    return []
-
-
 class NativeFunctionInvokeView(APIView):
     """Proxy image inference to an external Native Function URL (e.g. Hugging Face)."""
 
@@ -248,44 +192,66 @@ class NativeFunctionInvokeView(APIView):
             except Exception:
                 return Response({"detail": "Invalid image bytes."}, status=status.HTTP_400_BAD_REQUEST)
 
-        target_url = fn.url
-        if "roboflow.com" in target_url:
-            if fn.api_key and "api_key=" not in target_url:
-                sep = "&" if "?" in target_url else "?"
-                target_url = f"{target_url}{sep}api_key={fn.api_key}"
-            body_bytes = base64.b64encode(image_bytes)
-            headers = {"Content-Type": "application/x-www-form-urlencoded"}
-        else:
-            body_bytes = image_bytes
-            headers = {"Content-Type": "application/octet-stream"}
-            if fn.api_key:
-                headers["Authorization"] = f"Bearer {fn.api_key}"
+        mime_type = "image/png" if image_file_name.lower().endswith(".png") else "image/jpeg"
+        model_name = str(request.data.get("model") or "") or None
+        target_url, headers, body_bytes = build_provider_request(
+            provider=fn.provider,
+            url=fn.url,
+            api_key=fn.api_key,
+            kind=fn.kind,
+            image_bytes=image_bytes,
+            width=width,
+            height=height,
+            mime_type=mime_type,
+            model_name=model_name,
+        )
 
-        req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method="POST")
+        max_attempts = 2 if is_vlm_provider(fn.provider, fn.url) else 1
         t0 = time.perf_counter()
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                raw_body = resp.read().decode("utf-8")
-                payload = json.loads(raw_body)
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            return Response(
-                {"detail": f"External endpoint error ({exc.code}): {err_body}"},
-                status=status.HTTP_502_BAD_GATEWAY,
+        raw_annotations: list[dict[str, Any]] = []
+        last_error: str | None = None
+
+        for _attempt in range(max_attempts):
+            req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    raw_body = resp.read().decode("utf-8")
+                    payload = json.loads(raw_body)
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                return Response(
+                    {"detail": f"External endpoint error ({exc.code}): {err_body}"},
+                    status=status.HTTP_502_BAD_GATEWAY,
+                )
+            except urllib.error.URLError as exc:
+                return Response(
+                    {"detail": f"Cannot reach external endpoint: {exc.reason}"},
+                    status=status.HTTP_502_BAD_GATEWAY,
+                )
+            except Exception as exc:
+                last_error = str(exc)
+                continue
+
+            candidate = normalize_provider_response(payload, fn.kind, width=width, height=height)
+            # Validate VLM output: reject if it fell back to raw JSON text or returned nothing
+            is_raw_json_fallback = (
+                len(candidate) == 1
+                and isinstance(candidate[0].get("transcription"), str)
+                and candidate[0]["transcription"].lstrip().startswith(("{", "["))
             )
-        except urllib.error.URLError as exc:
+            if candidate and not is_raw_json_fallback:
+                raw_annotations = candidate
+                last_error = None
+                break
+            last_error = "VLM returned invalid or truncated JSON."
+
+        if last_error and not raw_annotations:
             return Response(
-                {"detail": f"Cannot reach external endpoint: {exc.reason}"},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
-        except Exception as exc:
-            return Response(
-                {"detail": f"Invalid response from external endpoint: {exc}"},
+                {"detail": f"Invalid response from external endpoint after {max_attempts} attempts: {last_error}"},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
         inference_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        raw_annotations = _normalize_external_response(payload, fn.kind)
         normalized = normalize_to_sample_json(raw_annotations, image_file_name, width, height)
 
         save_to_db = bool(request.data.get("save_to_db", False))
