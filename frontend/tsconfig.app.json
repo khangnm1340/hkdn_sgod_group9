@@ -15,9 +15,10 @@
     "moduleDetection": "force",
     "noEmit": true,
     "jsx": "react-jsx",
-    "baseUrl": ".",
     "paths": {
-      "@onnx/*": ["../ai/onnx/*"]
+      "@onnx/*": ["../ai/onnx/*"],
+      "onnxruntime-web": ["./node_modules/onnxruntime-web"],
+      "tesseract.js": ["./node_modules/tesseract.js"]
     },
 
     /* Linting */
