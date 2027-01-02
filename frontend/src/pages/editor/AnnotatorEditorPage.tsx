@@ -39,6 +39,7 @@ import {
 } from '../../api/jobs';
 import { getStoredTaskMode } from '../../api/tasks';
 import { getApiErrorMessage } from '../../lib/api-client';
+import { runOcrPipeline, runPaddleDetTesseractOcr, runTesseractOcr, runYoloFaceOnnx } from '@onnx/pipelines';
 import { useAuth } from '../../lib/auth-context';
 import {
   getJobOrgMeta,
@@ -628,17 +629,26 @@ function AnnotatorEditorWorkspace({
     setIsRunningAi(true);
     setSaveError(null);
     try {
+      const isBrowser = aiModelId.startsWith('browser:');
       const isNative = aiModelId.startsWith('native:');
-      const rawId = aiModelId.replace(/^(lambda|native):/, '');
-      const res = isNative
-        ? await invokeNativeFunctionApi(rawId, {
-            imageId: imageMeta.id,
-            saveToDb: saveAiToDb,
-          })
-        : await invokeLambdaFunctionApi(rawId, {
-            imageId: imageMeta.id,
-            saveToDb: saveAiToDb,
-          });
+      const rawId = aiModelId.replace(/^(lambda|native|browser):/, '');
+      const res = isBrowser
+        ? rawId === 'ocr'
+          ? await runOcrPipeline(imageMeta.url)
+          : rawId === 'paddle-tesseract'
+            ? await runPaddleDetTesseractOcr(imageMeta.url)
+            : rawId === 'tesseract'
+              ? await runTesseractOcr(imageMeta.url)
+              : await runYoloFaceOnnx(imageMeta.url)
+        : isNative
+          ? await invokeNativeFunctionApi(rawId, {
+              imageId: imageMeta.id,
+              saveToDb: saveAiToDb,
+            })
+          : await invokeLambdaFunctionApi(rawId, {
+              imageId: imageMeta.id,
+              saveToDb: saveAiToDb,
+            });
       setAiMetrics(res.metrics ?? null);
 
       const newItems: AnnotationItem[] = [];
@@ -1446,6 +1456,18 @@ function AnnotatorEditorWorkspace({
                 {lambdaModels.length === 0 && nativeFunctions.length === 0 ? (
                   <option value="">No AI models</option>
                 ) : null}
+                <option value="browser:yolov8n-face">
+                  YOLOv8n-face (Browser WebGPU/WASM)
+                </option>
+                <option value="browser:ocr">
+                  OCR Pipeline (ONNX: PaddleOCR)
+                </option>
+                <option value="browser:paddle-tesseract">
+                  OCR Hybrid (PaddleDet ONNX + Tesseract)
+                </option>
+                <option value="browser:tesseract">
+                  OCR vie+eng (Browser WASM)
+                </option>
                 {lambdaModels.map((m) => (
                   <option key={`lambda:${m.id}`} value={`lambda:${m.id}`}>
                     {m.name || m.id} (Nuclio)

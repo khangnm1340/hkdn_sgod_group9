@@ -2,6 +2,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Search, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import {
+  BROWSER_AI_MODELS,
+  runBrowserAiModel,
+  type BrowserAiModel,
+  type OnnxPipelineResponse,
+} from '@onnx/pipelines';
+import {
   createNativeFunctionApi,
   deleteNativeFunctionApi,
   getLambdaFunctionApi,
@@ -15,6 +21,7 @@ import {
   type LambdaInvokeResponse,
   type NativeFunction,
 } from '../../api/ai';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { getApiErrorMessage } from '../../lib/api-client';
 import '../tasks/TasksPage.css';
 
@@ -25,8 +32,14 @@ type DetailTarget =
 export function ModelsPage() {
   const queryClient = useQueryClient();
   const [searchQuery, setSearchQuery] = useState('');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'nuclio' | 'onnx' | 'native'>('all');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [detailTarget, setDetailTarget] = useState<DetailTarget | null>(null);
+  const [browserTestModel, setBrowserTestModel] = useState<BrowserAiModel | null>(null);
+  const [browserTestFile, setBrowserTestFile] = useState<File | null>(null);
+  const [browserTestResult, setBrowserTestResult] = useState<OnnxPipelineResponse | null>(null);
+  const [browserTestRunning, setBrowserTestRunning] = useState(false);
+  const [browserTestError, setBrowserTestError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
 
   const {
@@ -69,15 +82,23 @@ export function ModelsPage() {
     );
   }, [nativeFunctions, searchQuery]);
 
-  const handleDeleteNative = async (fn: NativeFunction) => {
-    if (!window.confirm(`Delete function "${fn.name}"?`)) return;
+  const [deleteTargetNative, setDeleteTargetNative] = useState<NativeFunction | null>(null);
+  const [isDeletingNative, setIsDeletingNative] = useState(false);
+
+  const handleConfirmDeleteNative = async () => {
+    if (!deleteTargetNative || isDeletingNative) return;
+    const target = deleteTargetNative;
+    setIsDeletingNative(true);
     setFeedback(null);
     try {
-      await deleteNativeFunctionApi(fn.id);
+      await deleteNativeFunctionApi(target.id);
       await queryClient.invalidateQueries({ queryKey: ['native-functions'] });
-      setFeedback({ tone: 'info', text: `Deleted function "${fn.name}".` });
+      setDeleteTargetNative(null);
+      setFeedback({ tone: 'info', text: `Deleted function "${target.name}".` });
     } catch (err) {
       setFeedback({ tone: 'error', text: getApiErrorMessage(err, 'Failed to delete function.') });
+    } finally {
+      setIsDeletingNative(false);
     }
   };
 
@@ -104,6 +125,38 @@ export function ModelsPage() {
         </button>
       </div>
 
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
+        {(
+          [
+            { key: 'all', label: 'ALL' },
+            { key: 'nuclio', label: 'NUCLIO' },
+            { key: 'onnx', label: 'ONNX' },
+            { key: 'native', label: 'NATIVE AI' },
+          ] as const
+        ).map((tab) => {
+          const active = sourceFilter === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setSourceFilter(tab.key)}
+              style={{
+                padding: '6px 14px',
+                borderRadius: '8px',
+                border: 'none',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                backgroundColor: active ? '#d97706' : '#cbd5e1',
+                color: active ? '#ffffff' : '#334155',
+              }}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
       {feedback ? (
         <div className={`tasks-page__feedback tasks-page__feedback--${feedback.tone}`}>
           {feedback.text}
@@ -111,7 +164,9 @@ export function ModelsPage() {
       ) : null}
 
       <div className="tasks-page__list">
-        <h2 className="task-card__title">Deployed Nuclio Models</h2>
+        {sourceFilter === 'all' || sourceFilter === 'nuclio' ? (
+          <>
+            <h2 className="task-card__title">Deployed Nuclio Models</h2>
         {loadingLambda ? (
           <div className="tasks-page__empty">Loading Nuclio models...</div>
         ) : lambdaError ? (
@@ -179,10 +234,82 @@ export function ModelsPage() {
             </article>
           ))
         )}
+          </>
+        ) : null}
 
-        <h2 className="task-card__title" style={{ marginTop: '8px' }}>
-          Native AI Functions
-        </h2>
+        {sourceFilter === 'all' || sourceFilter === 'onnx' ? (
+          <>
+            <h2 className="task-card__title" style={{ marginTop: '8px' }}>
+              Browser AI Models (ONNX / WASM)
+            </h2>
+        {BROWSER_AI_MODELS.filter(
+          (m) =>
+            !searchQuery.trim() ||
+            m.name.toLowerCase().includes(searchQuery.trim().toLowerCase()) ||
+            m.description.toLowerCase().includes(searchQuery.trim().toLowerCase()),
+        ).map((model) => (
+          <article key={model.id} className="task-card">
+            <div className="task-card__main">
+              <h3 className="task-card__title">
+                {model.name}{' '}
+                <span
+                  style={{
+                    display: 'inline-block',
+                    padding: '2px 8px',
+                    borderRadius: '12px',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    backgroundColor: model.kind === 'face' ? '#dbeafe' : '#fef3c7',
+                    color: model.kind === 'face' ? '#1d4ed8' : '#b45309',
+                    marginLeft: '6px',
+                    verticalAlign: 'middle',
+                  }}
+                >
+                  {model.kind.toUpperCase()}
+                </span>
+                <span
+                  style={{
+                    display: 'inline-block',
+                    padding: '2px 8px',
+                    borderRadius: '12px',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    backgroundColor: '#dcfce7',
+                    color: '#15803d',
+                    marginLeft: '6px',
+                    verticalAlign: 'middle',
+                  }}
+                >
+                  BROWSER
+                </span>
+              </h3>
+              <p className="task-card__desc">{model.description}</p>
+              <div className="task-card__stats">framework: {model.framework}</div>
+            </div>
+            <div className="task-card__actions">
+              <button
+                type="button"
+                className="task-card__btn task-card__btn--open"
+                onClick={() => {
+                  setBrowserTestModel(model);
+                  setBrowserTestFile(null);
+                  setBrowserTestResult(null);
+                  setBrowserTestError(null);
+                }}
+              >
+                Test
+              </button>
+            </div>
+          </article>
+        ))}
+          </>
+        ) : null}
+
+        {sourceFilter === 'all' || sourceFilter === 'native' ? (
+          <>
+            <h2 className="task-card__title" style={{ marginTop: '8px' }}>
+              Native AI Functions
+            </h2>
         {loadingNative ? (
           <div className="tasks-page__empty">Loading native functions...</div>
         ) : nativeError ? (
@@ -239,7 +366,7 @@ export function ModelsPage() {
                   type="button"
                   aria-label={`Delete ${fn.name}`}
                   className="task-card__delete-btn"
-                  onClick={() => void handleDeleteNative(fn)}
+                  onClick={() => setDeleteTargetNative(fn)}
                 >
                   <Trash2 size={20} strokeWidth={1.8} aria-hidden="true" />
                 </button>
@@ -254,7 +381,85 @@ export function ModelsPage() {
             </article>
           ))
         )}
+          </>
+        ) : null}
       </div>
+
+      {browserTestModel ? (
+        <div className="task-modal-backdrop" onClick={() => setBrowserTestModel(null)}>
+          <div className="task-modal" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 className="task-modal__title" style={{ margin: 0 }}>
+                Test {browserTestModel.name}
+              </h2>
+              <button
+                type="button"
+                className="task-card__delete-btn"
+                onClick={() => setBrowserTestModel(null)}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="task-modal__form" style={{ marginTop: '12px' }}>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => {
+                  setBrowserTestFile(e.target.files?.[0] ?? null);
+                  setBrowserTestResult(null);
+                  setBrowserTestError(null);
+                }}
+              />
+              {browserTestError ? <p className="task-modal__error">{browserTestError}</p> : null}
+              {browserTestResult ? (
+                <div className="task-modal__file-summary" style={{ maxHeight: '240px', overflow: 'auto' }}>
+                  <div>
+                    <strong>{browserTestResult.annotations.length}</strong> detections (
+                    {browserTestResult.metrics.inference_ms} ms)
+                  </div>
+                  <pre style={{ fontSize: '12px', marginTop: '8px', whiteSpace: 'pre-wrap' }}>
+                    {JSON.stringify(browserTestResult.annotations, null, 2)}
+                  </pre>
+                </div>
+              ) : null}
+              <div className="task-modal__footer">
+                <div className="task-modal__footer-actions" style={{ marginLeft: 'auto' }}>
+                  <button
+                    type="button"
+                    className="task-modal__cancel-btn"
+                    onClick={() => setBrowserTestModel(null)}
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    className="task-modal__submit-btn"
+                    disabled={!browserTestFile || browserTestRunning}
+                    onClick={async () => {
+                      if (!browserTestFile) return;
+                      setBrowserTestRunning(true);
+                      setBrowserTestError(null);
+                      try {
+                        const res = await runBrowserAiModel(browserTestModel.id, browserTestFile);
+                        setBrowserTestResult(res);
+                      } catch (err) {
+                        setBrowserTestError(
+                          err instanceof Error ? err.message : 'Failed to run browser AI model.',
+                        );
+                      } finally {
+                        setBrowserTestRunning(false);
+                      }
+                    }}
+                  >
+                    {browserTestRunning ? 'Running...' : 'Run Test'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {isCreateOpen ? (
         <CreateFunctionModal
@@ -270,6 +475,21 @@ export function ModelsPage() {
       {detailTarget ? (
         <ModelDetailModal target={detailTarget} onClose={() => setDetailTarget(null)} />
       ) : null}
+      <ConfirmDialog
+        open={Boolean(deleteTargetNative)}
+        title="Delete Function"
+        message={
+          deleteTargetNative ? (
+            <>
+              Are you sure you want to delete{' '}
+              <strong style={{ color: '#0f172a' }}>{deleteTargetNative.name}</strong>?
+            </>
+          ) : null
+        }
+        isLoading={isDeletingNative}
+        onCancel={() => setDeleteTargetNative(null)}
+        onConfirm={() => void handleConfirmDeleteNative()}
+      />
     </section>
   );
 }

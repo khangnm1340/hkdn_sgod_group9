@@ -6,12 +6,14 @@ import base64
 import io
 from typing import Any
 
+from django.db.models import Q
 from PIL import Image, ImageOps
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from datasets.models import Task
 from datasets.repo import get_image, get_task
 from lambda_ai.adapters import normalize_to_sample_json, save_auto_annotations
 from lambda_ai.client import NuclioClient, NuclioConnectionError, NuclioTimeoutError
@@ -143,11 +145,29 @@ def _serialize_request(req: LambdaRequest, include_results: bool = True) -> dict
     return data
 
 
+def _user_visible_task_ids(user) -> set[str] | None:
+    """Return task IDs visible to the user (creator or job assignee), or None for superuser."""
+    if not user or not getattr(user, "is_authenticated", False):
+        return set()
+    if getattr(user, "is_superuser", False):
+        return None
+    ids = (
+        Task.objects.filter(Q(created_by_id=user.id) | Q(jobs__assignee_id=user.id))
+        .values_list("id", flat=True)
+        .distinct()
+    )
+    return {str(tid) for tid in ids}
+
+
 class LambdaRequestsListCreateView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        qs = LambdaRequest.objects.all()[:50]
+        visible_ids = _user_visible_task_ids(request.user)
+        qs = LambdaRequest.objects.all()
+        if visible_ids is not None:
+            qs = qs.filter(task_id__in=visible_ids)
+        qs = qs[:50]
         return Response([_serialize_request(r, include_results=False) for r in qs], status=status.HTTP_200_OK)
 
     def post(self, request):
@@ -184,12 +204,18 @@ class LambdaRequestDetailView(APIView):
             req = LambdaRequest.objects.get(id=request_id)
         except LambdaRequest.DoesNotExist:
             return Response({"detail": "Request not found."}, status=status.HTTP_404_NOT_FOUND)
+        visible_ids = _user_visible_task_ids(request.user)
+        if visible_ids is not None and str(req.task_id) not in visible_ids:
+            return Response({"detail": "Request not found."}, status=status.HTTP_404_NOT_FOUND)
         return Response(_serialize_request(req, include_results=True), status=status.HTTP_200_OK)
 
     def delete(self, request, request_id: str):
         try:
             req = LambdaRequest.objects.get(id=request_id)
         except LambdaRequest.DoesNotExist:
+            return Response({"detail": "Request not found."}, status=status.HTTP_404_NOT_FOUND)
+        visible_ids = _user_visible_task_ids(request.user)
+        if visible_ids is not None and str(req.task_id) not in visible_ids:
             return Response({"detail": "Request not found."}, status=status.HTTP_404_NOT_FOUND)
 
         if req.status in (LambdaRequest.STATUS_QUEUED, LambdaRequest.STATUS_STARTED):

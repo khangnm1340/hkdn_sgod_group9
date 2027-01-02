@@ -25,6 +25,7 @@ def _png_bytes() -> bytes:
 class LambdaRequestsAPITests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="m4_user", email="m4@example.com", password="pw")
+        self.client.force_authenticate(self.user)
         self.task = create_task("M4 Task", "", self.user.id)
         store = get_store()
         for idx, name in enumerate(["img1.png", "img2.png"], start=1):
