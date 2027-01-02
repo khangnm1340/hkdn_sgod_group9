@@ -240,7 +240,7 @@ class JobImageByOrdinalView(APIView):
 
     @extend_schema(responses=OpenApiTypes.OBJECT, parameters=[
         OpenApiParameter("prioritize_tag", str, enum=AILabelTag.values,
-                         description="AI Label only. Put images with the selected tag first."),
+                         description="Put images with the selected AI tag first."),
     ])
     def get(self, request, job_id, ordinal):
 
@@ -268,9 +268,10 @@ class JobImageByOrdinalView(APIView):
         )
 
         is_ai = job["mode"] == JobMode.AI_LABEL
+        has_ai_tags = is_ai or any(image["ai_tag"] is not None for image in images)
         priority = request.query_params.get("prioritize_tag")
         if priority is not None:
-            if not is_ai:
+            if not has_ai_tags:
                 raise serializers.ValidationError({"prioritize_tag": "Only AI Label jobs have image tags."})
             priority = serializers.ChoiceField(choices=AILabelTag.values).run_validation(priority)
             images.sort(key=lambda image: image["ai_tag"] != priority)
@@ -324,7 +325,8 @@ class JobImageByOrdinalView(APIView):
 
             "image": {
                 **image_read(image, ordinal, request),
-                **({"ai_tag": image["ai_tag"], "ai_reviewed_empty": image["ai_reviewed_empty"]} if is_ai else {}),
+                "ai_tag": image["ai_tag"],
+                **({"ai_reviewed_empty": image["ai_reviewed_empty"]} if is_ai else {}),
             },
             **({} if is_ai else {"qc_status": image["qc_status"]}),
             "annotations": [

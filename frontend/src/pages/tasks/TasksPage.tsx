@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { createJobApi } from '../../api/jobs';
 import {
-  autoLabelTaskApi,
   createTaskApi,
   deleteTaskApi,
   exportTaskZipApi,
@@ -40,7 +39,6 @@ export function TasksPage() {
   const canManage = canManageTasksAndJobs(activeRole);
   const [query, setQuery] = useState('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [autoLabelingTaskId, setAutoLabelingTaskId] = useState<string | null>(null);
   const [exportingTaskId, setExportingTaskId] = useState<string | null>(null);
   const [autoAnnotateTask, setAutoAnnotateTask] = useState<BackendTask | null>(null);
   const [deleteTargetTask, setDeleteTargetTask] = useState<BackendTask | null>(null);
@@ -133,39 +131,6 @@ export function TasksPage() {
       setFeedback({ tone: 'error', text: getApiErrorMessage(err, 'Failed to export task ZIP.') });
     } finally {
       setExportingTaskId(null);
-    }
-  };
-
-  const handleAutoLabel = async (task: BackendTask) => {
-    if (!activeOrg) {
-      setFeedback({
-        tone: 'error',
-        text: 'AI Label requires an organization task.',
-      });
-      return;
-    }
-    setFeedback(null);
-    setAutoLabelingTaskId(task.id);
-    try {
-      const res = await autoLabelTaskApi(task.id);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['tasks'] }),
-        queryClient.invalidateQueries({ queryKey: ['jobs'] }),
-      ]);
-      setFeedback({
-        tone: 'info',
-        text:
-          res.status === 'finished'
-            ? `AI Label finished for "${task.name}" (${res.job_count} ${res.job_count === 1 ? 'job' : 'jobs'}).`
-            : `Queued AI Label for "${task.name}" (${res.pending} pending ${res.pending === 1 ? 'image' : 'images'}).`,
-      });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        text: getApiErrorMessage(err, `Failed to run Auto-Label for "${task.name}".`),
-      });
-    } finally {
-      setAutoLabelingTaskId(null);
     }
   };
 
@@ -296,16 +261,6 @@ export function TasksPage() {
                       Auto Annotate
                     </button>
                   ) : null}
-                  {task.can_manage && canManage && activeOrg ? (
-                    <button
-                      type="button"
-                      className="task-card__btn task-card__btn--dashboard"
-                      disabled={autoLabelingTaskId === task.id}
-                      onClick={() => void handleAutoLabel(task)}
-                    >
-                      {autoLabelingTaskId === task.id ? 'Auto-Labeling...' : 'Auto-Label'}
-                    </button>
-                  ) : null}
                 </div>
               </article>
             );
@@ -326,7 +281,10 @@ export function TasksPage() {
           taskName={autoAnnotateTask.name}
           onClose={() => setAutoAnnotateTask(null)}
           onCompleted={() => {
-            void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+            void Promise.all([
+              queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+              queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+            ]);
           }}
         />
       ) : null}

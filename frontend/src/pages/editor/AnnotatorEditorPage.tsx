@@ -194,10 +194,9 @@ export function AnnotatorEditorPage() {
       ? parsedOrdinal
       : (jobData?.resume_ordinal ?? 0);
 
-  const isAiJob = Boolean(jobData?.organization_id) && jobData?.mode === 'ai_label';
   const rawPrioritizeTag = searchParams.get('prioritize_tag');
   const prioritizeTag: BackendAILabelTag | undefined =
-    isAiJob && (rawPrioritizeTag === 'return' || rawPrioritizeTag === 'correct')
+    rawPrioritizeTag === 'return' || rawPrioritizeTag === 'correct'
       ? rawPrioritizeTag
       : undefined;
 
@@ -328,6 +327,7 @@ function AnnotatorEditorWorkspace({
 
   const isOrgJob = Boolean(jobData?.organization_id);
   const isAiJob = isOrgJob && jobData?.mode === 'ai_label';
+  const showAiTagControls = isAiJob || aiTag !== null || Boolean(prioritizeTag);
   const [localJobStage, setLocalJobStage] = useState(() =>
     jobId ? getStoredJobStage(jobId) : 'annotation',
   );
@@ -1197,7 +1197,7 @@ function AnnotatorEditorWorkspace({
               {imageWidth} × {imageHeight}
             </span>
           ) : null}
-          {isAiJob ? (
+          {showAiTagControls ? (
             <span
               className="editor-topbar__dims"
               style={{
@@ -1271,7 +1271,7 @@ function AnnotatorEditorWorkspace({
             Next ›
           </button>
 
-          {isAiJob ? (
+          {showAiTagControls ? (
             <select
               aria-label="Prioritize AI Label tag"
               className="editor-btn"

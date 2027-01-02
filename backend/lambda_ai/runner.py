@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import time
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 
 from django.conf import settings
 from django.db import connections, transaction
 
+from datasets.models import AILabelTag, Image
 from datasets.repo import image_list
 from lambda_ai.adapters import normalize_to_sample_json, save_auto_annotations
 from lambda_ai.client import NuclioClient
@@ -91,6 +93,17 @@ def _run_auto_annotation(request_id: str, user_id: int | None = None, in_thread:
                 int(img.get("width", 0)),
                 int(img.get("height", 0)),
             )
+            low_conf_count = sum(
+                Decimal(str(item.get("confidence", 0.0))) < Decimal("0.90")
+                for item in normalized
+            )
+            ai_tag = (
+                AILabelTag.RETURN
+                if (not normalized or low_conf_count * 10 > len(normalized))
+                else AILabelTag.CORRECT
+            )
+            Image.objects.filter(pk=img["_id"]).update(ai_tag=ai_tag)
+
             save_user_id = user_id or img.get("uploaded_by")
             if save_user_id:
                 save_auto_annotations(str(req.task_id), img, normalized, int(save_user_id), mode="replace")
