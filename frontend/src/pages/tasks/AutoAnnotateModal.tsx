@@ -96,12 +96,15 @@ export function AutoAnnotateModal({
 
         setActiveRequest({
           id: selectedModel,
-          function: selectedModel,
-          task: taskId,
+          function_id: selectedModel,
+          task_id: taskId,
           status: 'started',
           progress: 0,
           total_images: totalImages,
           processed_images: 0,
+          metrics: {},
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
         });
 
         for (const job of jobs) {
@@ -112,7 +115,7 @@ export function AutoAnnotateModal({
               return;
             }
             const imgData = await getJobImageByOrdinalApi(job.id, ordinal);
-            const imgUrl = imgData.image_url;
+            const imgUrl = imgData.image?.file_url;
             if (imgUrl) {
               const res = await runBrowserAiModel(selectedModel, imgUrl);
 
@@ -120,7 +123,7 @@ export function AutoAnnotateModal({
                 const payload = {
                   images: [
                     {
-                      file_name: imgData.file_name || res.image_file_name,
+                      file_name: imgData.image?.filename || res.image_file_name,
                       annotations: res.annotations.map((ann) => ({
                         label: ann.label,
                         type: 'rectangle',
@@ -141,24 +144,30 @@ export function AutoAnnotateModal({
             processed++;
             setActiveRequest({
               id: selectedModel,
-              function: selectedModel,
-              task: taskId,
+              function_id: selectedModel,
+              task_id: taskId,
               status: 'started',
               progress: totalImages > 0 ? processed / totalImages : 1,
               total_images: totalImages,
               processed_images: processed,
+              metrics: {},
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
             });
           }
         }
 
         setActiveRequest({
           id: selectedModel,
-          function: selectedModel,
-          task: taskId,
+          function_id: selectedModel,
+          task_id: taskId,
           status: 'finished',
           progress: 1,
           total_images: totalImages,
           processed_images: processed,
+          metrics: {},
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
         });
         onCompleted?.();
       } catch (err) {

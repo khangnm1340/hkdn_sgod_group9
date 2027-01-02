@@ -677,8 +677,8 @@ function AnnotatorEditorWorkspace({
 
         const w = Math.max(MIN_BOX_SIZE, x2 - x1);
         const h = Math.max(MIN_BOX_SIZE, y2 - y1);
-        const text = d.transcription ?? d.text ?? '';
-        const itemKind = d.kind === 'face' ? 'face' : 'ocr';
+        const text = d.transcription ?? ('text' in d ? d.text : undefined) ?? '';
+        const itemKind = 'kind' in d && d.kind === 'face' ? 'face' : 'ocr';
 
         newItems.push({
           id: d.id || `ai-${Date.now()}-${idx}`,
