@@ -30,9 +30,9 @@ spec:
     directives:
       postCopy:
         - kind: RUN
-          value: pip install --no-cache-dir paddlepaddle-gpu==3.3.1 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
+          value: pip install --default-timeout=1000 --retries 10 --no-cache-dir paddlepaddle-gpu==3.3.1 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
         - kind: RUN
-          value: pip install --no-cache-dir -r /opt/nuclio/requirements-gpu.txt
+          value: pip install --default-timeout=1000 --retries 10 --no-cache-dir -r /opt/nuclio/requirements-gpu.txt
         - kind: RUN
           value: apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*
   triggers:
